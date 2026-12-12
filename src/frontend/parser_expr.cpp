@@ -242,7 +242,9 @@ ASTNodePtr Parser::parsePostfix()
             // индексацией массива. Различение происходит на этапе интерпретации.
             auto [ln, cl] = loc();
             advance();
-            auto cn = makeNode(NodeType::CALL, ln, cl);
+            const keel::i32 callLine = (node && node->line > 0) ? node->line : ln;
+            const keel::i32 callCol  = (node && node->line > 0) ? node->col  : cl;
+            auto cn = makeNode(NodeType::CALL, callLine, callCol);
             cn->children.push_back(keel::move(node));
             auto parseCallArg = [&]() {
                 if (check(TokenType::IDENTIFIER) && peekToken(1).type == TokenType::ASSIGN) {
@@ -265,7 +267,9 @@ ASTNodePtr Parser::parsePostfix()
         } else if (check(TokenType::LBRACE)) {
             auto [ln, cl] = loc();
             advance();
-            auto cn = makeNode(NodeType::CELL_INDEX, ln, cl);
+            const keel::i32 cellLine = (node && node->line > 0) ? node->line : ln;
+            const keel::i32 cellCol  = (node && node->line > 0) ? node->col  : cl;
+            auto cn = makeNode(NodeType::CELL_INDEX, cellLine, cellCol);
             cn->children.push_back(keel::move(node));
             cn->children.push_back(parseExpression());
             while (match(TokenType::COMMA))
@@ -284,9 +288,9 @@ ASTNodePtr Parser::parsePostfix()
                    && (peekToken(1).type == TokenType::IDENTIFIER
                        || (!peekToken(1).value.empty()
                            && keel::is_ascii_alpha(peekToken(1).value[0])))) {
-            auto [ln, cl] = loc();
             advance();
-            auto fn = makeNode(NodeType::FIELD_ACCESS, ln, cl);
+            auto [fln, fcl] = loc();
+            auto fn = makeNode(NodeType::FIELD_ACCESS, fln, fcl);
             fn->strValue = current().value.clone();
             advance();
             fn->children.push_back(keel::move(node));

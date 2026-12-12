@@ -25,6 +25,7 @@ keel::Array<CallStackFrame> VM::captureCallStack() const
                 continue;
             const BytecodeChunk &ch = *f.chunk;
             keel::i32 line = 0;
+            keel::i32 col = 0;
             if (f.ip && !ch.code.empty()) {
                 const Instruction *base = ch.code.data();
                 const Instruction *end = base + ch.code.size();
@@ -34,8 +35,10 @@ keel::Array<CallStackFrame> VM::captureCallStack() const
                     --effIp;
                 if (effIp >= base && effIp < end) {
                     const keel::usize idx = keel::as<keel::usize>(effIp - base);
-                    if (idx < ch.sourceMap.size())
+                    if (idx < ch.sourceMap.size()) {
                         line = ch.sourceMap[idx].line;
+                        col = ch.sourceMap[idx].col;
+                    }
                 }
             }
             keel::String file;
@@ -44,7 +47,7 @@ keel::Array<CallStackFrame> VM::captureCallStack() const
             } else {
                 file = f.scriptFile.clone();
             }
-            out.push_back(CallStackFrame{keel::move(file), ch.name.clone(), line});
+            out.push_back(CallStackFrame{keel::move(file), ch.name.clone(), line, col});
         }
     };
 

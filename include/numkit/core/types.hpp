@@ -58,10 +58,11 @@ struct CallStackFrame
     keel::String file;
     keel::String name;
     keel::i32 line = 0;
+    keel::i32 col = 0;
 
     CallStackFrame clone(keel::Allocator *alloc = nullptr) const
     {
-        return {file.clone(alloc), name.clone(alloc), line};
+        return {file.clone(alloc), name.clone(alloc), line, col};
     }
 };
 

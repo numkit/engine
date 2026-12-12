@@ -398,7 +398,10 @@ keel::u16 Compiler::compileIf(const ASTNode *node)
         // Clear cache: previous branch body may have been skipped
         constRegCache_.clear(); scalarRegs_.reset();
         definedRegs_.words = savedDefined.words.clone();
-        // Compile condition
+        // Compile condition (anchor branch control-flow opcodes on this branch's condition)
+        if (branch.cond && branch.cond->line > 0) {
+            currentLoc_ = {branch.cond->line, branch.cond->col};
+        }
         keel::u16 condReg = compileNode(branch.cond.get());
 
         // JMP_FALSE to next branch (placeholder)
@@ -483,6 +486,9 @@ keel::u16 Compiler::compileSwitch(const ASTNode *node)
         const auto &caseExpr = branch.cond;
         const auto &caseBody = branch.body;
         definedRegs_.words = savedDefined.words.clone();
+        if (caseExpr && caseExpr->line > 0) {
+            currentLoc_ = {caseExpr->line, caseExpr->col};
+        }
 
         if (caseExpr->type == NodeType::CELL_LITERAL) {
             // Cell case {val1, val2, ...}: match if switchReg == any element

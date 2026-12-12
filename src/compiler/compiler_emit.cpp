@@ -390,6 +390,24 @@ keel::u16 Compiler::compileNodeExpand(const ASTNode *node)
 
     StackGuard::check("bytecode compilation");
 
+    // Preserve enclosing parent expression's SourceLoc across child sub-expressions so
+    // post-order parent instructions (CALL, BINARY_OP, INDEX, ASSIGN) keep their own
+    // start (line, col) instead of inheriting a trailing argument's continuation line.
+    struct SourceLocGuard {
+        SourceLoc &target;
+        SourceLoc saved;
+        bool restore;
+        SourceLocGuard(SourceLoc &loc, bool shouldRestore) noexcept
+            : target(loc), saved(loc), restore(shouldRestore) {}
+        ~SourceLocGuard() noexcept {
+            if (restore) {
+                target = saved;
+            }
+        }
+    };
+    const bool restoreParentLoc = (currentLoc_.line > 0 && node->type != NodeType::BLOCK);
+    SourceLocGuard locGuard(currentLoc_, restoreParentLoc);
+
     // Update current source location from AST node (if it has valid line info)
     if (node->line > 0) {
         currentLoc_.line = node->line;

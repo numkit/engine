@@ -26,6 +26,9 @@ keel::u16 Compiler::compileMultiAssign(const ASTNode *node)
     auto *rhsNode = node->children[0].get();
     keel::usize nout = node->returnNames.size();
     const bool complex = !node->lhsTargets.empty();
+    if (rhsNode && rhsNode->line > 0) {
+        currentLoc_ = {rhsNode->line, rhsNode->col};
+    }
 
     // Superclass multi-output call `[a,b] = method@Base(obj)` is handled below
     // (after the distribute lambda is in scope) via compileSuperCall.
