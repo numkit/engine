@@ -163,7 +163,7 @@ Value validateSingleArg(const Value &rawVal, keel::StringRef clsName,
     for (keel::usize i = 0u; i < valsCell.numel(); ++i) {
         const Value &fn = valsCell.cellAt(i);
         if (fn.isFuncHandle())
-            (void)eng.callFunctionHandleMulti(fn, keel::ArrayRef<Value>(&out, 1), 0);
+            keel::discard(eng.callFunctionHandleMulti(fn, keel::ArrayRef<Value>(&out, 1), 0));
     }
     return out;
 }

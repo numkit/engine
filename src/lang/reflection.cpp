@@ -230,7 +230,7 @@ void rt_methods(keel::ArrayRef<Value> args, keel::usize, keel::MutArrayRef<Value
     keel::Array<keel::String> names;
     if (cls)
         for (auto [key, val] : cls->methods) {
-            (void)val;
+            keel::unused(val);
             bool hid = false;
             for (const auto &h : cls->hidden) {
                 if (h == key) { hid = true; break; }
@@ -340,7 +340,7 @@ void rt_metaclass(keel::ArrayRef<Value> args, keel::usize, keel::MutArrayRef<Val
     } else if (args[0].isText()) {
         keel::StringRef cand = args[0].asStringRef();
         if (!ctx.engine->findClass(cand))
-            (void)EngineAccess::lookupUserFunction(coreEngine(ctx), cand, ctx.env);
+            keel::discard(EngineAccess::lookupUserFunction(coreEngine(ctx), cand, ctx.env));
         if (ctx.engine->findClass(cand))
             cn = cand;
         else
@@ -359,7 +359,7 @@ void rt_metaClassFromName(keel::ArrayRef<Value> args, keel::usize,
                     "meta.class.fromName", "", "numkit:meta:InvalidClassName");
     const keel::StringRef cand = args[0].asStringRef();
     if (!ctx.engine->findClass(cand))
-        (void)EngineAccess::lookupUserFunction(coreEngine(ctx), cand, ctx.env);
+        keel::discard(EngineAccess::lookupUserFunction(coreEngine(ctx), cand, ctx.env));
     if (!ctx.engine->findClass(cand)) {
         outs[0] = Value::objectConcatN(nullptr, 0, Dims{0, 0}, ctx.engine->allocator());
         return;
@@ -527,7 +527,7 @@ void registerReflectionRuntime(Engine &engine)
                            if (!st) return;
                            if (const Value *task = st->props.get("task");
                                task && task->isFuncHandle()) {
-                               (void)ctx.engine->callFunctionHandleMulti(*task, {}, 0);
+                               keel::discard(ctx.engine->callFunctionHandleMulti(*task, {}, 0));
                            }
                        });
         engine.registerClass(keel::move(oc));

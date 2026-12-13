@@ -175,7 +175,7 @@ void Engine::extractVarDeclCommandNames(keel::StringRef cmdName,
     const auto *fn = session_->varDeclCommands.get(cmdName);
     if (!fn) {
         if (pluginLoader_->isVarDeclCommand(cmdName))
-            (void)pluginLoader_->tryAutoLoadForFunction(cmdName);
+            keel::discard(pluginLoader_->tryAutoLoadForFunction(cmdName));
         fn = session_->varDeclCommands.get(cmdName);
     }
     if (fn && *fn)

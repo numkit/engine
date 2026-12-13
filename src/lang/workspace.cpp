@@ -288,7 +288,7 @@ void rt_exist(keel::ArrayRef<Value> args, keel::usize,
 
     if (typeFilter == "class") {
         if (!ctx.engine->findClass(varName))
-            (void)EngineAccess::lookupUserFunction(coreEngine(ctx), varName, env);
+            keel::discard(EngineAccess::lookupUserFunction(coreEngine(ctx), varName, env));
         keel::f64 c = ctx.engine->findClass(varName) ? 8.0 : 0.0;
         outs[0] = Value::scalar(c, ctx.engine->allocator());
         return;

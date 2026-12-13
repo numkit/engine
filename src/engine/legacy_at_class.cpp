@@ -342,7 +342,7 @@ Value Engine::constructLegacyObject_(const Value &s, keel::StringRef className)
                     0, 0, "class", "", "numkit:class:InvalidStruct");
 
     if (!findClass(className))
-        (void)resolveAtFolderClass_(className);
+        keel::discard(resolveAtFolderClass_(className));
 
     auto makeOne = [&](const keel::HashMap<keel::String, Value> &fields) {
         auto st = keel::make_arc_in<ObjectState>(mr_, mr_);

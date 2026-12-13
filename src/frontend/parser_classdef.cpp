@@ -81,7 +81,7 @@ ASTNodePtr Parser::parseFor()
     if (paren) {
         if (check(TokenType::COMMA)) {
             advance();
-            (void)parseExpression();
+            keel::discard(parseExpression());
         }
         consume(TokenType::RPAREN, ")");
     }

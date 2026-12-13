@@ -39,7 +39,7 @@ void setenv(keel::StringRef name, keel::StringRef value)
         throw numkit::Error("setenv: variable name cannot be empty");
     if (name.find('=') != keel::kInvalidIndex)
         throw numkit::Error("setenv: variable name cannot contain '='");
-    (void)keel::env_set(name, value);
+    keel::discard(keel::env_set(name, value));
 }
 
 keel::String getenv(keel::StringRef name)
@@ -124,9 +124,9 @@ Value isvarname(keel::ArrayRef<Value> args, keel::Allocator *mr)
 
 void systemCmd(const Value &cmd, const Value &echoOpt, keel::MutArrayRef<Value> outs, keel::Allocator *mr)
 {
-    (void)echoOpt;
+    keel::unused(echoOpt);
 #ifdef __EMSCRIPTEN__
-    (void)cmd;
+    keel::unused(cmd);
     if (!outs.empty())
         outs[0] = Value::scalar(-1.0, mr);
     if (outs.size() >= 2u)
@@ -148,7 +148,7 @@ void systemCmd(const Value &cmd, const Value &echoOpt, keel::MutArrayRef<Value> 
 void runNative(const Value &script, keel::MutArrayRef<Value> outs, keel::Allocator *mr)
 {
 #ifdef __EMSCRIPTEN__
-    (void)script;
+    keel::unused(script);
     if (!outs.empty())
         outs[0] = Value::scalar(-1.0, mr);
     if (outs.size() >= 2u)
@@ -195,8 +195,8 @@ namespace {
 
 void rt_setenv(keel::ArrayRef<Value> args, keel::usize nargout, keel::MutArrayRef<Value> outs, CallContext &ctx)
 {
-    (void)nargout;
-    (void)outs;
+    keel::unused(nargout);
+    keel::unused(outs);
     if (args.empty() || !args[0].isText())
         throw Error("setenv: first argument must be a variable name");
     keel::String name = args[0].toString();
@@ -215,7 +215,7 @@ void rt_setenv(keel::ArrayRef<Value> args, keel::usize nargout, keel::MutArrayRe
 
 void rt_getenv(keel::ArrayRef<Value> args, keel::usize nargout, keel::MutArrayRef<Value> outs, CallContext &ctx)
 {
-    (void)nargout;
+    keel::unused(nargout);
     if (args.empty() || !args[0].isText())
         throw Error("getenv: argument must be a variable name");
     outs[0] = Value::fromString(coreEngine(ctx).getEnvVar(args[0].toString().as_ref()).as_ref(),
@@ -240,8 +240,8 @@ void rt_loadmodule(keel::ArrayRef<Value> args, keel::usize nargout, keel::MutArr
 
 void rt_loadedmodules(keel::ArrayRef<Value> args, keel::usize nargout, keel::MutArrayRef<Value> outs, CallContext &ctx)
 {
-    (void)args;
-    (void)nargout;
+    keel::unused(args);
+    keel::unused(nargout);
     auto mods = coreEngine(ctx).pluginLoader().loadedModules();
     Value c = Value::cell(1, mods.size(), ctx.engine->allocator());
     for (keel::usize i = 0; i < mods.size(); ++i)

@@ -339,7 +339,7 @@ keel::u16 Compiler::compileAssign(const ASTNode *node)
                 bool moveTemp = (keel::as<keel::i32>(src) >= maxVarReg_);
                 if (moveTemp) {
                     for (auto [ck, cr] : constRegCache_) {
-                        (void)ck;
+                        keel::unused(ck);
                         if (cr == src) { moveTemp = false; break; }
                     }
                 }

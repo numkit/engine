@@ -48,9 +48,9 @@ keel::Array<keel::usize> closeDirtySet(const keel::Array<StatementFacts> &facts,
     keel::Array<keel::usize> work;
     // Rebuild downstream edges lazily? No — the caller passes the
     // graph's own closure; here only the wildcard-prefix rule runs.
-    (void)facts;
-    (void)dirty;
-    (void)work;
+    keel::unused(facts);
+    keel::unused(dirty);
+    keel::unused(work);
     return {};
 }
 
@@ -311,7 +311,7 @@ StatementFacts factsFor(const ASTNode *s)
 keel::Array<StatementFacts> computeStatementFacts(const ASTNode *program)
 {
     keel::Array<StatementFacts> out;
-    (void)&closeDirtySet;
+    keel::discard(&closeDirtySet);
     if (!program)
         return out;
     for (const auto &s : program->children)
@@ -396,7 +396,7 @@ keel::Array<keel::usize> DependencyGraph::dirtySetForElement(
     keel::StringRef var, keel::usize r, keel::usize c,
     const keel::HashSet<keel::String> &externalDefs) const
 {
-    (void)externalDefs;
+    keel::unused(externalDefs);
     const ElemRegion cell{r, r, c, c};
     keel::Array<char> dirty(facts_.size(), 0);
     keel::Array<keel::usize> work;

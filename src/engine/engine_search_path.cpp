@@ -198,7 +198,7 @@ void Engine::evictUserFunction_(keel::StringRef name)
     const keel::String subPrefix = keel::format("{}>", name);
     keel::Array<keel::String> staleSubs;
     for (auto [k, v] : funcReg_->userFuncs) {
-        (void)v;
+        keel::unused(v);
         if (k.size() > subPrefix.size() && k.starts_with(subPrefix))
             staleSubs.push_back(k.clone());
     }
@@ -315,7 +315,7 @@ void Engine::reloadEvictedClassBases_(keel::ArrayRef<keel::String> bases)
             continue; // already pulled back in by an earlier base's reload
         bool hasLiveDependent = false;
         for (auto [cn, desc] : classReg_->classDefs) {
-            (void)cn;
+            keel::unused(cn);
             if (keel::find(desc->superclasses.begin(), desc->superclasses.end(), base)
                 != desc->superclasses.end()) {
                 hasLiveDependent = true;

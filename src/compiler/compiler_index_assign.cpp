@@ -150,7 +150,7 @@ keel::u16 Compiler::compileIndexStore(const ASTNode *lhs, const ASTNode *rhs,
 
             keel::u16 opBase = nextReg_;
             for (keel::usize k = 0; k < 2 + 2 * nTotalSubs; ++k)
-                (void)tempReg();
+                keel::discard(tempReg());
             if (regA != opBase)
                 emitAB(OpCode::MOVE, opBase, regA);
             if (regB != opBase + 1)

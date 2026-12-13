@@ -218,8 +218,8 @@ void Compiler::compileArgumentsPrologue(const ASTNode *bodyRoot)
                     keel::u16 posR = tempReg();
                     emitAD(OpCode::LOAD_CONST, posR, addConstant(keel::as<keel::f64>(posCursor)));
                     keel::u16 reqArgs[2] = {nameR, posR};
-                    (void)emitCallBuiltinHelper("__nk_arg_required",
-                                                keel::ArrayRef<keel::u16>(reqArgs, 2));
+                    keel::discard(emitCallBuiltinHelper("__nk_arg_required",
+                                                keel::ArrayRef<keel::u16>(reqArgs, 2)));
                 }
                 patchJump(skipDefaultPos, keel::as<keel::i32>(currentPos()) - keel::as<keel::i32>(skipDefaultPos));
                 definedRegs_.set(paramReg);

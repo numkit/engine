@@ -365,7 +365,7 @@ keel::Array<keel::String> Environment::localNames() const
     for (keel::usize i = 0; i < sboCount_; ++i)
         names.push_back(sbo_[i].name.clone());
     for (auto [k, v] : vars_) {
-        (void)v;
+        keel::unused(v);
         names.push_back(k.clone());
     }
     return names;

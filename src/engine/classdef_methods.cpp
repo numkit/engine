@@ -361,7 +361,7 @@ void populateReflectionMeta(const ClassDefDesc &desc, BuiltinClass &cls)
     };
     keel::HashMap<keel::String, TmpMethodMeta> mm; // dedup; sorted below for deterministic order
     for (auto [name, uf] : desc.methods) {
-        (void)uf;
+        keel::unused(uf);
         TmpMethodMeta m;
         if (const auto *ma = desc.methodAccess.get(name))
             m.access = accessName(ma->level);

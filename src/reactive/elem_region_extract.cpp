@@ -33,7 +33,7 @@ static bool literalInt(const ASTNode *n, keel::i64 &out)
 AxisRange axisOf(const ASTNode *n)
 {
     AxisRange a;
-    (void)a;
+    keel::unused(a);
     if (!n)
         return AxisRange{AxisRange::UNRESOLVED, 0, 0};
     if (n->type == NodeType::COLON_EXPR) {

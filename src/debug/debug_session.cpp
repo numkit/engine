@@ -362,7 +362,7 @@ ExecStatus DebugSession::resume(DebugAction action)
     impl_->outputBuf.clear();
     if (auto *ctl = EngineAccess::debugController(engine_)) {
         ctl->setPaused(false);
-        (void)ctl->takeRequestedAction();
+        keel::discard(ctl->takeRequestedAction());
     }
 
     engine_.vm_->setFrameDynVars(impl_->ws.overlay().empty() ? nullptr : &impl_->ws.overlay());

@@ -503,12 +503,12 @@ void PluginLoader::scanManifests_()
             checkManifest(spManifest, keel::path_join(sp, "build", "Release"));
 
             keel::Array<keel::String> subdirs;
-            (void)keel::fs_read_dir(sp, [&](const keel::DirEntry &entry) {
+            keel::discard(keel::fs_read_dir(sp, [&](const keel::DirEntry &entry) {
                 if (entry.is_dir) {
                     subdirs.push_back(keel::String::from(entry.full_path));
                 }
                 return true;
-            });
+            }));
             keel::sort(subdirs.begin(), subdirs.end());
             for (const auto &subdir : subdirs) {
                 keel::String subManifest = keel::path_join(subdir, "manifest.json");

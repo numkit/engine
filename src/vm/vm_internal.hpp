@@ -92,7 +92,7 @@ inline keel::usize checkedIndex(keel::f64 idx, keel::usize numel)
         throw numkit::Error(
             keel::format("Index {} exceeds array size {}", i + 1, numel).c_str());
     }
-    (void) Value::checkedScalarIndex(idx);
+    keel::discard(Value::checkedScalarIndex(idx));
     return 0;
 }
 

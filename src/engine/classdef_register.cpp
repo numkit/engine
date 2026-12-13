@@ -125,7 +125,7 @@ void Engine::unregisterClassDef(keel::StringRef name)
             }
         };
         for (auto [sname, si] : desc.statics) {
-            (void)si;
+            keel::unused(si);
             dropExternal(sname);
         }
         for (const auto &p : desc.props)
@@ -175,7 +175,7 @@ void Engine::clearClassDefs()
     keel::Array<keel::String> names;
     names.reserve(classReg_->classDefs.size());
     for (auto [k, v] : classReg_->classDefs) {
-        (void)v;
+        keel::unused(v);
         names.push_back(k.clone());
     }
     for (const auto &name : names) {
@@ -306,7 +306,7 @@ void Engine::registerClassDefImpl_(const ASTNode *cd, keel::StringRef qualifiedN
     keel::Array<keel::String> ownMethodNames;
     ownMethodNames.reserve(desc->methods.size());
     for (auto [mn, uf] : desc->methods) {
-        (void)uf;
+        keel::unused(uf);
         ownMethodNames.push_back(mn.clone());
     }
 

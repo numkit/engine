@@ -284,8 +284,8 @@ void builtinNotify(keel::ArrayRef<Value> args, keel::usize,
     for (keel::usize i = 0u; i < snapshot.size(); ++i) {
         if (!snapshot[i].listenerState || snapshot[i].listenerState->deleted)
             continue;
-        (void)eng.callFunctionHandleMulti(
-            snapshot[i].callback, keel::ArrayRef<Value>(cbArgs, 2u), 0u, ctx.env);
+        keel::discard(eng.callFunctionHandleMulti(
+            snapshot[i].callback, keel::ArrayRef<Value>(cbArgs, 2u), 0u, ctx.env));
     }
 }
 
