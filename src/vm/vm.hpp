@@ -192,6 +192,17 @@ public:
         return frames_.back().callerArgNames.as_ref();
     }
 
+    keel::String currentBuiltinCallArgName(keel::usize argIndex1Based) const
+    {
+        if (frames_.empty() || argIndex1Based == 0u) return {};
+        const auto &f = frames_.back();
+        if (!f.chunk || !f.ip || f.ip < f.chunk->code.data()) return {};
+        const keel::usize callIdx = keel::as<keel::usize>(f.ip - f.chunk->code.data());
+        const auto *names = f.chunk->callSiteArgNames.get(keel::as<keel::u32>(callIdx));
+        if (!names || argIndex1Based > names->size()) return {};
+        return (*names)[argIndex1Based - 1u].clone();
+    }
+
     keel::HashMap<keel::String, Value>
     snapshotFrameVars(Environment *frameEnv);
 
@@ -414,8 +425,8 @@ private:
                                 Value *R, CallFrame &frame, const Instruction *ip, keel::Array<CallCacheEntry> &resolvedFuncs,
                                 bool packCsl = false);
     bool execCallIndirect(const Instruction &I, Value *R, CallFrame &frame, const Instruction *ip);
-    bool execCallIndirectTarget(const Value &target, keel::u16 dstReg, keel::u16 argBase, keel::u16 na, Value *R, CallFrame &frame, const Instruction *ip);
-    bool execCallIndirectSpan(const Value &target, keel::u16 dstReg, const Value *AB, keel::usize na, Value *R, CallFrame &frame, const Instruction *ip);
+    bool execCallIndirectTarget(const Value &target, keel::u16 dstReg, keel::u16 argBase, keel::u16 na, Value *R, CallFrame &frame, const Instruction *ip, keel::u16 nout = 1);
+    bool execCallIndirectSpan(const Value &target, keel::u16 dstReg, const Value *AB, keel::usize na, Value *R, CallFrame &frame, const Instruction *ip, keel::u16 nout = 1);
     bool execCallIndirectMulti(const Instruction &I, Value *R, CallFrame &frame, const Instruction *ip);
     bool dispatchFuncHandle_(const Value &fh, const Value *userArgs, keel::usize na, keel::u16 outBase, keel::u16 nout,
                              bool isMulti, Value *R, CallFrame &frame, const Instruction *ip);

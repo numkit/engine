@@ -34,9 +34,11 @@ namespace numkit::lang {
 
 namespace {
 
-void rt_clear(keel::ArrayRef<Value> args, keel::usize,
+void rt_clear(keel::ArrayRef<Value> args, keel::usize nargout,
                keel::MutArrayRef<Value> outs, CallContext &ctx)
 {
+    if (nargout > 0u)
+        throw numkit::Error("clear: too many output arguments", 0, 0, "clear", "", "numkit:clear:nargout");
     auto *env = ctx.env;
     EngineAccess::syncFrameToEnv(coreEngine(ctx), env);
     bool insideFunc = coreEngine(ctx).isInsideFunctionCall();
@@ -152,11 +154,26 @@ void rt_clear(keel::ArrayRef<Value> args, keel::usize,
         }
     } else {
         for (auto &a : args) {
-            if (a.isText()) {
-                keel::String vname = a.toString();
-                env->remove(vname);
+            if (!a.isText()) continue;
+            keel::String pat = a.toString();
+            const bool isGlob = (pat.find('*') != keel::kInvalidIndex || pat.find('?') != keel::kInvalidIndex);
+            if (isGlob) {
+                keel::Array<keel::String> rm;
+                for (const auto &n : env->localNames())
+                    if (matchClearGlob(pat, n)) rm.push_back(n.clone());
+                for (const auto &g : env->globalNames())
+                    if (matchClearGlob(pat, g)) rm.push_back(g.clone());
+                for (const auto &p : env->persistentNames())
+                    if (matchClearGlob(pat, p)) rm.push_back(p.clone());
+                for (const auto &vname : rm) {
+                    env->remove(vname);
+                    if (!insideFunc)
+                        EngineAccess::clearPersistentForFunc(coreEngine(ctx), vname);
+                }
+            } else {
+                env->remove(pat);
                 if (!insideFunc)
-                    EngineAccess::clearPersistentForFunc(coreEngine(ctx), vname);
+                    EngineAccess::clearPersistentForFunc(coreEngine(ctx), pat);
             }
         }
         EngineAccess::syncEnvRemovalsToFrame(coreEngine(ctx), env);
@@ -165,7 +182,7 @@ void rt_clear(keel::ArrayRef<Value> args, keel::usize,
     outs[0] = Value();
 }
 
-void rt_import(keel::ArrayRef<Value> args, keel::usize,
+void rt_import(keel::ArrayRef<Value> args, keel::usize nargout,
                keel::MutArrayRef<Value> outs, CallContext &ctx)
 {
     auto fail = [](keel::StringRef msg) {
@@ -199,7 +216,27 @@ void rt_import(keel::ArrayRef<Value> args, keel::usize,
         if (imp.path.empty()) fail(keel::format("missing path in '{}'", spec));
     };
 
-    if (args.empty()) fail("requires at least one argument");
+    if (args.empty()) {
+        auto *mr = ctx.engine->allocator();
+        const auto &imps = ctx.env->activeImports();
+        Value c = Value::cell(imps.size(), 1u, mr);
+        for (keel::usize i = 0u; i < imps.size(); ++i) {
+            keel::String s;
+            for (keel::usize k = 0u; k < imps[i].path.size(); ++k) {
+                if (k > 0u) s.push_back('.');
+                s.append(imps[i].path[k]);
+            }
+            if (imps[i].wildcard) {
+                if (!s.empty()) s.push_back('.');
+                s.push_back('*');
+            }
+            c.cellAt(i) = Value::fromString(s.as_ref(), mr);
+        }
+        outs[0] = keel::move(c);
+        return;
+    }
+    if (nargout > 0u)
+        throw Error("import: too many output arguments", 0, 0, "import", "", "numkit:import:nargout");
 
     if (args.size() == 3 && args[1].isText()
         && args[1].toString() == "as") {
@@ -209,10 +246,9 @@ void rt_import(keel::ArrayRef<Value> args, keel::usize,
         if (imp.wildcard) fail("'as' alias is not allowed with wildcard import");
         imp.alias = asString(args[2], 2);
         if (imp.alias.empty()) fail("alias name must be non-empty");
-        if (!imp.path.empty()) {
-            coreEngine(ctx).pluginLoader().tryAutoLoadForFunction(
-                keel::format("{}.", imp.path[0]));
-        }
+        if (!EngineAccess::importTargetExists(coreEngine(ctx), imp))
+            throw Error(keel::format("import: arguments to import must name existing packages, classes, or functions ('{}')", s0),
+                        0, 0, "import", "", "numkit:import:notFound");
         ctx.env->pushImport(keel::move(imp));
         outs[0] = Value();
         return;
@@ -222,10 +258,9 @@ void rt_import(keel::ArrayRef<Value> args, keel::usize,
         keel::String spec = asString(args[i], i);
         Import imp;
         parseSpec(spec, imp);
-        if (!imp.path.empty()) {
-            coreEngine(ctx).pluginLoader().tryAutoLoadForFunction(
-                keel::format("{}.", imp.path[0]));
-        }
+        if (!EngineAccess::importTargetExists(coreEngine(ctx), imp))
+            throw Error(keel::format("import: arguments to import must name existing packages, classes, or functions ('{}')", spec),
+                        0, 0, "import", "", "numkit:import:notFound");
         ctx.env->pushImport(keel::move(imp));
     }
     outs[0] = Value();
@@ -236,14 +271,18 @@ void rt_assignin(keel::ArrayRef<Value> args, keel::usize,
 {
     if (args.size() != 3)
         throw numkit::Error("assignin: requires 3 arguments (workspace, name, value)");
-    if (!args[0].isChar())
+    auto isScalarText = [](const Value &v) {
+        return v.isChar() || (v.isString() && v.isScalar());
+    };
+    if (!isScalarText(args[0]))
         throw numkit::Error("assignin: workspace must be 'base' or 'caller'");
-    if (!args[1].isChar())
+    if (!isScalarText(args[1]))
         throw numkit::Error("assignin: name must be a string");
     keel::String where = args[0].toString();
     keel::String name = args[1].toString();
-    if (name.empty())
-        throw numkit::Error("assignin: name must be non-empty");
+    if (!isvarname(name.as_ref()) || name.size() > 63u)
+        throw Error(keel::format("assignin: invalid variable name '{}'", name).c_str(),
+                    0, 0, "assignin", "", "numkit:assignin:invalidVarName");
     if (where == "base") {
         coreEngine(ctx).assignInBase(name, args[2]);
     } else if (where == "caller") {
@@ -287,9 +326,23 @@ void rt_exist(keel::ArrayRef<Value> args, keel::usize,
         typeFilter = args[1].toString();
 
     if (typeFilter == "class") {
-        if (!ctx.engine->findClass(varName))
+        auto isBuiltinValueClass = [](keel::StringRef s) noexcept -> bool {
+            static constexpr keel::StringRef kNames[] = {
+                "double", "single", "logical", "char", "string", "cell", "struct",
+                "int8", "uint8", "int16", "uint16", "int32", "uint32", "int64", "uint64",
+                "function_handle"
+            };
+            for (keel::StringRef k : kNames) {
+                if (s == k) return true;
+            }
+            return false;
+        };
+        bool found = isBuiltinValueClass(varName) || (ctx.engine->findClass(varName) != nullptr);
+        if (!found) {
             keel::discard(EngineAccess::lookupUserFunction(coreEngine(ctx), varName, env));
-        keel::f64 c = ctx.engine->findClass(varName) ? 8.0 : 0.0;
+            found = (ctx.engine->findClass(varName) != nullptr);
+        }
+        const keel::f64 c = found ? 8.0 : 0.0;
         outs[0] = Value::scalar(c, ctx.engine->allocator());
         return;
     }
@@ -351,53 +404,70 @@ void rt_exist(keel::ArrayRef<Value> args, keel::usize,
         else if (findMFile())        code = 2;
     } else if (typeFilter == "dir") {
         if (vfsIsDir(varName))       code = 7;
+    } else if (args.size() >= 2) {
+        throw Error(keel::format("exist: unknown searchType '{}'", typeFilter),
+                    0, 0, "exist", "", "numkit:exist:badOptValue");
     }
 
     outs[0] = Value::scalar(code, ctx.engine->allocator());
 }
 
-void rt_clearvars(keel::ArrayRef<Value> args, keel::usize,
+void rt_clearvars(keel::ArrayRef<Value> args, keel::usize nargout,
                    keel::MutArrayRef<Value> outs, CallContext &ctx)
 {
+    if (nargout > 0u)
+        throw numkit::Error("clearvars: too many output arguments", 0, 0, "clearvars", "", "numkit:clearvars:nargout");
     auto *env = ctx.env;
     EngineAccess::syncFrameToEnv(coreEngine(ctx), env);
+
+    keel::Array<keel::String> candidates = env->localNames();
+    for (const auto &p : env->persistentNames())
+        candidates.push_back(p.clone());
+
     if (args.empty()) {
-        for (const auto &n : env->localNames())
-            env->remove(n);
-        keel::Array<keel::String> pnames;
-        pnames.reserve(env->persistentNames().size());
-        for (const auto &p : env->persistentNames())
-            pnames.push_back(p.clone());
-        for (const auto &n : pnames)
-            env->remove(n);
+        for (const auto &n : candidates) env->remove(n);
         EngineAccess::syncEnvRemovalsToFrame(coreEngine(ctx), env);
         outs[0] = Value();
         return;
     }
     bool exceptMode = false;
-    keel::Array<keel::String> names;
+    bool regexpMode = false;
+    keel::Array<keel::String> pats;
     for (keel::usize i = 0; i < args.size(); ++i) {
         if (!args[i].isText()) continue;
         keel::String s = args[i].toString();
         if (s == "-except") { exceptMode = true; continue; }
-        names.push_back(keel::move(s));
+        if (s == "-regexp") { regexpMode = true; continue; }
+        pats.push_back(keel::move(s));
     }
-    if (exceptMode) {
-        keel::HashSet<keel::String> keep;
-        for (const auto &n : names)
-            keep.insert(n.clone());
-        for (const auto &n : env->localNames()) {
-            if (!keep.contains(n)) env->remove(n);
+
+    if (regexpMode) {
+        keel::Array<keel::regex::Regex> res;
+        for (const auto &patStr : pats) {
+            auto compiled = keel::regex::Regex::compile(patStr);
+            if (compiled.is_err()) {
+                throw numkit::Error(
+                    keel::format("clearvars -regexp: invalid pattern '{}' ({})",
+                                 patStr,
+                                 keel::regex::error_message(compiled.error().code)).c_str());
+            }
+            res.push_back(keel::move(compiled.value()));
         }
-        keel::Array<keel::String> pnames;
-        pnames.reserve(env->persistentNames().size());
-        for (const auto &p : env->persistentNames())
-            pnames.push_back(p.clone());
-        for (const auto &n : pnames) {
-            if (!keep.contains(n)) env->remove(n);
+        for (const auto &n : candidates) {
+            bool hit = false;
+            for (const auto &re : res) {
+                if (re.is_match(n)) { hit = true; break; }
+            }
+            if (exceptMode ? !hit : hit) env->remove(n);
         }
     } else {
-        for (const auto &n : names) env->remove(n);
+        for (const auto &n : candidates) {
+            bool hit = false;
+            for (const auto &pat : pats) {
+                if (matchClearGlob(pat, n)) { hit = true; break; }
+            }
+            if (exceptMode ? !hit : hit) env->remove(n);
+        }
     }
     EngineAccess::syncEnvRemovalsToFrame(coreEngine(ctx), env);
     outs[0] = Value();

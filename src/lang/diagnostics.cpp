@@ -6,16 +6,69 @@
 #include <keel/memory.h>
 #include <keel/ref.h>
 #include <keel/string.h>
+#include <keel/utf8.h>
 #include "engine/engine_internal.hpp"
 #include "lang/lang_internal.hpp"
 #include <numkit/value/text_format.hpp>
 #include <numkit/core/engine.hpp>
 
+#include <numkit/value/argcheck.hpp>
 #include <numkit/value/value.hpp>
 #include <numkit/value/error.hpp>
 
 namespace numkit::lang {
 using numkit::formatOnce;
+
+namespace {
+
+bool isMExceptionObj(const Value &v) noexcept
+{
+    return v.isObject() && v.objectClassNameRef() == "MException";
+}
+
+bool isMExceptionLike(const Value &v) noexcept
+{
+    return v.isStruct() || isMExceptionObj(v);
+}
+
+const Value *getExField(const Value &v, keel::StringRef name)
+{
+    if (v.isStruct())
+        return v.hasField(name) ? &v.field(name) : nullptr;
+    if (isMExceptionObj(v)) {
+        const ObjectState *st = v.objectStateAt(0u);
+        return st ? st->props.get(name) : nullptr;
+    }
+    return nullptr;
+}
+
+bool isValidExceptionId(keel::StringRef id) noexcept
+{
+    if (id.empty())
+        return true;
+    keel::usize nColons = 0u;
+    keel::usize start = 0u;
+    for (keel::usize i = 0u; i <= id.size(); ++i) {
+        if (i == id.size() || id[i] == ':') {
+            if (i == start)
+                return false;
+            const char first = id[start];
+            if (!keel::is_ascii_alpha(first))
+                return false;
+            for (keel::usize k = start + 1u; k < i; ++k) {
+                const char c = id[k];
+                if (!keel::is_ascii_alnum(c) && c != '_')
+                    return false;
+            }
+            if (i < id.size())
+                ++nColons;
+            start = i + 1u;
+        }
+    }
+    return nColons >= 1u;
+}
+
+} // namespace
 
 // ════════════════════════════════════════════════════════════════════════
 // Public API
@@ -32,13 +85,12 @@ void error(keel::ArrayRef<Value> args)
         return;
     }
 
-    // error(MException-struct)
-    if (args[0].isStruct()) {
-        keel::String msg = args[0].hasField("message") ? args[0].field("message").toString()
-                                                       : keel::String::from("Error");
-        keel::String id = args[0].hasField("identifier")
-                              ? args[0].field("identifier").toString()
-                              : keel::String();
+    // error(MException object or struct)
+    if (isMExceptionLike(args[0])) {
+        const Value *mf = getExField(args[0], "message");
+        const Value *idf = getExField(args[0], "identifier");
+        keel::String msg = mf ? mf->toString() : keel::String::from("Error");
+        keel::String id = idf ? idf->toString() : keel::String();
         throw Error(msg, 0, 0, "", "", id);
     }
 
@@ -66,6 +118,9 @@ void warning(Engine &engine, keel::ArrayRef<Value> args)
 {
     if (args.empty())
         return;
+    if (!args[0].isText())
+        throw Error("warning: first argument must be a string or char vector",
+                    0, 0, "warning", "", "numkit:warning:badArg");
     keel::String first = args[0].toString();
     keel::String msg;
     keel::String id;
@@ -81,7 +136,14 @@ void warning(Engine &engine, keel::ArrayRef<Value> args)
         msg = keel::move(first);
     }
     engine.setLastWarn(msg, id);
-    engine.outputText(keel::format("Warning: {}\n", msg));
+    const auto *ss = EngineAccess::sessionStateMut(engine);
+    bool suppressed = ss ? ss->warnAllOff : false;
+    if (ss && !id.empty()) {
+        if (const bool *st = ss->warnStates.get(id))
+            suppressed = !(*st);
+    }
+    if (!suppressed)
+        engine.outputText(keel::format("Warning: {}\n", msg));
 }
 
 Value mexception(keel::ArrayRef<Value> args, keel::Allocator *mr)
@@ -89,44 +151,51 @@ Value mexception(keel::ArrayRef<Value> args, keel::Allocator *mr)
     if (args.size() < 2)
         throw Error("MException requires identifier and message", 0, 0,
                      "MException", "", "numkit:MException:nargin");
+    if (!args[0].isText())
+        throw Error("MException: identifier must be text", 0, 0,
+                     "MException", "", "numkit:MException:badIdentifier");
     keel::String id = args[0].toString();
+    if (!isValidExceptionId(id.as_ref())) {
+        throw Error(keel::format("Invalid MException identifier '{}'.", id).c_str(), 0, 0,
+                     "MException", "", "numkit:MException:invalidIdentifier");
+    }
     keel::String second = args[1].toString();
     keel::String msg = (args.size() > 2)
                            ? formatOnce(second, args, 2)
                            : keel::move(second);
-    auto me = Value::structure(mr);
-    me.field("identifier") = Value::fromString(id, mr);
-    me.field("message") = Value::fromString(msg, mr);
-    me.field("stack") = Value::structArray(0, 1, mr);
-    me.field("cause") = Value::cell(0, 1, mr);
-    return me;
+    return makeMExceptionObject(msg.as_ref(), id.as_ref(), {}, mr);
 }
 
 Value addCauseStruct(const Value &baseMe, const Value &causeMe, keel::Allocator *mr)
 {
-    if (!baseMe.isStruct() || !causeMe.isStruct())
+    if (!isMExceptionLike(baseMe) || !isMExceptionLike(causeMe))
         throw Error("addCause: both arguments must be MException values",
                     0, 0, "addCause", "", "numkit:MException:badCause");
-    Value out = baseMe;
-    Value existing = out.hasField("cause") ? out.field("cause") : Value::cell(0, 1, mr);
+    const Value *existingPtr = getExField(baseMe, "cause");
+    const Value existing = existingPtr ? *existingPtr : Value::cell(0, 1, mr);
     const keel::usize n = existing.isCell() ? existing.numel() : 0u;
     Value next = Value::cell(n + 1u, 1u, mr);
     for (keel::usize i = 0u; i < n; ++i)
         next.cellAt(i) = existing.cellAt(i);
     next.cellAt(n) = causeMe;
-    out.field("cause") = keel::move(next);
+    Value out = baseMe;
+    if (out.isStruct()) {
+        out.field("cause") = keel::move(next);
+    } else if (ObjectState *st = out.objectStateMut()) {
+        st->props.put(keel::String::from("cause", mr), keel::move(next));
+    }
     return out;
 }
 
 void rethrowStruct(const Value &me)
 {
-    if (!me.isStruct())
-        throw Error("rethrow requires an MException struct", 0, 0, "rethrow", "",
-                     "numkit:rethrow:notStruct");
-    keel::String msg = me.hasField("message") ? me.field("message").toString()
-                                              : keel::String::from("Error");
-    keel::String id = me.hasField("identifier") ? me.field("identifier").toString()
-                                                : keel::String::from("numkit:error");
+    if (!isMExceptionLike(me))
+        throw Error("rethrow requires an MException value", 0, 0, "rethrow", "",
+                     "numkit:rethrow:notMException");
+    const Value *mf = getExField(me, "message");
+    const Value *idf = getExField(me, "identifier");
+    keel::String msg = mf ? mf->toString() : keel::String::from("Error");
+    keel::String id = idf ? idf->toString() : keel::String::from("numkit:error");
     throw Error(msg, 0, 0, "", "", id);
 }
 
@@ -140,14 +209,12 @@ void assertCond(keel::ArrayRef<Value> args)
     if (args.size() == 1)
         throw Error("Assertion failed.", 0, 0, "", "", "numkit:assert");
 
-    // assert(cond, MException struct)
-    if (args[1].isStruct()) {
-        keel::String msg = args[1].hasField("message")
-                               ? args[1].field("message").toString()
-                               : keel::String::from("Assertion failed.");
-        keel::String id = args[1].hasField("identifier")
-                              ? args[1].field("identifier").toString()
-                              : keel::String::from("numkit:assert");
+    // assert(cond, MException object or struct)
+    if (isMExceptionLike(args[1])) {
+        const Value *mf = getExField(args[1], "message");
+        const Value *idf = getExField(args[1], "identifier");
+        keel::String msg = mf ? mf->toString() : keel::String::from("Assertion failed.");
+        keel::String id = idf ? idf->toString() : keel::String::from("numkit:assert");
         throw Error(msg, 0, 0, "", "", id);
     }
 
@@ -178,11 +245,12 @@ namespace detail {
 
 void restoreExceptionStack(const Value &me, CallContext &ctx)
 {
-    if (!ctx.engine || !me.isStruct() || !me.hasField("stack"))
+    if (!ctx.engine || !isMExceptionLike(me))
         return;
-    const Value &st = me.field("stack");
-    if (!st.isStruct() || st.numel() == 0)
+    const Value *stPtr = getExField(me, "stack");
+    if (!stPtr || !stPtr->isStruct() || stPtr->numel() == 0)
         return;
+    const Value &st = *stPtr;
     keel::Array<CallStackFrame> frames;
     frames.reserve(st.numel());
     const bool isArr = st.isStructArray();
@@ -203,27 +271,124 @@ void restoreExceptionStack(const Value &me, CallContext &ctx)
 
 void rt_error(keel::ArrayRef<Value> args, keel::usize, keel::MutArrayRef<Value>, CallContext &ctx)
 {
-    if (!args.empty() && args[0].isStruct())
+    if (!args.empty() && isMExceptionLike(args[0]))
         restoreExceptionStack(args[0], ctx);
     error(args);
 }
 
-void rt_warning(keel::ArrayRef<Value> args, keel::usize, keel::MutArrayRef<Value>, CallContext &ctx)
+void rt_warning(keel::ArrayRef<Value> args, keel::usize nargout, keel::MutArrayRef<Value> outs, CallContext &ctx)
 {
-    warning(coreEngine(ctx), args);
+    Engine &eng = coreEngine(ctx);
+    auto *mr = eng.allocator();
+    auto *ss = EngineAccess::sessionStateMut(eng);
+    auto makeStateStruct = [&](keel::StringRef id, bool isOn) {
+        Value s = Value::structure(mr);
+        s.field("identifier") = Value::fromString(id, mr);
+        s.field("state") = Value::fromString(isOn ? "on" : "off", mr);
+        return s;
+    };
+    auto queryOneState = [&](keel::StringRef id) -> bool {
+        if (id.equals_ignore_ascii_case("all"))
+            return !(ss && ss->warnAllOff);
+        if (ss) {
+            if (const bool *st = ss->warnStates.get(id))
+                return *st;
+            if (ss->warnAllOff) return false;
+        }
+        return true;
+    };
+    auto snapshotAllStates = [&]() -> Value {
+        keel::Array<keel::String> ids;
+        ids.push_back(keel::String::from("all"));
+        if (ss) {
+            for (const auto &[k, _] : ss->warnStates)
+                if (!k.equals_ignore_ascii_case("all")) ids.push_back(k.clone());
+        }
+        Value sa = Value::structArray(ids.size(), 1u, mr);
+        for (keel::usize i = 0u; i < ids.size(); ++i) {
+            sa.setField(i, "identifier", Value::fromString(ids[i].as_ref(), mr));
+            sa.setField(i, "state", Value::fromString(queryOneState(ids[i].as_ref()) ? "on" : "off", mr));
+        }
+        return sa;
+    };
+
+    if (args.empty()) {
+        if (nargout > 0u) outs[0] = snapshotAllStates();
+        else eng.outputText(ss && ss->warnAllOff ? "All warnings are 'off'.\n" : "All warnings are 'on'.\n");
+        return;
+    }
+
+    if (args.size() == 1u && args[0].isStruct()) {
+        const Value &sv = args[0];
+        Value prev = snapshotAllStates();
+        for (keel::usize i = 0u; i < sv.numel(); ++i) {
+            const auto &fields = sv.isStructArray() ? sv.structArrayElem(i) : sv.structFields();
+            const Value *idVal = fields.get("identifier");
+            const Value *stVal = fields.get("state");
+            const keel::String id = idVal ? idVal->toString() : keel::String::from("all");
+            const keel::String st = stVal ? stVal->toString() : keel::String::from("on");
+            const bool isOn = !st.equals_ignore_ascii_case("off");
+            if (id.equals_ignore_ascii_case("all")) {
+                if (ss) ss->warnAllOff = !isOn;
+            } else if (ss) {
+                ss->warnStates.put(id.clone(), isOn);
+            }
+        }
+        if (nargout > 0u) outs[0] = keel::move(prev);
+        return;
+    }
+
+    if (!args[0].isText())
+        throw Error("warning: first argument must be a string, char vector, or state struct",
+                    0, 0, "warning", "", "numkit:warning:badArg");
+
+    const keel::String first = args[0].toString();
+    const bool isCtrl = first.is_one_of_ignore_ascii_case({"on", "off", "query"});
+    if (isCtrl && args.size() <= 2u) {
+        const keel::String targetId = (args.size() == 2u)
+            ? (args[1].isText() ? args[1].toString() : throw Error("warning: identifier must be text", 0, 0, "warning", "", "numkit:warning:badId"))
+            : keel::String::from("all");
+        const bool wasOn = queryOneState(targetId.as_ref());
+        Value prev = (first.equals_ignore_ascii_case("query") && targetId.equals_ignore_ascii_case("all"))
+            ? snapshotAllStates()
+            : makeStateStruct(targetId.as_ref(), wasOn);
+        if (first.equals_ignore_ascii_case("on")) {
+            if (targetId.equals_ignore_ascii_case("all")) {
+                if (ss) { ss->warnAllOff = false; ss->warnStates.clear(); }
+            } else if (ss) {
+                ss->warnStates.put(targetId.clone(), true);
+            }
+        } else if (first.equals_ignore_ascii_case("off")) {
+            if (targetId.equals_ignore_ascii_case("all")) {
+                if (ss) ss->warnAllOff = true;
+            } else if (ss) {
+                ss->warnStates.put(targetId.clone(), false);
+            }
+        } else if (nargout == 0u) {
+            eng.outputText(keel::format("The state of warning '{}' is '{}'.\n", targetId, wasOn ? "on" : "off"));
+        }
+        if (nargout > 0u) outs[0] = keel::move(prev);
+        return;
+    }
+
+    warning(eng, args);
+    if (nargout > 0u) outs[0] = Value();
 }
 
 void rt_lastwarn(keel::ArrayRef<Value> args, keel::usize nargout, keel::MutArrayRef<Value> outs,
                  CallContext &ctx)
 {
+    argcheck::checkNargout(nargout, 2u, "lastwarn");
     auto *mr = ctx.engine->allocator();
-    // Two-output read form: [msg, id] = lastwarn();
+    auto charOrEmpty = [mr](keel::StringRef s) {
+        return s.empty() ? Value::matrix(0u, 0u, ValueType::CHAR, mr)
+                         : Value::fromString(s, mr);
+    };
     if (args.empty()) {
-        outs[0] = Value::fromString(coreEngine(ctx).lastWarnMsg(), mr);
-        if (nargout > 1) outs[1] = Value::fromString(coreEngine(ctx).lastWarnId(), mr);
+        outs[0] = charOrEmpty(coreEngine(ctx).lastWarnMsg().as_ref());
+        if (nargout > 1u) outs[1] = charOrEmpty(coreEngine(ctx).lastWarnId().as_ref());
         return;
     }
-    // Set form: lastwarn(msg) or lastwarn(msg, id).
     if (!args[0].isText())
         throw Error("lastwarn: msg must be a char or string",
                      0, 0, "lastwarn", "", "numkit:lastwarn:badArg");
@@ -235,35 +400,42 @@ void rt_lastwarn(keel::ArrayRef<Value> args, keel::usize nargout, keel::MutArray
                          0, 0, "lastwarn", "", "numkit:lastwarn:badId");
         id = args[1].toString();
     }
+    const keel::String prevMsg = coreEngine(ctx).lastWarnMsg().clone();
+    const keel::String prevId  = coreEngine(ctx).lastWarnId().clone();
     coreEngine(ctx).setLastWarn(msg, id);
-    // The reference set form returns nothing; we mirror that.
-    if (nargout > 0) outs[0] = Value::fromString("", mr);
+    if (nargout > 0u) outs[0] = charOrEmpty(prevMsg.as_ref());
+    if (nargout > 1u) outs[1] = charOrEmpty(prevId.as_ref());
 }
 
-void rt_MException(keel::ArrayRef<Value> args, keel::usize, keel::MutArrayRef<Value> outs, CallContext &ctx)
+void rt_MException(keel::ArrayRef<Value> args, keel::usize nargout, keel::MutArrayRef<Value> outs, CallContext &ctx)
 {
+    argcheck::checkNargout(nargout, 1u, "MException");
     outs[0] = mexception(args, ctx.engine->allocator());
 }
 
 void rt_rethrow(keel::ArrayRef<Value> args, keel::usize, keel::MutArrayRef<Value>, CallContext &ctx)
 {
     if (args.empty())
-        throw Error("rethrow requires an MException struct", 0, 0, "rethrow", "",
+        throw Error("rethrow requires an MException value", 0, 0, "rethrow", "",
                      "numkit:rethrow:nargin");
     restoreExceptionStack(args[0], ctx);
-    if (ctx.engine && args[0].isStruct() && args[0].hasField("cause"))
-        EngineAccess::setPendingThrowCause(coreEngine(ctx), args[0].field("cause"));
+    if (ctx.engine) {
+        if (const Value *cf = getExField(args[0], "cause"))
+            EngineAccess::setPendingThrowCause(coreEngine(ctx), *cf);
+    }
     rethrowStruct(args[0]);
 }
 
 void rt_throw(keel::ArrayRef<Value> args, keel::usize, keel::MutArrayRef<Value>, CallContext &ctx)
 {
     if (args.empty())
-        throw Error("throw requires an MException struct", 0, 0, "throw", "",
+        throw Error("throw requires an MException value", 0, 0, "throw", "",
                      "numkit:throw:nargin");
     restoreExceptionStack(args[0], ctx);
-    if (ctx.engine && args[0].isStruct() && args[0].hasField("cause"))
-        EngineAccess::setPendingThrowCause(coreEngine(ctx), args[0].field("cause"));
+    if (ctx.engine) {
+        if (const Value *cf = getExField(args[0], "cause"))
+            EngineAccess::setPendingThrowCause(coreEngine(ctx), *cf);
+    }
     rethrowStruct(args[0]);
 }
 
@@ -387,6 +559,49 @@ void registerDiagnosticsRuntime(Engine &engine)
     engine.registerFunction("rethrow",    &detail::rt_rethrow);
     engine.registerFunction("throw",      &detail::rt_throw);
     engine.registerFunction("assert",     &detail::rt_assert);
+
+    keel::Allocator *clsAlloc = engine.allocator() ? engine.allocator() : keel::default_allocator();
+    BuiltinClass meCls;
+    meCls.name = keel::String::from("MException", clsAlloc);
+    meCls.isHandle = false;
+    for (const char *pn : {"identifier", "message", "stack", "cause"})
+        meCls.propNames.push_back(keel::String::from(pn, clsAlloc));
+    meCls.construct = [](keel::ArrayRef<Value> args, CallContext &c) -> Value {
+        return mexception(args, c.engine->allocator());
+    };
+    meCls.propGet = [](const Value &self, keel::StringRef name, Value &out, CallContext &) -> bool {
+        if (name != "identifier" && name != "message" && name != "stack" && name != "cause")
+            return false;
+        const ObjectState *st = self.objectStateAt(0u);
+        if (st) {
+            if (const Value *v = st->props.get(name)) {
+                out = *v;
+                return true;
+            }
+        }
+        out = Value();
+        return true;
+    };
+    meCls.methods.put(keel::String::from("addCause", clsAlloc),
+                      [](Value &self, keel::ArrayRef<Value> args, keel::usize nargout,
+                         keel::MutArrayRef<Value> outs, CallContext &c) {
+        argcheck::checkNargin(args.size(), 1u, 1u, "addCause");
+        argcheck::checkNargout(nargout, 1u, "addCause");
+        outs[0] = addCauseStruct(self, args[0], c.engine->allocator());
+    });
+    meCls.methods.put(keel::String::from("throw", clsAlloc),
+                      [](Value &self, keel::ArrayRef<Value> args, keel::usize,
+                         keel::MutArrayRef<Value>, CallContext &c) {
+        argcheck::checkNargin(args.size(), 0u, 0u, "throw");
+        detail::rt_throw(keel::ArrayRef<Value>(&self, 1u), 0u, {}, c);
+    });
+    meCls.methods.put(keel::String::from("rethrow", clsAlloc),
+                      [](Value &self, keel::ArrayRef<Value> args, keel::usize,
+                         keel::MutArrayRef<Value>, CallContext &c) {
+        argcheck::checkNargin(args.size(), 0u, 0u, "rethrow");
+        detail::rt_rethrow(keel::ArrayRef<Value>(&self, 1u), 0u, {}, c);
+    });
+    engine.registerClass(keel::move(meCls));
 }
 
 } // namespace numkit::lang

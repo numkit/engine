@@ -24,6 +24,22 @@ void Engine::registerFunction(keel::StringRef ns,
     registerDynamicFunction(ns, name, ExternalFunc(fn));
 }
 
+void Engine::registerFunctionArity(keel::StringRef ns,
+                                   keel::StringRef name,
+                                   keel::i32 maxOut)
+{
+    if (maxOut < 0 || name.empty())
+        return;
+    const keel::String full = ns.empty() ? keel::String::from(name) : keel::format("{}.{}", ns, name);
+    if (const auto *arc = funcReg_->externalFuncs.get(full); arc && *arc)
+        funcReg_->externalMaxOuts.put(reinterpret_cast<keel::usize>(arc->get()), maxOut);
+}
+
+void Engine::registerFunctionArity(keel::StringRef name, keel::i32 maxOut)
+{
+    registerFunctionArity(keel::StringRef{}, name, maxOut);
+}
+
 bool Engine::registerFunctionIfAbsent(keel::StringRef ns,
                                       keel::StringRef name,
                                       BuiltinFn fn)

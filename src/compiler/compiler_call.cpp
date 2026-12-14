@@ -260,7 +260,7 @@ keel::u16 Compiler::compileCall(const ASTNode *node)
                                      dst,
                                      fhReg,
                                      argBase,
-                                     0,
+                                     (callNargout == 0) ? 1 : 0,
                                      keel::as<keel::u16>(argRegs.size())));
         recordCallArgNames(node, callIdx);
         return dst;
@@ -415,7 +415,7 @@ keel::u16 Compiler::compileCall(const ASTNode *node)
                                      dst,
                                      fhReg,
                                      argBase,
-                                     0,
+                                     (callNargout == 0) ? 1 : 0,
                                      keel::as<keel::u16>(argRegs.size())));
         recordCallArgNames(node, callIdx);
         return dst;

@@ -32,6 +32,7 @@ Value rmfieldOp(const Value &s, const Value &f, keel::Allocator *mr) { return nu
 
 void fnCell(keel::ArrayRef<Value> args, keel::usize nargout, keel::MutArrayRef<Value> outs, CallContext &ctx)
 {
+    argcheck::checkNargin(args.size(), 1u, "cell");
     argcheck::checkNargout(nargout, 1u, "cell");
     if (!outs.empty()) outs[0] = numkit::cell(args, ctxAlloc(ctx));
 }
@@ -46,6 +47,11 @@ void fnMat2cell(keel::ArrayRef<Value> args, keel::usize nargout, keel::MutArrayR
 void fnDeal(keel::ArrayRef<Value> args, keel::usize nargout, keel::MutArrayRef<Value> outs, CallContext &)
 {
     argcheck::checkNargin(args.size(), 1u, "deal");
+    const keel::usize effOut = keel::max<keel::usize>(nargout, keel::usize{1u});
+    if (args.size() != 1u && args.size() != effOut) {
+        throw Error("deal: the number of outputs should match the number of inputs.",
+                    0, 0, "deal", "", "numkit:deal:narginNargoutMismatch");
+    }
     if (args.size() == 1u) {
         for (keel::usize i = 0u; i < nargout && i < outs.size(); ++i)
             outs[i] = args[0];
@@ -56,6 +62,36 @@ void fnDeal(keel::ArrayRef<Value> args, keel::usize nargout, keel::MutArrayRef<V
         outs[i] = args[i];
 }
 
+namespace {
+
+void dispCellRecursive(Engine &eng, const Value &c, keel::StringRef prefix)
+{
+    if (!c.isCell()) return;
+    const keel::usize rows = c.dims().rows();
+    const keel::usize cols = c.dims().cols();
+    const bool isMat = (rows > 1u && cols > 1u) || (c.dims().ndim() > 2);
+    if (c.isEmpty()) {
+        eng.outputText(keel::format("{} = {{}}\n", prefix).as_ref());
+        return;
+    }
+    for (keel::usize i = 0u; i < c.numel(); ++i) {
+        const keel::String sub = isMat
+            ? keel::format("{}{{{},{}}}", prefix, (i % rows) + 1u, (i / rows) + 1u)
+            : keel::format("{}{{{}}}", prefix, i + 1u);
+        const Value &elem = c.cellAt(i);
+        if (elem.isCell() && !elem.isEmpty()) {
+            dispCellRecursive(eng, elem, sub.as_ref());
+        } else {
+            eng.outputText(keel::format("{} =\n", sub).as_ref());
+            keel::String disp = elem.formatDisplay("", eng.displayFormat());
+            disp.push_back('\n');
+            eng.outputText(disp.as_ref());
+        }
+    }
+}
+
+} // namespace
+
 void fnCelldisp(keel::ArrayRef<Value> args, keel::usize nargout, keel::MutArrayRef<Value>, CallContext &ctx)
 {
     argcheck::checkNargin(args.size(), 1u, 2u, "celldisp");
@@ -63,15 +99,18 @@ void fnCelldisp(keel::ArrayRef<Value> args, keel::usize nargout, keel::MutArrayR
     const Value &c = args[0];
     if (!c.isCell())
         throw Error("celldisp: input must be a cell", 0, 0, "celldisp", "", "numkit:celldisp:notCell");
-    const keel::String name = (args.size() >= 2u) ? args[1].toString() : keel::String::from("ans");
-    for (keel::usize i = 0u; i < c.numel(); ++i) {
-        if (ctx.engine) {
-            ctx.engine->outputText(keel::format("{}{{{}}} =\n", name, i + 1u).as_ref());
-            keel::String disp = c.cellAt(i).formatDisplay("", coreEngine(ctx).displayFormat());
-            disp.push_back('\n');
-            ctx.engine->outputText(disp.as_ref());
-        }
+    keel::String name;
+    if (args.size() >= 2u) {
+        if (!args[1].isText())
+            throw Error("celldisp: second argument must be text", 0, 0, "celldisp", "", "numkit:celldisp:badName");
+        name = args[1].toString();
+    } else {
+        name = coreEngine(ctx).currentBuiltinArgName(1u);
     }
+    if (name.empty())
+        name = keel::String::from("ans");
+    if (ctx.engine)
+        dispCellRecursive(coreEngine(ctx), c, name.as_ref());
 }
 
 void fnStruct(keel::ArrayRef<Value> args, keel::usize nargout, keel::MutArrayRef<Value> outs, CallContext &ctx)

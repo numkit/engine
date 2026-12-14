@@ -8,6 +8,7 @@
 #include <keel/array.h>
 #include <keel/core.h>
 #include <keel/format.h>
+#include <keel/fs.h>
 #include <keel/hash_set.h>
 #include <keel/string.h>
 
@@ -134,9 +135,70 @@ void rt_help(keel::ArrayRef<Value> args, keel::usize nargout,
 void rt_what(keel::ArrayRef<Value> args, keel::usize nargout,
              keel::MutArrayRef<Value> outs, CallContext &ctx)
 {
+    argcheck::checkNargin(args.size(), 0u, 1u, "what");
+    argcheck::checkNargout(nargout, 1u, "what");
     Engine &eng = coreEngine(ctx);
     auto *mr = eng.allocator();
-    const keel::String topic = args.empty() ? keel::String::from("lang", mr) : args[0].toString();
+
+    auto toCellCol = [mr](keel::Array<keel::String> &items) {
+        keel::sort(items.begin(), items.end());
+        Value c = Value::cell(items.size(), 1u, mr);
+        for (keel::usize i = 0; i < items.size(); ++i)
+            c.cellAt(i) = Value::fromString(items[i].as_ref(), mr);
+        return c;
+    };
+
+    keel::String dirPath(mr);
+    if (args.empty()) {
+        dirPath = eng.cwd().empty() ? keel::String::from(".", mr) : eng.cwd().clone(mr);
+    } else {
+        if (!args[0].isText())
+            throw Error("what: argument must be text", 0, 0, "what", "", "numkit:what:badArg");
+        dirPath = args[0].toString();
+    }
+
+    keel::String resolvedDir = dirPath.clone(mr);
+    if (!keel::fs_is_dir(resolvedDir.as_ref())) {
+        auto rp = eng.resolvePath(dirPath.as_ref());
+        if (!rp.path.empty() && keel::fs_is_dir(rp.path.as_ref()))
+            resolvedDir = rp.path.clone(mr);
+    }
+
+    if (keel::fs_is_dir(resolvedDir.as_ref())) {
+        keel::Array<keel::String> mFiles(mr), matFiles(mr), clsDirs(mr), pkgDirs(mr);
+        keel::discard(keel::fs_read_dir(resolvedDir.as_ref(), [&](const keel::DirEntry &de) -> bool {
+            if (de.is_dir) {
+                if (de.name.starts_with("@") && de.name.size() > 1u)
+                    clsDirs.push_back(keel::String::from(de.name.substr(1u), mr));
+                else if (de.name.starts_with("+") && de.name.size() > 1u)
+                    pkgDirs.push_back(keel::String::from(de.name.substr(1u), mr));
+            } else if (de.is_file) {
+                if (de.name.ends_with(".m"))
+                    mFiles.push_back(keel::String::from(de.name, mr));
+                else if (de.name.ends_with(".mat"))
+                    matFiles.push_back(keel::String::from(de.name, mr));
+            }
+            return true;
+        }));
+        if (nargout > 0u) {
+            Value st = Value::structure(mr);
+            st.field("path") = Value::fromString(resolvedDir.as_ref(), mr);
+            st.field("m") = toCellCol(mFiles);
+            st.field("mat") = toCellCol(matFiles);
+            st.field("classes") = toCellCol(clsDirs);
+            st.field("packages") = toCellCol(pkgDirs);
+            outs[0] = keel::move(st);
+        } else {
+            keel::String out(mr);
+            keel::format_into(out, "Files in {}:\n", resolvedDir);
+            for (const auto &fn : mFiles) keel::format_into(out, "  {}\n", fn);
+            eng.outputText(out);
+            outs[0] = Value();
+        }
+        return;
+    }
+
+    const keel::String topic = args.empty() ? keel::String::from("lang", mr) : dirPath.clone(mr);
     const DynamicHelpTopic *t = findTopic(eng, topic.as_ref());
 
     keel::Array<keel::String> funcs(mr);
@@ -146,12 +208,10 @@ void rt_what(keel::ArrayRef<Value> args, keel::usize nargout,
             funcs.push_back(it.name.clone(mr));
     }
     if (nargout > 0) {
-        Value cellM = Value::cell(funcs.size(), 1u, mr);
-        for (keel::usize i = 0; i < funcs.size(); ++i)
-            cellM.cellAt(i) = Value::fromString(funcs[i].as_ref(), mr);
         Value st = Value::structure(mr);
         st.field("path") = Value::fromString(t ? t->category.as_ref() : topic.as_ref(), mr);
-        st.field("m") = keel::move(cellM);
+        st.field("m") = toCellCol(funcs);
+        st.field("mat") = Value::cell(0, 1u, mr);
         st.field("classes") = Value::cell(0, 1u, mr);
         st.field("packages") = Value::cell(0, 1u, mr);
         outs[0] = keel::move(st);
@@ -197,10 +257,23 @@ void rt_builtins(keel::ArrayRef<Value> args, keel::usize,
     outs[0] = keel::move(cellOut);
 }
 
-void rt_categories(keel::ArrayRef<Value>, keel::usize,
+void rt_categories(keel::ArrayRef<Value> args, keel::usize nargout,
                    keel::MutArrayRef<Value> outs, CallContext &ctx)
 {
     Engine &eng = coreEngine(ctx);
+    if (!args.empty()) {
+        if (args[0].isObject() && args[0].objectClassNameRef() == "categorical") {
+            if (const BuiltinClass *cls = eng.findClass("categorical")) {
+                if (const ObjectMethod *m = cls->methods.get(keel::StringRef("categories"))) {
+                    Value selfCopy = args[0];
+                    (*m)(selfCopy, args.slice(1u), nargout, outs, ctx);
+                    return;
+                }
+            }
+        }
+        throw Error("categories: input must be a categorical array",
+                    0, 0, "categories", "", "numkit:categories:invalidInput");
+    }
     auto *mr = eng.allocator();
     const auto &topics = EngineAccess::dynamicHelpTopics(eng);
     Value cellOut = Value::cell(topics.size(), 1u, mr);

@@ -31,6 +31,7 @@ void registerArgumentsRuntime(Engine &engine);       // arguments_runtime.cpp
 void registerOopBuiltins(Engine &engine);            // oop_builtins.cpp
 
 // ── Process ops internal helpers ───────────────────────────────────────────
+bool isvarname(keel::StringRef s);
 void systemCmd(const Value &cmd, const Value &echoOpt, keel::MutArrayRef<Value> outs,
                keel::Allocator *mr = nullptr);
 void runNative(const Value &script, keel::MutArrayRef<Value> outs,

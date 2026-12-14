@@ -44,48 +44,64 @@ public:
 
     void registerFunction(keel::StringRef ns, keel::StringRef name, BuiltinFn fn) override {
         if (name.empty() || !fn) return;
-        if (!prefixNs_.empty()) {
-            keel::StringRef sub = ns;
-            keel::usize dot = sub.find('.');
-            if (dot != keel::kInvalidIndex) {
-                sub = sub.substr(dot + 1);
-            }
-            if (!sub.empty() && sub != prefixNs_.as_ref()) {
-                engine_.registerFunctionIfAbsent(prefixNs_, name, fn);
-                keel::String fullSub = keel::format("{}.{}", prefixNs_, sub);
-                engine_.registerFunctionIfAbsent(fullSub, name, fn);
-            } else {
-                engine_.registerFunctionIfAbsent(prefixNs_, name, fn);
-            }
-        } else if (ns.empty()) {
-            if (!defaultNs_.empty()) {
-                engine_.registerFunctionIfAbsent(defaultNs_, name, fn);
-            } else {
-                engine_.registerFunctionIfAbsent(name, fn);
-            }
-        } else {
-            keel::usize dot = ns.find('.');
-            keel::StringRef topNs = (dot != keel::kInvalidIndex) ? ns.substr(0, dot) : ns;
-            engine_.markPluginNamespace(topNs, /*isolated=*/false);
-            if (dot != keel::kInvalidIndex) {
-                engine_.registerFunctionIfAbsent(ns, name, fn);
-                engine_.registerFunctionIfAbsent(topNs, name, fn);
-            } else {
-                engine_.registerFunctionIfAbsent(ns, name, fn);
-            }
-        }
+        forEachTarget_(ns, name, [&](keel::StringRef targetNs, keel::StringRef fnName) {
+            if (targetNs.empty())
+                engine_.registerFunctionIfAbsent(fnName, fn);
+            else
+                engine_.registerFunctionIfAbsent(targetNs, fnName, fn);
+        });
     }
 
     void registerFunction(keel::StringRef name, BuiltinFn fn) override {
         if (name.empty() || !fn) return;
+        forEachTarget_(keel::StringRef{}, name, [&](keel::StringRef targetNs, keel::StringRef fnName) {
+            if (targetNs.empty())
+                engine_.registerFunctionIfAbsent(fnName, fn);
+            else
+                engine_.registerFunctionIfAbsent(targetNs, fnName, fn);
+        });
+    }
+
+    void registerFunctionArity(keel::StringRef ns, keel::StringRef name, keel::i32 maxOut) override {
+        if (name.empty() || maxOut < 0) return;
+        forEachTarget_(ns, name, [&](keel::StringRef targetNs, keel::StringRef fnName) {
+            engine_.registerFunctionArity(targetNs, fnName, maxOut);
+        });
+    }
+
+    void registerFunctionArity(keel::StringRef name, keel::i32 maxOut) override {
+        if (name.empty() || maxOut < 0) return;
+        forEachTarget_(keel::StringRef{}, name, [&](keel::StringRef targetNs, keel::StringRef fnName) {
+            engine_.registerFunctionArity(targetNs, fnName, maxOut);
+        });
+    }
+
+private:
+    template <typename Fn>
+    void forEachTarget_(keel::StringRef ns, keel::StringRef name, Fn &&fn) {
         if (!prefixNs_.empty()) {
-            engine_.registerFunctionIfAbsent(prefixNs_, name, fn);
-        } else if (!defaultNs_.empty()) {
-            engine_.registerFunctionIfAbsent(defaultNs_, name, fn);
+            keel::StringRef sub = ns;
+            const keel::usize dot = sub.find('.');
+            if (dot != keel::kInvalidIndex)
+                sub = sub.substr(dot + 1);
+            fn(prefixNs_.as_ref(), name);
+            if (!sub.empty() && sub != prefixNs_.as_ref()) {
+                keel::String fullSub = keel::format("{}.{}", prefixNs_, sub);
+                fn(fullSub.as_ref(), name);
+            }
+        } else if (ns.empty()) {
+            fn(defaultNs_.as_ref(), name);
         } else {
-            engine_.registerFunctionIfAbsent(name, fn);
+            const keel::usize dot = ns.find('.');
+            const keel::StringRef topNs = (dot != keel::kInvalidIndex) ? ns.substr(0, dot) : ns;
+            engine_.markPluginNamespace(topNs, /*isolated=*/false);
+            fn(ns, name);
+            if (dot != keel::kInvalidIndex)
+                fn(topNs, name);
         }
     }
+
+public:
 
     void registerHostCallback(keel::StringRef ns, keel::StringRef name,
                               HostCallbackFn fn, OpaqueFnPtr targetFn,

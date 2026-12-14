@@ -79,8 +79,15 @@ void VM::execIndirectIndexSpan(const Value &mv, keel::u16 dstReg, const Value *A
     if (na == 1) {
         const Value &ix = AB[0];
         if (mv.isCell()) {
-            auto indices = Value::resolveIndices(ix, mv.numel());
-            R[dstReg] = mv.indexGet(indices.data(), indices.size(), engine_.mr_);
+            if (ix.isChar() && ix.numel() == 1 && ix.charData()[0] == ':') {
+                Value col = Value::cell(mv.numel(), 1u, engine_.mr_);
+                for (keel::usize i = 0u; i < mv.numel(); ++i)
+                    col.cellAt(i) = mv.cellAt(i);
+                R[dstReg] = keel::move(col);
+            } else {
+                auto indices = Value::resolveIndices(ix, mv.numel());
+                R[dstReg] = mv.indexGet(indices.data(), indices.size(), engine_.mr_);
+            }
         } else if (ix.isChar() && ix.numel() == 1 && ix.charData()[0] == ':') {
             // BUG #14: scalar(:) on a tag-stored value (e.g. `true(:)`,
             // `false(:)`) used to segfault here — the previous fast path

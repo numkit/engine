@@ -7,6 +7,7 @@
 #include <keel/optional.h>
 #include <keel/string.h>
 #include "vm/vm.hpp"
+#include "engine/engine_internal.hpp"
 #include <numkit/value/error.hpp>
 #include <numkit/core/engine.hpp>
 #include <numkit/value/index.hpp>
@@ -331,7 +332,7 @@ bool VM::execAssertDef(const Instruction &I, Value *&R, CallFrame &frame,
 void VM::execClearDyn(const Instruction &I, Value *R,
                       CallFrame &frame, const BytecodeChunk &chunk)
 {
-    auto clearOneVar = [&](keel::StringRef varName) {
+    auto clearExactVar = [&](keel::StringRef varName) {
         for (const auto &[vn, reg] : chunk.varMap) {
             if (vn == varName && reg < chunk.numRegisters) {
                 writeChunkVar(chunk, R, chunk.numRegisters, vn, reg, Value::deleted());
@@ -342,6 +343,27 @@ void VM::execClearDyn(const Instruction &I, Value *R,
             frame.dynVars->remove(varName);
         if (frame.env)
             frame.env->remove(varName);
+    };
+    auto clearOneVar = [&](keel::StringRef pat) {
+        const bool isGlob = (pat.find('*') != keel::kInvalidIndex || pat.find('?') != keel::kInvalidIndex);
+        if (!isGlob) {
+            clearExactVar(pat);
+            return;
+        }
+        for (const auto &[vn, reg] : chunk.varMap) {
+            if (reg < chunk.numRegisters && engine_.isReservedName(vn) == 0 && matchClearGlob(pat, vn))
+                writeChunkVar(chunk, R, chunk.numRegisters, vn, reg, Value::deleted());
+        }
+        if (frame.dynVars) {
+            keel::Array<keel::String> rm;
+            for (const auto &[k, _] : *frame.dynVars)
+                if (matchClearGlob(pat, k)) rm.push_back(k.clone());
+            for (const auto &k : rm) frame.dynVars->remove(k);
+        }
+        if (frame.env) {
+            for (const auto &n : frame.env->localNames())
+                if (matchClearGlob(pat, n)) frame.env->remove(n);
+        }
     };
     if (R[I.a].isCsl()) {
         const keel::usize n = R[I.a].cslCount();

@@ -113,9 +113,11 @@ void rt_functions(keel::ArrayRef<Value> args, keel::usize, keel::MutArrayRef<Val
     auto *mr = ctx.engine->allocator();
     auto s = Value::structure(mr);
     const keel::StringRef name = args[0].funcHandleNameRef();
-    s.field("function") = Value::fromString(name, mr);
-    s.field("type")     = Value::fromString("simple", mr);
-    s.field("file")     = Value::fromString("", mr);
+    const keel::StringRef src  = args[0].funcHandleSourceRef();
+    const bool isAnon = !src.empty() || name.starts_with("__anon_");
+    s.field("function") = Value::fromString(isAnon && !src.empty() ? src : name, mr);
+    s.field("type")     = Value::fromString(isAnon ? "anonymous" : "simple", mr);
+    s.field("file")     = Value::matrix(0u, 0u, ValueType::CHAR, mr);
     outs[0] = keel::move(s);
 }
 

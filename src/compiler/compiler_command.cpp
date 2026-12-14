@@ -6,6 +6,7 @@
 #include <keel/utf8.h>
 #include "compiler/compiler.hpp"
 #include "compiler/compiler_internal.hpp"
+#include "engine/engine_internal.hpp"
 #include "engine/stack_guard.hpp"
 #include "vm/vm.hpp"
 #include <numkit/core/engine.hpp>
@@ -44,18 +45,31 @@ keel::i32 Compiler::tryCompileWorkspaceBuiltinCall(const ASTNode *node,
 
     // clear(expr) works both inside functions and at top-level
     if (name == "clear") {
+        if (nargoutContext_ > 0)
+            return -1;
         bool anyBrace = false;
+        bool anyWildcard = false;
         keel::Array<keel::u16> argRegs;
         argRegs.reserve(nargs);
         for (keel::usize i = 1; i <= nargs; ++i) {
             auto *argNode = node->children[i].get();
             if (argNode->type == NodeType::STRING_LITERAL) {
-                if (const keel::u16 *regp = varRegisters_.get(argNode->strValue);
-                    regp && engine_.isReservedName(argNode->strValue) == 0) {
+                const keel::String &pat = argNode->strValue;
+                const bool hasGlob = (pat.find('*') != keel::kInvalidIndex || pat.find('?') != keel::kInvalidIndex);
+                if (hasGlob) anyWildcard = true;
+                if (hasGlob) {
+                    for (const auto &[vname, reg] : varRegisters_) {
+                        if (engine_.isReservedName(vname) == 0 && matchClearGlob(pat, vname)) {
+                            emitA(OpCode::CLEAR_VAR, reg);
+                            emitUpvalStoreIfShared(vname, reg);
+                        }
+                    }
+                } else if (const keel::u16 *regp = varRegisters_.get(pat);
+                           regp && engine_.isReservedName(pat) == 0) {
                     emitA(OpCode::CLEAR_VAR, *regp);
-                    emitUpvalStoreIfShared(argNode->strValue, *regp);
+                    emitUpvalStoreIfShared(pat, *regp);
                 }
-                if (isTopLevel_ || mayInjectVars_)
+                if (isTopLevel_ || mayInjectVars_ || hasGlob)
                     argRegs.push_back(compileNode(argNode));
             } else {
                 const bool isBrace = (argNode->type == NodeType::CELL_INDEX);
@@ -75,8 +89,8 @@ keel::i32 Compiler::tryCompileWorkspaceBuiltinCall(const ASTNode *node,
                 }
             }
         }
-        // On top-level (or when dynamic injection may exist), also call externalFunc.
-        if (isTopLevel_ || mayInjectVars_) {
+        // On top-level (or when dynamic injection / wildcards exist), also call externalFunc.
+        if (isTopLevel_ || mayInjectVars_ || anyWildcard) {
             keel::u16 argBase = nextReg_;
             for (keel::usize i = 0; i < argRegs.size(); ++i) {
                 keel::u16 slot = tempReg();
@@ -194,6 +208,7 @@ keel::u16 Compiler::compileCommandCall(const ASTNode *node)
                           || (nargs > 0
                               && (node->children[0]->strValue == "all"
                                   || node->children[0]->strValue == "classes"));
+        bool hasWildcard = false;
 
         // Step 1: emit CLEAR_VAR opcodes for local registers
         if (isClearAll) {
@@ -206,7 +221,17 @@ keel::u16 Compiler::compileCommandCall(const ASTNode *node)
         } else if (!isFlag) {
             for (keel::usize i = 0; i < nargs; ++i) {
                 const keel::String &varName = node->children[i]->strValue;
-                if (engine_.isReservedName(varName) == 0) {
+                const bool isGlob = (varName.find('*') != keel::kInvalidIndex
+                                     || varName.find('?') != keel::kInvalidIndex);
+                if (isGlob) {
+                    hasWildcard = true;
+                    for (const auto &[vname, reg] : varRegisters_) {
+                        if (engine_.isReservedName(vname) == 0 && matchClearGlob(varName, vname)) {
+                            emitA(OpCode::CLEAR_VAR, reg);
+                            emitUpvalStoreIfShared(vname, reg);
+                        }
+                    }
+                } else if (engine_.isReservedName(varName) == 0) {
                     if (const keel::u16 *regp = varRegisters_.get(varName)) {
                         emitA(OpCode::CLEAR_VAR, *regp);
                         emitUpvalStoreIfShared(varName, *regp);
@@ -217,8 +242,8 @@ keel::u16 Compiler::compileCommandCall(const ASTNode *node)
         // Flags (functions, global, -regexp, import) don't clear local registers
 
         // Step 2: call externalFunc for side effects on top level,
-        // or for flags / dynamic frames that need runtime handling.
-        if (isTopLevel_ || isFlag || mayInjectVars_) {
+        // or for flags / wildcards / dynamic frames that need runtime handling.
+        if (isTopLevel_ || isFlag || hasWildcard || mayInjectVars_) {
             keel::u16 argBase = nextReg_;
             for (keel::usize i = 0; i < nargs; ++i) {
                 keel::u16 slot = tempReg();

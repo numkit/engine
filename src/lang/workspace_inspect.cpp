@@ -257,6 +257,7 @@ keel::String formatWhosTable(keel::ArrayRef<WhosEntryView> entries, keel::Alloca
 void rt_who(keel::ArrayRef<Value> args, keel::usize nargout,
             keel::MutArrayRef<Value> outs, CallContext &ctx)
 {
+    argcheck::checkNargout(nargout, 1u, "who");
     auto *env = ctx.env;
     EngineAccess::syncFrameToEnv(coreEngine(ctx), env);
 
@@ -313,6 +314,7 @@ void rt_who(keel::ArrayRef<Value> args, keel::usize nargout,
 void rt_whos(keel::ArrayRef<Value> args, keel::usize nargout,
              keel::MutArrayRef<Value> outs, CallContext &ctx)
 {
+    argcheck::checkNargout(nargout, 1u, "whos");
     auto *env = ctx.env;
     EngineAccess::syncFrameToEnv(coreEngine(ctx), env);
 

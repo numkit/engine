@@ -72,6 +72,10 @@ Value makeExceptionStruct(keel::StringRef message,
                           keel::StringRef identifier,
                           keel::ArrayRef<CallStackFrame> stack,
                           keel::Allocator *mr);
+Value makeMExceptionObject(keel::StringRef message,
+                           keel::StringRef identifier,
+                           keel::ArrayRef<CallStackFrame> stack,
+                           keel::Allocator *mr);
 
 // ============================================================
 // User-defined function descriptor

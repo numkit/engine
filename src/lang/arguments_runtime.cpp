@@ -7,6 +7,7 @@
 #include <keel/string.h>
 #include "lang/lang_internal.hpp"
 #include <numkit/core/engine.hpp>
+#include <numkit/value/argcheck.hpp>
 #include <numkit/value/error.hpp>
 #include <numkit/value/value.hpp>
 
@@ -307,17 +308,19 @@ void rt_apply_nv_args(keel::ArrayRef<Value> args, keel::usize,
     outs[0] = keel::move(s);
 }
 
-void rt_mustBeNumeric(keel::ArrayRef<Value> args, keel::usize,
+void rt_mustBeNumeric(keel::ArrayRef<Value> args, keel::usize nargout,
                       keel::MutArrayRef<Value>, CallContext &)
 {
+    argcheck::checkNargout(nargout, 0u, "mustBeNumeric");
     if (args.empty() || !args[0].isNumeric())
         throw Error("Value must be numeric.", 0, 0, "mustBeNumeric", "",
                     "numkit:validators:mustBeNumeric");
 }
 
-void rt_mustBePositive(keel::ArrayRef<Value> args, keel::usize,
+void rt_mustBePositive(keel::ArrayRef<Value> args, keel::usize nargout,
                        keel::MutArrayRef<Value>, CallContext &)
 {
+    argcheck::checkNargout(nargout, 0u, "mustBePositive");
     if (args.empty() || (!args[0].isNumeric() && !args[0].isLogical()))
         throw Error("Value must be numeric.", 0, 0, "mustBePositive", "",
                     "numkit:validators:mustBeNumeric");
@@ -330,9 +333,10 @@ void rt_mustBePositive(keel::ArrayRef<Value> args, keel::usize,
     }
 }
 
-void rt_mustBeNonnegative(keel::ArrayRef<Value> args, keel::usize,
+void rt_mustBeNonnegative(keel::ArrayRef<Value> args, keel::usize nargout,
                           keel::MutArrayRef<Value>, CallContext &)
 {
+    argcheck::checkNargout(nargout, 0u, "mustBeNonnegative");
     if (args.empty() || (!args[0].isNumeric() && !args[0].isLogical()))
         throw Error("Value must be numeric.", 0, 0, "mustBeNonnegative", "",
                     "numkit:validators:mustBeNumeric");
@@ -345,17 +349,19 @@ void rt_mustBeNonnegative(keel::ArrayRef<Value> args, keel::usize,
     }
 }
 
-void rt_mustBeReal(keel::ArrayRef<Value> args, keel::usize,
+void rt_mustBeReal(keel::ArrayRef<Value> args, keel::usize nargout,
                    keel::MutArrayRef<Value>, CallContext &)
 {
+    argcheck::checkNargout(nargout, 0u, "mustBeReal");
     if (!args.empty() && args[0].isComplex())
         throw Error("Value must be real.", 0, 0, "mustBeReal", "",
                     "numkit:validators:mustBeReal");
 }
 
-void rt_mustBeFinite(keel::ArrayRef<Value> args, keel::usize,
+void rt_mustBeFinite(keel::ArrayRef<Value> args, keel::usize nargout,
                      keel::MutArrayRef<Value>, CallContext &)
 {
+    argcheck::checkNargout(nargout, 0u, "mustBeFinite");
     if (args.empty())
         return;
     keel::ArenaTemp scratch = keel::get_scratch(nullptr);
@@ -367,9 +373,10 @@ void rt_mustBeFinite(keel::ArrayRef<Value> args, keel::usize,
     }
 }
 
-void rt_mustBeInteger(keel::ArrayRef<Value> args, keel::usize,
+void rt_mustBeInteger(keel::ArrayRef<Value> args, keel::usize nargout,
                       keel::MutArrayRef<Value>, CallContext &)
 {
+    argcheck::checkNargout(nargout, 0u, "mustBeInteger");
     if (args.empty() || (!args[0].isNumeric() && !args[0].isLogical()))
         throw Error("Value must be integer-valued.", 0, 0, "mustBeInteger", "",
                     "numkit:validators:mustBeInteger");
@@ -382,33 +389,37 @@ void rt_mustBeInteger(keel::ArrayRef<Value> args, keel::usize,
     }
 }
 
-void rt_mustBeNonempty(keel::ArrayRef<Value> args, keel::usize,
+void rt_mustBeNonempty(keel::ArrayRef<Value> args, keel::usize nargout,
                        keel::MutArrayRef<Value>, CallContext &)
 {
+    argcheck::checkNargout(nargout, 0u, "mustBeNonempty");
     if (args.empty() || args[0].isEmpty())
         throw Error("Value must not be empty.", 0, 0, "mustBeNonempty", "",
                     "numkit:validators:mustBeNonempty");
 }
 
-void rt_mustBeScalarOrEmpty(keel::ArrayRef<Value> args, keel::usize,
+void rt_mustBeScalarOrEmpty(keel::ArrayRef<Value> args, keel::usize nargout,
                             keel::MutArrayRef<Value>, CallContext &)
 {
+    argcheck::checkNargout(nargout, 0u, "mustBeScalarOrEmpty");
     if (!args.empty() && !args[0].isEmpty() && args[0].numel() != 1u)
         throw Error("Value must be scalar or empty.", 0, 0, "mustBeScalarOrEmpty", "",
                     "numkit:validators:mustBeScalarOrEmpty");
 }
 
-void rt_mustBeText(keel::ArrayRef<Value> args, keel::usize,
+void rt_mustBeText(keel::ArrayRef<Value> args, keel::usize nargout,
                    keel::MutArrayRef<Value>, CallContext &)
 {
+    argcheck::checkNargout(nargout, 0u, "mustBeText");
     if (args.empty() || (!args[0].isText() && !args[0].isCell()))
         throw Error("Value must be text.", 0, 0, "mustBeText", "",
                     "numkit:validators:mustBeText");
 }
 
-void rt_mustBeTextScalar(keel::ArrayRef<Value> args, keel::usize,
+void rt_mustBeTextScalar(keel::ArrayRef<Value> args, keel::usize nargout,
                          keel::MutArrayRef<Value>, CallContext &)
 {
+    argcheck::checkNargout(nargout, 0u, "mustBeTextScalar");
     if (args.empty())
         throw Error("Value must be a text scalar.", 0, 0, "mustBeTextScalar", "",
                     "numkit:validators:mustBeTextScalar");
@@ -418,6 +429,81 @@ void rt_mustBeTextScalar(keel::ArrayRef<Value> args, keel::usize,
     if (!ok)
         throw Error("Value must be a text scalar.", 0, 0, "mustBeTextScalar", "",
                     "numkit:validators:mustBeTextScalar");
+}
+
+void rt_mustBeMember(keel::ArrayRef<Value> args, keel::usize nargout,
+                     keel::MutArrayRef<Value>, CallContext &)
+{
+    argcheck::checkNargout(nargout, 0u, "mustBeMember");
+    argcheck::checkNargin(args.size(), 2u, 2u, "mustBeMember");
+    const Value &val = args[0];
+    const Value &set = args[1];
+
+    if (val.isText()) {
+        keel::ArenaTemp scratch = keel::get_scratch(nullptr);
+        keel::Array<keel::StringRef> allowed(scratch.allocator());
+        if (set.isCell()) {
+            allowed.reserve(set.numel());
+            for (keel::usize i = 0u; i < set.numel(); ++i) {
+                const Value &el = set.cellAt(i);
+                if (el.isText() && !(el.isString() && el.stringIsMissing(0u)))
+                    allowed.push_back(el.asStringRef());
+            }
+        } else if (set.isString()) {
+            allowed.reserve(set.numel());
+            for (keel::usize i = 0u; i < set.numel(); ++i) {
+                if (!set.stringIsMissing(i))
+                    allowed.push_back(set.stringElemRef(i));
+            }
+        } else if (set.isChar()) {
+            allowed.push_back(set.asStringRef());
+        } else {
+            throw Error("Value must be a member of the specified set.", 0, 0, "mustBeMember", "",
+                        "numkit:validators:mustBeMember");
+        }
+
+        auto inAllowed = [&](keel::StringRef s) -> bool {
+            for (keel::StringRef a : allowed) {
+                if (s == a)
+                    return true;
+            }
+            return false;
+        };
+        if (val.isChar()) {
+            if (!inAllowed(val.asStringRef()))
+                throw Error("Value must be a member of the specified set.", 0, 0, "mustBeMember", "",
+                            "numkit:validators:mustBeMember");
+            return;
+        }
+        for (keel::usize i = 0u; i < val.numel(); ++i) {
+            if (val.stringIsMissing(i) || !inAllowed(val.stringElemRef(i)))
+                throw Error("Value must be a member of the specified set.", 0, 0, "mustBeMember", "",
+                            "numkit:validators:mustBeMember");
+        }
+        return;
+    }
+
+    if ((val.isNumeric() || val.isLogical()) && (set.isNumeric() || set.isLogical())) {
+        keel::ArenaTemp scratch = keel::get_scratch(nullptr);
+        const auto vv = val.viewDouble(scratch);
+        const auto sv = set.viewDouble(scratch);
+        for (keel::f64 x : vv) {
+            bool hit = false;
+            for (keel::f64 y : sv) {
+                if (x == y) {
+                    hit = true;
+                    break;
+                }
+            }
+            if (!hit)
+                throw Error("Value must be a member of the specified set.", 0, 0, "mustBeMember", "",
+                            "numkit:validators:mustBeMember");
+        }
+        return;
+    }
+
+    throw Error("Value must be a member of the specified set.", 0, 0, "mustBeMember", "",
+                "numkit:validators:mustBeMember");
 }
 
 } // namespace
@@ -441,6 +527,7 @@ void registerArgumentsRuntime(Engine &engine)
     engine.registerFunction("mustBeScalarOrEmpty",      &rt_mustBeScalarOrEmpty);
     engine.registerFunction("mustBeText",               &rt_mustBeText);
     engine.registerFunction("mustBeTextScalar",         &rt_mustBeTextScalar);
+    engine.registerFunction("mustBeMember",             &rt_mustBeMember);
 }
 
 } // namespace numkit::lang

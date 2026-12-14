@@ -4,6 +4,7 @@
 #include <keel/array.h>
 #include <keel/core.h>
 #include <keel/format.h>
+#include <keel/fs.h>
 #include <keel/hash_map.h>
 #include <keel/hash_set.h>
 #include <keel/memory.h>
@@ -148,6 +149,14 @@ static bool walkImportCandidates_(keel::StringRef name,
                 }
             } else if (imp.path.back() == name) {
                 keel::String cand = buildPrefix(imp.path);
+                if (tryQualified(cand.as_ref()))
+                    return true;
+            } else if (name.size() > imp.path.back().size() + 1
+                       && name.starts_with(imp.path.back())
+                       && name[imp.path.back().size()] == '.') {
+                keel::String cand = buildPrefix(imp.path);
+                cand.push_back('.');
+                cand.append(name.substr(imp.path.back().size() + 1));
                 if (tryQualified(cand.as_ref()))
                     return true;
             }
@@ -338,6 +347,78 @@ keel::String Engine::bareNameSource(keel::StringRef name) const
 bool Engine::isKnownLeafName(keel::StringRef name) const
 {
     return findExternal(name, workspaceEnv_.get()) != nullptr;
+}
+
+bool EngineAccess::importTargetExists(Engine &e, const Import &imp)
+{
+    if (imp.path.empty()) return false;
+    keel::String full;
+    for (keel::usize i = 0; i < imp.path.size(); ++i) {
+        if (i > 0) full.push_back('.');
+        full.append(imp.path[i]);
+    }
+    e.pluginLoader().tryAutoLoadForFunction(keel::format("{}.", imp.path[0]));
+    if (!imp.wildcard)
+        e.pluginLoader().tryAutoLoadForFunction(full.as_ref());
+
+    const keel::String subPrefix = keel::format("{}.", full);
+    auto hasNsPrefix = [&]() -> bool {
+        if (e.isPluginNamespace(full.as_ref())) return true;
+        for (const auto &ns : e.namespaces()) {
+            if (ns == full || ns.starts_with(subPrefix)) return true;
+        }
+        for (const auto &[k, _] : e.funcReg_->externalFuncs) {
+            if (k == full || k.starts_with(subPrefix)) return true;
+        }
+        for (const auto &[k, _] : e.classReg_->classes) {
+            if (k == full || k.starts_with(subPrefix)) return true;
+        }
+        for (const auto &[k, _] : e.classReg_->classDefs) {
+            if (k == full || k.starts_with(subPrefix)) return true;
+        }
+        for (const auto &[k, _] : e.funcReg_->userFuncs) {
+            if (k == full || k.starts_with(subPrefix)) return true;
+        }
+        return false;
+    };
+    if (hasNsPrefix()) return true;
+
+    if (!imp.wildcard) {
+        if (e.findExternal(full.as_ref(), nullptr) != nullptr) return true;
+        if (e.findClass(full.as_ref()) != nullptr) return true;
+        if (e.lookupUserFunctionLocal(full.as_ref()) != nullptr) return true;
+        if (e.resolveMFile_(full.as_ref()) != nullptr) return true;
+    }
+
+    keel::String pkgRel;
+    for (keel::usize i = 0; i < imp.path.size(); ++i) {
+        if (i > 0) pkgRel.push_back('/');
+        pkgRel.push_back('+');
+        pkgRel.append(imp.path[i]);
+    }
+    auto checkRootForPkg = [&](keel::StringRef root) -> bool {
+        if (root.empty()) return false;
+        const keel::String dir = keel::format("{}/{}", root, pkgRel);
+        if (keel::fs_is_dir(dir.as_ref())) return true;
+        if (!imp.wildcard && imp.path.size() >= 2u) {
+            keel::String parentRel;
+            for (keel::usize i = 0; i + 1u < imp.path.size(); ++i) {
+                if (i > 0) parentRel.push_back('/');
+                parentRel.push_back('+');
+                parentRel.append(imp.path[i]);
+            }
+            const keel::StringRef leaf = imp.path.back();
+            if (keel::fs_is_file(keel::format("{}/{}/{}.m", root, parentRel, leaf))
+                || keel::fs_is_dir(keel::format("{}/{}/@{}", root, parentRel, leaf)))
+                return true;
+        }
+        return false;
+    };
+    if (checkRootForPkg(e.cwd().as_ref())) return true;
+    for (const auto &p : e.path()) {
+        if (checkRootForPkg(p.as_ref())) return true;
+    }
+    return false;
 }
 
 keel::Arc<UserFunction> Engine::lookupUserFunctionLocalArc(keel::StringRef name) const

@@ -110,12 +110,18 @@ void rt_str2func(keel::ArrayRef<Value> args, keel::usize /*nargout*/,
         keel::usize j = 1;
         while (j < s.size() && (s[j] == ' ' || s[j] == '\t'))
             ++j;
-        if (j < s.size() && s[j] == '(') {
+        if (j >= s.size())
+            throw numkit::Error("str2func: function name must not be empty",
+                                0, 0, "str2func", "", "numkit:str2func:emptyName");
+        if (s[j] == '(') {
             outs[0] = coreEngine(ctx).eval(s.as_ref(), true);
         } else {
             outs[0] = Value::funcHandle(s.substr(j), ctx.engine->allocator());
         }
     } else {
+        if (s.empty())
+            throw numkit::Error("str2func: function name must not be empty",
+                                0, 0, "str2func", "", "numkit:str2func:emptyName");
         outs[0] = Value::funcHandle(s.as_ref(), ctx.engine->allocator());
     }
 }

@@ -82,16 +82,39 @@ void builtin_fwdCall(keel::ArrayRef<Value> args, keel::usize,
 {
     argcheck::checkNargin(args.size(), 2, "__numkit_fwd_call__");
     keel::i64 nll = keel::as<keel::i64>(args[0].toScalar());
-    keel::usize n = (nll > 0) ? keel::as<keel::usize>(nll) : 1;
+    const bool zeroOut = (nll <= 0);
+    const keel::usize n = zeroOut ? 0u : keel::as<keel::usize>(nll);
+    const keel::usize bufN = zeroOut ? 1u : n;
     keel::ArrayRef<Value> callArgs(args.data() + 2, args.size() - 2);
     keel::Array<Value> rs(ctx.engine->allocator());
     bool done = false;
     if (args[1].isText()) {
         const keel::String fname = args[1].toString();
-        if (const ExternalFunc *ef = ctx.engine->findExternal(fname, ctx.env)) {
-            rs.resize(n);
-            (*ef)(callArgs, n, keel::MutArrayRef<Value>(rs.data(), n), ctx);
-            done = true;
+        bool clsHasMethodFn = false;
+        if (!callArgs.empty() && callArgs[0].isObject()) {
+            if (const BuiltinClass *cls = ctx.engine->findClass(callArgs[0].objectClassNameRef())) {
+                if (cls->methodFns.get(fname)) {
+                    clsHasMethodFn = true;
+                } else if (const auto *mfn = cls->methods.get(fname)) {
+                    Value self = callArgs[0];
+                    keel::ArrayRef<Value> rest = (callArgs.size() > 1u)
+                        ? keel::ArrayRef<Value>(callArgs.data() + 1u, callArgs.size() - 1u)
+                        : keel::ArrayRef<Value>{};
+                    rs.resize(bufN);
+                    (*mfn)(self, rest, n, keel::MutArrayRef<Value>(rs.data(), bufN), ctx);
+                    done = true;
+                }
+            }
+        }
+        const BuiltinClass *ctorCls = ctx.engine->findClass(fname);
+        const bool clsHasCtor = (ctorCls && ctorCls->construct);
+        auto *eng = static_cast<Engine *>(ctx.engine);
+        if (!done && !clsHasMethodFn && !clsHasCtor && !(eng && EngineAccess::hasUserFunction(*eng, fname))) {
+            if (const ExternalFunc *ef = ctx.engine->findExternal(fname, ctx.env)) {
+                rs.resize(bufN);
+                (*ef)(callArgs, n, keel::MutArrayRef<Value>(rs.data(), bufN), ctx);
+                done = true;
+            }
         }
     }
     if (!done) {
@@ -99,6 +122,16 @@ void builtin_fwdCall(keel::ArrayRef<Value> args, keel::usize,
                            ? args[1]
                            : Value::funcHandle(args[1].toString(), ctx.engine->allocator());
         rs = ctx.engine->callFunctionHandleMulti(handle, callArgs, n, ctx.env);
+    }
+    if (zeroOut) {
+        if (!rs.empty() && !rs[0].isUnset()) {
+            Value cell = Value::cell(1u, 1u, ctx.engine->allocator());
+            cell.cellAt(0u) = keel::move(rs[0]);
+            outs[0] = keel::move(cell);
+        } else {
+            outs[0] = Value::cell(1u, 0u, ctx.engine->allocator());
+        }
+        return;
     }
     Value cell = Value::cell(1, n, ctx.engine->allocator());
     for (keel::usize i = 0; i < n && i < rs.size(); ++i)
@@ -110,6 +143,9 @@ void builtin_str2num(keel::ArrayRef<Value> args, keel::usize nargout,
                      keel::MutArrayRef<Value> outs, CallContext &ctx)
 {
     argcheck::checkNargin(args.size(), 1, "str2num");
+    if (!args[0].isText())
+        throw Error("str2num: first input must be a character array or string",
+                    0, 0, "str2num", "", "numkit:str2num:InvalidArgument");
     bool ok = false;
     Value result = Value::Empty;
     auto *mr = ctx.engine->allocator();
@@ -176,10 +212,15 @@ Environment *resolveEvalScope(CallContext &ctx)
 void rt_run(keel::ArrayRef<Value> args, keel::usize,
              keel::MutArrayRef<Value> outs, CallContext &ctx)
 {
-    if (args.empty() || !args[0].isChar())
+    if (args.empty() || !args[0].isText())
         throw numkit::Error("run requires a string filename");
     keel::String p = args[0].toString();
     auto rp = ctx.engine->resolvePath(p.as_ref());
+    if ((!rp.fs || !rp.fs->exists(rp.path.as_ref())) && !p.as_ref().ends_with(".m")) {
+        auto rpM = ctx.engine->resolvePath(keel::format("{}.m", p).as_ref());
+        if (rpM.fs && rpM.fs->exists(rpM.path.as_ref()))
+            rp = keel::move(rpM);
+    }
     if (!rp.fs || !rp.fs->exists(rp.path.as_ref()))
         throw numkit::Error(keel::format("run: file not found: {}", p).c_str());
     keel::String content = rp.fs->readFile(rp.path.as_ref());
@@ -218,26 +259,40 @@ void rt_run(keel::ArrayRef<Value> args, keel::usize,
     outs[0] = (ansVal && !ansVal->isDeleted()) ? *ansVal : Value();
 }
 
-void rt_mfilename(keel::ArrayRef<Value> args, keel::usize,
+void rt_mfilename(keel::ArrayRef<Value> args, keel::usize nargout,
                    keel::MutArrayRef<Value> outs, CallContext &ctx)
 {
+    argcheck::checkNargout(nargout, 1u, "mfilename");
     bool fullpath = false;
+    bool wantClass = false;
     if (args.size() > 1)
         throw numkit::Error("mfilename: too many arguments (expected at most 1)");
     if (args.size() == 1) {
-        if (!args[0].isChar())
-            throw numkit::Error("mfilename: argument must be 'fullpath'");
+        if (!args[0].isText())
+            throw numkit::Error("mfilename: argument must be 'fullpath' or 'class'");
         const keel::String opt = args[0].toString();
-        if (opt != "fullpath")
+        if (opt.equals_ignore_ascii_case("fullpath"))
+            fullpath = true;
+        else if (opt.equals_ignore_ascii_case("class"))
+            wantClass = true;
+        else
             throw numkit::Error(
-                keel::format("mfilename: unrecognized option '{}' (only 'fullpath' is supported)",
+                keel::format("mfilename: unrecognized option '{}' (expected 'fullpath' or 'class')",
                              opt)
                     .c_str());
-        fullpath = true;
     }
+    auto *mr = ctx.engine->allocator();
+    auto charOrEmpty = [mr](keel::StringRef s) {
+        return s.empty() ? Value::matrix(0u, 0u, ValueType::CHAR, mr)
+                         : Value::fromString(s, mr);
+    };
     const keel::String *file = coreEngine(ctx).currentScriptFile();
+    if (wantClass) {
+        outs[0] = charOrEmpty("");
+        return;
+    }
     if (!file || file->empty()) {
-        outs[0] = Value::stringScalar("", ctx.engine->allocator());
+        outs[0] = charOrEmpty("");
         return;
     }
     keel::StringRef p = file->as_ref();
@@ -257,9 +312,9 @@ void rt_mfilename(keel::ArrayRef<Value> args, keel::usize,
         out.reserve(slash + 1 + base.size());
         out.append(p.substr(0, slash + 1));
         out.append(base);
-        outs[0] = Value::stringScalar(out.as_ref(), ctx.engine->allocator());
+        outs[0] = charOrEmpty(out.as_ref());
     } else {
-        outs[0] = Value::stringScalar(base, ctx.engine->allocator());
+        outs[0] = charOrEmpty(base);
     }
 }
 
@@ -278,36 +333,76 @@ void rt_eval(keel::ArrayRef<Value> args, keel::usize nargout,
             }
         }
     }
-    if (args.empty() || !args[0].isText())
+    argcheck::checkNargin(args.size(), 1u, 2u, "eval");
+    auto isScalarText = [](const Value &v) {
+        return v.isChar() || (v.isString() && v.isScalar());
+    };
+    if (!isScalarText(args[0]))
         throw numkit::Error("eval requires a string");
     const bool suppress = (nargout >= 1);
-    outs[0] = coreEngine(ctx).eval(args[0].toString().as_ref(),
-                               resolveEvalScope(ctx),
-                               suppress);
+    Environment *scope = resolveEvalScope(ctx);
+    auto runCode = [&](keel::StringRef code) {
+        if (nargout >= 2u) {
+            coreEngine(ctx).evalMulti(code, scope, nargout, outs, suppress);
+        } else {
+            outs[0] = coreEngine(ctx).eval(code, scope, suppress);
+        }
+    };
+    if (args.size() >= 2u) {
+        if (!isScalarText(args[1]))
+            throw numkit::Error("eval: catch expression must be a string");
+        try {
+            runCode(args[0].toString().as_ref());
+        } catch (const Error &e) {
+            if (e.identifier() == "numkit:interrupted" || e.identifier() == "numkit:ExecutionTimeout")
+                throw;
+            runCode(args[1].toString().as_ref());
+        }
+        return;
+    }
+    runCode(args[0].toString().as_ref());
 }
 
 void rt_evalc(keel::ArrayRef<Value> args, keel::usize nargout,
               keel::MutArrayRef<Value> outs, CallContext &ctx)
 {
-    if (args.empty() || !args[0].isText())
+    argcheck::checkNargin(args.size(), 1u, 2u, "evalc");
+    auto isScalarText = [](const Value &v) {
+        return v.isChar() || (v.isString() && v.isScalar());
+    };
+    if (!isScalarText(args[0]) || (args.size() >= 2u && !isScalarText(args[1])))
         throw numkit::Error("evalc requires a string");
     keel::String captured;
     auto prevOut = coreEngine(ctx).swapOutputFunc(
         [&captured](keel::StringRef s) { captured.append(s); });
-    Value res;
     const bool suppress = (nargout >= 2);
+    Environment *scope = resolveEvalScope(ctx);
+    auto runExpr = [&](keel::StringRef code) {
+        if (nargout <= 2u) {
+            Value res = coreEngine(ctx).eval(code, scope, suppress);
+            if (nargout == 2u && outs.size() >= 2u)
+                outs[1] = keel::move(res);
+        } else {
+            coreEngine(ctx).evalMulti(code, scope, nargout - 1u,
+                                      keel::MutArrayRef<Value>(outs.data() + 1u, outs.size() - 1u),
+                                      suppress);
+        }
+    };
     try {
-        res = coreEngine(ctx).eval(args[0].toString().as_ref(),
-                               resolveEvalScope(ctx),
-                               suppress);
+        try {
+            runExpr(args[0].toString().as_ref());
+        } catch (const Error &e) {
+            if (args.size() < 2u || e.identifier() == "numkit:interrupted"
+                || e.identifier() == "numkit:ExecutionTimeout")
+                throw;
+            runExpr(args[1].toString().as_ref());
+        }
     } catch (...) {
         coreEngine(ctx).setOutputFunc(keel::move(prevOut));
         throw;
     }
     coreEngine(ctx).setOutputFunc(keel::move(prevOut));
     outs[0] = Value::fromString(captured.as_ref(), ctx.engine->allocator());
-    if (nargout >= 2 && outs.size() >= 2)
-        outs[1] = res;
 }
 
 void rt_input(keel::ArrayRef<Value> args, keel::usize nargout,
@@ -361,7 +456,10 @@ void rt_evalin(keel::ArrayRef<Value> args, keel::usize nargout,
 {
     if (args.size() < 2)
         throw numkit::Error("evalin: requires (workspace, code)");
-    if (!args[0].isChar() || !args[1].isChar())
+    auto isScalarText = [](const Value &v) {
+        return v.isChar() || (v.isString() && v.isScalar());
+    };
+    if (!isScalarText(args[0]) || !isScalarText(args[1]))
         throw numkit::Error("evalin: arguments must be strings");
     keel::String where = args[0].toString();
     keel::String code = args[1].toString();
@@ -380,7 +478,11 @@ void rt_evalin(keel::ArrayRef<Value> args, keel::usize nargout,
                 .c_str());
     }
     const bool suppress = (nargout >= 1);
-    outs[0] = coreEngine(ctx).eval(code.as_ref(), target, suppress);
+    if (nargout >= 2u) {
+        coreEngine(ctx).evalMulti(code.as_ref(), target, nargout, outs, suppress);
+    } else {
+        outs[0] = coreEngine(ctx).eval(code.as_ref(), target, suppress);
+    }
 }
 
 } // namespace

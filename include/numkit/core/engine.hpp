@@ -66,6 +66,8 @@ public:
 
     void registerFunction(keel::StringRef name, BuiltinFn fn) override;
     void registerFunction(keel::StringRef ns, keel::StringRef name, BuiltinFn fn) override;
+    void registerFunctionArity(keel::StringRef ns, keel::StringRef name, keel::i32 maxOut) override;
+    void registerFunctionArity(keel::StringRef name, keel::i32 maxOut) override;
     using PluginContext::registerFunctions;
     bool registerFunctionIfAbsent(keel::StringRef name, BuiltinFn fn);
     bool registerFunctionIfAbsent(keel::StringRef ns, keel::StringRef name, BuiltinFn fn);
@@ -117,14 +119,12 @@ public:
 
     Value eval(keel::StringRef code, bool suppressTopLevelDisplay = false);
     Value eval(keel::StringRef code, Environment *scope, bool suppressTopLevelDisplay = false);
-
+    void evalMulti(keel::StringRef code, Environment *scope, keel::usize nargout, keel::MutArrayRef<Value> outs, bool suppressTopLevelDisplay = false);
     struct EvalResult {
-        Value value;
-        bool ok = true; bool debugStop = false;
+        Value value; bool ok = true; bool debugStop = false;
         keel::String errorMessage; keel::String errorId;
         keel::i32 errorLine = 0; keel::i32 errorCol = 0;
-        keel::String errorFunc;
-        keel::String errorFile; keel::String errorContext;
+        keel::String errorFunc; keel::String errorFile; keel::String errorContext;
         keel::Array<CallStackFrame> errorStack;
     };
     EvalResult evalSafe(keel::StringRef code);
@@ -209,6 +209,7 @@ public:
     void assignToCaller(keel::i32 n, keel::StringRef name, Value val) override;
     void assignInBase(keel::StringRef name, Value val);
     keel::String inputName(keel::i32 k);
+    keel::String currentBuiltinArgName(keel::usize k) const;
     keel::i64 currentFunctionNargin() const;
     keel::i64 currentFunctionNargout() const;
     keel::i64 queryFunctionArity(const Value &target, bool isNargout);
@@ -345,7 +346,7 @@ private:
     bool tryObjectSubscriptAssign(keel::ArrayRef<Value> idxArgs, const Value &rhs, Environment *env, Value &out);
     bool isVarDeclCommand(keel::StringRef cmdName) const;
     void extractVarDeclCommandNames(keel::StringRef cmdName, keel::ArrayRef<keel::StringRef> args, keel::Array<keel::String> &outNames) const;
-    Value evalStatement(ASTNode *stmt, keel::Arc<const keel::String> src);
+    Value evalStatement(ASTNode *stmt, keel::Arc<const keel::String> src); Value runAstInScope_(ASTNode *ast, const keel::Arc<const keel::String> &src, Environment *scope);
     void rewriteVarHeadedCommands(ASTNode *root);
     const keel::Array<CallStackFrame> &lastErrorStack() const;
     void setLastErrorStack(keel::Array<CallStackFrame> stack);

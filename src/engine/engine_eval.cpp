@@ -290,8 +290,10 @@ Value makeExceptionStruct(keel::StringRef message,
                           keel::Allocator *mr)
 {
     Value err = Value::structure(mr);
-    err.field("identifier") = Value::fromString(identifier, mr);
-    err.field("message") = Value::fromString(message, mr);
+    err.field("identifier") = identifier.empty() ? Value::matrix(0u, 0u, ValueType::CHAR, mr)
+                                                 : Value::fromString(identifier, mr);
+    err.field("message") = message.empty() ? Value::matrix(0u, 0u, ValueType::CHAR, mr)
+                                           : Value::fromString(message, mr);
     Value st = Value::structArray(stack.size(), 1, mr);
     for (keel::usize i = 0; i < stack.size(); ++i) {
         st.setField(i, "file", Value::fromString(stack[i].file, mr));
@@ -303,6 +305,30 @@ Value makeExceptionStruct(keel::StringRef message,
     return err;
 }
 
+Value makeMExceptionObject(keel::StringRef message,
+                           keel::StringRef identifier,
+                           keel::ArrayRef<CallStackFrame> stack,
+                           keel::Allocator *mr)
+{
+    keel::Allocator *alloc = mr ? mr : keel::default_allocator();
+    auto st = keel::make_arc_in<ObjectState>(alloc, alloc);
+    st->props.put(keel::String::from("identifier", alloc),
+                  identifier.empty() ? Value::matrix(0u, 0u, ValueType::CHAR, alloc)
+                                     : Value::fromString(identifier, alloc));
+    st->props.put(keel::String::from("message", alloc),
+                  message.empty() ? Value::matrix(0u, 0u, ValueType::CHAR, alloc)
+                                  : Value::fromString(message, alloc));
+    Value stk = Value::structArray(stack.size(), 1, alloc);
+    for (keel::usize i = 0; i < stack.size(); ++i) {
+        stk.setField(i, "file", Value::fromString(stack[i].file, alloc));
+        stk.setField(i, "name", Value::fromString(stack[i].name, alloc));
+        stk.setField(i, "line", Value::scalar(keel::as<keel::f64>(stack[i].line), alloc));
+    }
+    st->props.put(keel::String::from("stack", alloc), keel::move(stk));
+    st->props.put(keel::String::from("cause", alloc), Value::cell(0, 1, alloc));
+    return Value::object("MException", keel::move(st), /*isHandle=*/false, mr);
+}
+
 keel::Array<CallStackFrame> Engine::captureCallStack() const
 {
     return vm_ ? vm_->captureCallStack() : keel::Array<CallStackFrame>{};
@@ -311,7 +337,31 @@ keel::Array<CallStackFrame> Engine::captureCallStack() const
 void Engine::recordLastError(keel::StringRef msg, keel::StringRef id,
                              keel::ArrayRef<CallStackFrame> stack)
 {
-    session_->lastErrorStruct = makeExceptionStruct(msg, id, stack, keel::default_allocator());
+    keel::String formatted;
+    keel::StringRef useMsg = msg;
+    if (!stack.empty()) {
+        const CallStackFrame &top = stack[0];
+        if (!top.name.empty() && top.name != "<script>" && top.name != "<eval>"
+            && top.line > 0 && !msg.starts_with("Error ")) {
+            keel::StringRef stem;
+            if (!top.file.empty()) {
+                keel::usize slash = keel::kInvalidIndex;
+                for (keel::usize i = top.file.size(); i > 0u; --i) {
+                    if (top.file[i - 1u] == '/' || top.file[i - 1u] == '\\') { slash = i - 1u; break; }
+                }
+                stem = (slash == keel::kInvalidIndex) ? top.file.as_ref() : top.file.as_ref().substr(slash + 1u);
+                const keel::usize dot = stem.rfind('.');
+                if (dot != keel::kInvalidIndex && dot > 0u) stem = stem.substr(0, dot);
+            }
+            const bool addStem = !stem.empty() && stem != top.name.as_ref()
+                                 && top.name.find('>') == keel::kInvalidIndex;
+            formatted = addStem
+                ? keel::format("Error using {}>{} (line {})\n{}", stem, top.name, top.line, msg)
+                : keel::format("Error using {} (line {})\n{}", top.name, top.line, msg);
+            useMsg = formatted.as_ref();
+        }
+    }
+    session_->lastErrorStruct = makeExceptionStruct(useMsg, id, stack, keel::default_allocator());
 }
 
 void Engine::setLastError(const Value &errStruct)
@@ -437,36 +487,9 @@ void Engine::syncVMToScope(Environment *scope)
     }
 }
 
-Value Engine::eval(keel::StringRef code, Environment *scope,
-                   bool suppressTopLevelDisplay)
+Value Engine::runAstInScope_(ASTNode *ast, const keel::Arc<const keel::String> &src, Environment *scope)
 {
-    checkCancelled();
-    if (!scope || scope == workspaceEnv_.get())
-        return eval(code, suppressTopLevelDisplay);
-
-    // Scoped re-entrant eval: inner script's imports go to scope, and
-    // its top-level variable assignments are pushed back into scope on
-    // exit (with VM register write-through where applicable). Used by
-    // evalin, and by eval/run when called from inside a user function
-    // (so script-defined vars stay scoped to the caller's frame).
-    auto ast = parseCode_(code);
-    auto src = keel::make_arc<const keel::String>(keel::String::from(code));
-    if (suppressTopLevelDisplay)
-        markTopLevelSuppressed(ast.get());
-
-    // Pre-populate inner top-level's dynVars with caller's variables
-    // (registers + existing overlay + env-resident vars) so
-    // ASSERT_DEF fallback resolves bare identifiers that live in the
-    // caller's scope. Map lives on this C++ stack frame — must
-    // outlive vm_->execute(chunk).
-    // NOTE: snapshot BEFORE updating inheritedScope_ so frames_[0] (the
-    // outer script frame) is not mistaken for `scope` when `scope` belongs
-    // to a user-function frame.
     auto callerSnapshot = vm_->snapshotFrameVars(scope);
-    // Also include vars set in scope.env directly (e.g. by assignin
-    // when the name wasn't in the caller's static varMap). Env values
-    // lose to register values when both exist (registers are more
-    // up-to-date for static caller writes).
     scope->forEachLocal([&](const keel::String &n, const Value &v) {
         if (v.isUnset() || v.isDeleted()) return;
         callerSnapshot.try_insert(n.clone(), v);
@@ -493,7 +516,7 @@ Value Engine::eval(keel::StringRef code, Environment *scope,
     session_->clearAllCalled = false;
     vm_->clearLastVarMap();
 
-    auto chunk = compiler_->compile(ast.get(), src);
+    auto chunk = compiler_->compile(ast, src);
     vm_->setCompiledFuncs(&compiler_->compiledFuncs(),
                           &compiler_->scriptLocalCompiledFuncs());
 
@@ -509,7 +532,113 @@ Value Engine::eval(keel::StringRef code, Environment *scope,
         syncVMToScope(scope);
         throw;
     }
-
     return result;
+}
+
+Value Engine::eval(keel::StringRef code, Environment *scope,
+                   bool suppressTopLevelDisplay)
+{
+    checkCancelled();
+    if (!scope || scope == workspaceEnv_.get())
+        return eval(code, suppressTopLevelDisplay);
+
+    auto ast = parseCode_(code);
+    auto src = keel::make_arc<const keel::String>(keel::String::from(code));
+    if (suppressTopLevelDisplay)
+        markTopLevelSuppressed(ast.get());
+
+    return runAstInScope_(ast.get(), src, scope);
+}
+
+namespace {
+
+struct EvalTempGuard
+{
+    Engine &eng;
+    Environment *scope;
+    bool isBase;
+    const keel::Array<keel::String> &names;
+
+    ~EvalTempGuard()
+    {
+        if (!scope) return;
+        for (const auto &nm : names) {
+            scope->remove(nm);
+            if (!isBase)
+                EngineAccess::syncEnvRemovalsToFrame(eng, scope);
+        }
+    }
+};
+
+} // namespace
+
+void Engine::evalMulti(keel::StringRef code, Environment *scope, keel::usize nargout,
+                       keel::MutArrayRef<Value> outs, bool suppressTopLevelDisplay)
+{
+    if (nargout <= 1u) {
+        Value res = eval(code, scope, suppressTopLevelDisplay);
+        if (!outs.empty()) outs[0] = keel::move(res);
+        return;
+    }
+
+    auto ast = parseCode_(code);
+    auto src = keel::make_arc<const keel::String>(keel::String::from(code));
+    if (!ast || ast->type != NodeType::BLOCK || ast->children.empty())
+        throw numkit::Error("Too many output arguments.");
+
+    ASTNode *last = ast->children.back().get();
+    if (!last || last->type != NodeType::EXPR_STMT || last->children.empty())
+        throw numkit::Error("Too many output arguments.");
+
+    if (suppressTopLevelDisplay)
+        markTopLevelSuppressed(ast.get());
+
+    ASTNodePtr rhs = keel::move(last->children[0]);
+    if (rhs->type == NodeType::IDENTIFIER) {
+        auto callNode = keel::make_unique<ASTNode>(NodeType::CALL);
+        callNode->line = rhs->line;
+        callNode->col = rhs->col;
+        callNode->children.push_back(keel::move(rhs));
+        rhs = keel::move(callNode);
+    }
+
+    keel::Array<keel::String> tmpNames;
+    tmpNames.reserve(nargout);
+    for (keel::usize k = 0u; k < nargout; ++k)
+        tmpNames.push_back(keel::format("__nk_eval_out_{}_{}__", evalEntryDepth_, k));
+
+    last->type = NodeType::MULTI_ASSIGN;
+    last->children.clear();
+    last->children.push_back(keel::move(rhs));
+    last->returnNames = tmpNames.clone();
+    last->lhsTargets.clear();
+    last->suppressOutput = true;
+    last->captureResult = false;
+
+    const bool isBase = (!scope || scope == workspaceEnv_.get());
+    Environment *targetScope = isBase ? workspaceEnv_.get() : scope;
+    EvalTempGuard cleaner{*this, targetScope, isBase, tmpNames};
+
+    if (isBase) {
+        checkCancelledNow();
+        if (callerDepth() == 0)
+            session_->lastErrorStack.clear();
+        refreshStaleMFiles();
+        if (vm_)
+            vm_->flushWorkspaceFrame();
+        rewriteVarHeadedCommands(ast.get());
+        runOneChunk(ast.get(), src);
+    } else {
+        checkCancelled();
+        runAstInScope_(ast.get(), src, scope);
+    }
+
+    for (keel::usize k = 0u; k < nargout; ++k) {
+        const Value *vp = targetScope->get(tmpNames[k]);
+        if (!vp || vp->isUnset())
+            throw numkit::Error("Too many output arguments.");
+        if (k < outs.size())
+            outs[k] = *vp;
+    }
 }
 } // namespace numkit

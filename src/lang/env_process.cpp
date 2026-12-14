@@ -51,7 +51,9 @@ Value getenv(const Value &name, keel::Allocator *mr)
 {
     if (!name.isText())
         throw numkit::Error("getenv: argument must be a variable name");
-    return Value::fromString(sys::envGet(name.toString(), mr), mr);
+    const keel::String val = sys::envGet(name.toString(), mr);
+    return val.empty() ? Value::matrix(0u, 0u, ValueType::CHAR, mr)
+                       : Value::fromString(val, mr);
 }
 
 const keel::Array<keel::String> &keywords()
@@ -195,9 +197,10 @@ namespace {
 
 void rt_setenv(keel::ArrayRef<Value> args, keel::usize nargout, keel::MutArrayRef<Value> outs, CallContext &ctx)
 {
-    keel::unused(nargout);
+    argcheck::checkNargin(args.size(), 1u, 2u, "setenv");
+    argcheck::checkNargout(nargout, 0u, "setenv");
     keel::unused(outs);
-    if (args.empty() || !args[0].isText())
+    if (!args[0].isText())
         throw Error("setenv: first argument must be a variable name");
     keel::String name = args[0].toString();
     if (name.empty())
@@ -207,7 +210,7 @@ void rt_setenv(keel::ArrayRef<Value> args, keel::usize nargout, keel::MutArrayRe
     keel::String value;
     if (args.size() >= 2) {
         if (!args[1].isText())
-            throw Error("setenv: value must be a char array");
+            throw Error("setenv: value must be text");
         value = args[1].toString();
     }
     coreEngine(ctx).setEnvVar(name.as_ref(), value.as_ref());
@@ -215,11 +218,13 @@ void rt_setenv(keel::ArrayRef<Value> args, keel::usize nargout, keel::MutArrayRe
 
 void rt_getenv(keel::ArrayRef<Value> args, keel::usize nargout, keel::MutArrayRef<Value> outs, CallContext &ctx)
 {
-    keel::unused(nargout);
-    if (args.empty() || !args[0].isText())
+    argcheck::checkNargin(args.size(), 1u, 1u, "getenv");
+    argcheck::checkNargout(nargout, 1u, "getenv");
+    if (!args[0].isText())
         throw Error("getenv: argument must be a variable name");
-    outs[0] = Value::fromString(coreEngine(ctx).getEnvVar(args[0].toString().as_ref()).as_ref(),
-                                ctx.engine->allocator());
+    const keel::String val = coreEngine(ctx).getEnvVar(args[0].toString().as_ref());
+    outs[0] = val.empty() ? Value::matrix(0u, 0u, ValueType::CHAR, ctx.engine->allocator())
+                        : Value::fromString(val.as_ref(), ctx.engine->allocator());
 }
 
 void rt_loadmodule(keel::ArrayRef<Value> args, keel::usize nargout, keel::MutArrayRef<Value> outs, CallContext &ctx)
@@ -265,15 +270,40 @@ void builtin_isvarname(keel::ArrayRef<Value> args, keel::usize nargout,
     outs[0] = isvarname(args, ctx.engine->allocator());
 }
 
-void builtin_nargchk(keel::ArrayRef<Value> args, keel::usize,
+void builtin_nargchk(keel::ArrayRef<Value> args, keel::usize nargout,
                      keel::MutArrayRef<Value> outs, CallContext &ctx)
 {
     argcheck::checkNargin(args.size(), 3, 4, "nargchk");
+    argcheck::checkNargout(nargout, 1u, "nargchk");
+    bool structMode = false;
+    if (args.size() >= 4u) {
+        if (!args[3].isText())
+            throw Error("nargchk: fourth argument must be 'string' or 'struct'",
+                        0, 0, "nargchk", "", "numkit:nargchk:badOutType");
+        keel::String mode = args[3].toString();
+        if (mode.equals_ignore_ascii_case("struct")) structMode = true;
+        else if (!mode.equals_ignore_ascii_case("string"))
+            throw Error("nargchk: fourth argument must be 'string' or 'struct'",
+                        0, 0, "nargchk", "", "numkit:nargchk:badOutType");
+    }
     auto *mr = ctx.engine->allocator();
-    keel::f64 lo = args[0].toScalar(), hi = args[1].toScalar(), n = args[2].toScalar();
-    if (n < lo) outs[0] = Value::fromString("Not enough input arguments.", mr);
-    else if (n > hi) outs[0] = Value::fromString("Too many input arguments.", mr);
-    else outs[0] = Value::logicalScalar(false, mr);
+    const keel::f64 lo = args[0].toScalar(), hi = args[1].toScalar(), n = args[2].toScalar();
+    auto makeErrStruct = [&](const char *msg, const char *id) {
+        Value s = Value::structure(mr);
+        s.field("message") = Value::fromString(msg, mr);
+        s.field("identifier") = Value::fromString(id, mr);
+        return s;
+    };
+    if (n < lo) {
+        outs[0] = structMode ? makeErrStruct("Not enough input arguments.", "numkit:nargchk:notEnoughInputs")
+                             : Value::fromString("Not enough input arguments.", mr);
+    } else if (n > hi) {
+        outs[0] = structMode ? makeErrStruct("Too many input arguments.", "numkit:nargchk:tooManyInputs")
+                             : Value::fromString("Too many input arguments.", mr);
+    } else {
+        outs[0] = structMode ? Value::structArray(0u, 0u, mr)
+                             : Value::matrix(0u, 0u, ValueType::DOUBLE, mr);
+    }
 }
 
 void builtin_narginchk(keel::ArrayRef<Value> args, keel::usize,

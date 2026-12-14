@@ -181,14 +181,15 @@ bool VM::execCallNamedMultiSpan(keel::u16 outBase, keel::i32 funcIdx, keel::u16 
 bool VM::execCallIndirect(const Instruction &I, Value *R,
                            CallFrame &frame, const Instruction *ip)
 {
-    return execCallIndirectTarget(R[I.b], I.a, I.c, I.e, R, frame, ip);
+    const keel::u16 nout = (I.d == 1) ? keel::u16{0} : keel::u16{1};
+    return execCallIndirectTarget(R[I.b], I.a, I.c, I.e, R, frame, ip, nout);
 }
 
 bool VM::execCallIndirectTarget(const Value &target, keel::u16 dstReg, keel::u16 argBase, keel::u16 na,
-                                Value *R, CallFrame &frame, const Instruction *ip)
+                                Value *R, CallFrame &frame, const Instruction *ip, keel::u16 nout)
 {
     return execCallIndirectSpan(target, dstReg, na ? &R[argBase] : nullptr, na,
-                                R, frame, ip);
+                                R, frame, ip, nout);
 }
 
 // Span form of execCallIndirectTarget: the argument list arrives as an
@@ -197,10 +198,10 @@ bool VM::execCallIndirectTarget(const Value &target, keel::u16 dstReg, keel::u16
 // vector and reuses this dispatch verbatim
 // (bugs/closed/lang/handle-call-csl-splat).
 bool VM::execCallIndirectSpan(const Value &target, keel::u16 dstReg, const Value *AB, keel::usize na,
-                              Value *R, CallFrame &frame, const Instruction *ip)
+                              Value *R, CallFrame &frame, const Instruction *ip, keel::u16 nout)
 {
     if (target.isFuncHandle())
-        return dispatchFuncHandle_(target, AB, na, dstReg, 1, /*isMulti=*/false, R, frame, ip);
+        return dispatchFuncHandle_(target, AB, na, dstReg, nout, /*isMulti=*/false, R, frame, ip);
     if (target.isObject()) {
         // OBJECT: obj(i…) dispatches to the class subsref overload.
         // (A known variable `obj(i)` compiles to CALL_INDIRECT, so the
@@ -278,7 +279,7 @@ bool VM::dispatchFuncHandle_(const Value &fh, const Value *userArgs, keel::usize
             returnBuf_.clear();
             pushCallFrame(fc, argsBuf.data(), totalArgs, 0, nout, true, outBase, nout);
         } else {
-            pushCallFrame(fc, argsBuf.data(), totalArgs, outBase, 1);
+            pushCallFrame(fc, argsBuf.data(), totalArgs, outBase, nout);
         }
         return true;
     };
@@ -301,17 +302,20 @@ bool VM::dispatchFuncHandle_(const Value &fh, const Value *userArgs, keel::usize
         return pushChunk(*found);
     }
     case Engine::ResolvedHandle::Kind::External: {
-        keel::Array<Value> outBuf(nout);
+        const keel::usize bufN = isMulti
+            ? keel::as<keel::usize>(nout)
+            : keel::max<keel::usize>(keel::as<keel::usize>(nout), keel::usize{1u});
+        keel::Array<Value> outBuf(bufN);
         CallContext ctx{&engine_, currentCallEnv()};
         (*res.extFunc)(keel::ArrayRef<Value>(argsBuf.data(), totalArgs), nout,
-                       keel::MutArrayRef<Value>(outBuf.data(), nout), ctx);
+                       keel::MutArrayRef<Value>(outBuf.data(), bufN), ctx);
         if (isMulti) {
             for (keel::u16 i = 0; i < nout; ++i)
                 if (outBuf[i].isUnset())
                     throw numkit::Error("Too many output arguments.");
             for (keel::u16 i = 0; i < nout; ++i)
                 R[outBase + i] = keel::move(outBuf[i]);
-        } else if (nout > 0) {
+        } else if (!outBuf.empty() && !outBuf[0].isUnset()) {
             frames_.back().R[outBase] = keel::move(outBuf[0]);
         }
         return false;
@@ -322,7 +326,7 @@ bool VM::dispatchFuncHandle_(const Value &fh, const Value *userArgs, keel::usize
         CallContext ctx{&engine_, currentCallEnv()};
         Value obj = res.builtinClass->construct(
             keel::ArrayRef<Value>(argsBuf.data(), totalArgs), ctx);
-        if (nout > 0)
+        if (!isMulti || nout > 0)
             frames_.back().R[outBase] = keel::move(obj);
         return false;
     }

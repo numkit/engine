@@ -70,12 +70,15 @@ void builtin_tic(keel::ArrayRef<Value> args, keel::usize nargout,
                  keel::MutArrayRef<Value> outs, CallContext &ctx)
 {
     argcheck::checkNargin(args.size(), 0u, 0u, "tic");
-    const keel::u64 nowNs = keel::monotonic_ns();
-    coreEngine(ctx).setTicTimer(nowNs);
+    argcheck::checkNargout(nargout, 1u, "tic");
+    const keel::u64 rawNs = keel::monotonic_ns();
+    const keel::u64 nowNs = (rawNs == 0ULL) ? 1ULL : rawNs;
     if (nargout > 0u) {
-        const keel::f64 id = keel::as<keel::f64>(nowNs / 1000ULL);
-        outs[0] = Value::scalar(id, ctx.engine->allocator());
+        Value tok = Value::matrix(1u, 1u, ValueType::UINT64, ctx.engine->allocator());
+        tok.uint64DataMut()[0] = nowNs;
+        outs[0] = keel::move(tok);
     } else {
+        coreEngine(ctx).setTicTimer(nowNs);
         outs[0] = Value();
     }
 }
@@ -84,15 +87,21 @@ void builtin_toc(keel::ArrayRef<Value> args, keel::usize nargout,
                  keel::MutArrayRef<Value> outs, CallContext &ctx)
 {
     argcheck::checkNargin(args.size(), 0u, 1u, "toc");
-    const keel::u64 nowNs = keel::monotonic_ns();
+    argcheck::checkNargout(nargout, 1u, "toc");
+    const keel::u64 rawNs = keel::monotonic_ns();
+    const keel::u64 nowNs = (rawNs == 0ULL) ? 1ULL : rawNs;
     keel::u64 startNs = 0ULL;
-    if (!args.empty() && args[0].isScalar()) {
-        const keel::f64 v = args[0].toScalar();
-        startNs = (v > 0.0) ? keel::as<keel::u64>(v) * 1000ULL : 0ULL;
+    if (!args.empty()) {
+        if (args[0].type() != ValueType::UINT64 || !args[0].isScalar()) {
+            throw numkit::Error("toc: input must be a scalar uint64 timer value returned by tic",
+                                0, 0, "toc", "", "numkit:toc:badTimer");
+        }
+        startNs = args[0].uint64Data()[0];
     } else if (coreEngine(ctx).ticWasCalled()) {
         startNs = coreEngine(ctx).ticTimer();
     } else {
-        throw numkit::Error("toc: You must call 'tic' before calling 'toc'.");
+        throw numkit::Error("toc: You must call 'tic' before calling 'toc'.",
+                            0, 0, "toc", "", "numkit:toc:noTic");
     }
     const keel::f64 elapsed = (nowNs >= startNs) ? keel::as<keel::f64>(nowNs - startNs) * 1e-9 : 0.0;
     if (nargout > 0u) {

@@ -443,6 +443,20 @@ void rt_arrayfun(keel::ArrayRef<Value> args, keel::usize nargout,
     runHigherOrderMulti(n, inputs[0]->dims(), uniformOutput, nout, "arrayfun", applyElem, outs, mr);
 }
 
+Value packStructfunOutput(const keel::Array<Value> &results,
+                           keel::ArrayRef<keel::String> ordered,
+                           bool uniform, keel::Allocator *mr)
+{
+    if (uniform) {
+        return packHigherOrderOutput(results, Dims(results.size(), 1u), true, "structfun", mr);
+    }
+    Value out = Value::structure(mr);
+    for (keel::usize k = 0u; k < ordered.size() && k < results.size(); ++k) {
+        out.field(ordered[k].as_ref()) = results[k];
+    }
+    return out;
+}
+
 struct StructfunCallbackBuiltin : CallbackBuiltin
 {
     keel::Arc<VmContinuation> tryStart(keel::ArrayRef<Value> args, keel::usize nargout,
@@ -461,9 +475,12 @@ struct StructfunCallbackBuiltin : CallbackBuiltin
         auto *mr = eng.allocator();
         const auto &fields = args[1].structFields();
         const auto ordered = args[1].fieldNamesInOrder();
+        auto orderedArc = keel::make_arc<keel::Array<keel::String>>();
+        orderedArc->reserve(ordered.size());
         auto fieldVals = keel::make_arc<keel::Array<Value>>();
         fieldVals->reserve(ordered.size());
         for (keel::usize i = 0u; i < ordered.size(); ++i) {
+            orderedArc->push_back(ordered[i].clone());
             const auto *valPtr = fields.get(ordered[i]);
             fieldVals->push_back(valPtr ? *valPtr : Value());
         }
@@ -476,8 +493,8 @@ struct StructfunCallbackBuiltin : CallbackBuiltin
             callArgs.push_back((*fieldVals)[i]);
             return callArgs;
         };
-        cont->pack = [uniform, mr](keel::Array<Value> &results) -> Value {
-            return packHigherOrderOutput(results, Dims(results.size(), 1u), uniform, "structfun", mr);
+        cont->pack = [uniform, orderedArc, mr](keel::Array<Value> &results) -> Value {
+            return packStructfunOutput(results, orderedArc->as_ref(), uniform, mr);
         };
         cont->results.reserve(cont->n);
         return cont;
@@ -518,7 +535,21 @@ void rt_structfun(keel::ArrayRef<Value> args, keel::usize nargout, keel::MutArra
         for (keel::usize j = 0u; j < ou.size() && j < r.size(); ++j)
             ou[j] = keel::move(r[j]);
     };
-    runHigherOrderMulti(n, Dims(n, 1u), opts.uniform, nout, "structfun", applyElem, outs, mr);
+    if (opts.uniform) {
+        runHigherOrderMulti(n, Dims(n, 1u), true, nout, "structfun", applyElem, outs, mr);
+        return;
+    }
+    keel::Array<keel::Array<Value>> cols(nout);
+    for (keel::usize j = 0u; j < nout; ++j)
+        cols[j].reserve(n);
+    keel::Array<Value> rowOut(nout);
+    for (keel::usize i = 0u; i < n; ++i) {
+        applyElem(i, keel::MutArrayRef<Value>(rowOut.data(), nout));
+        for (keel::usize j = 0u; j < nout; ++j)
+            cols[j].push_back(keel::move(rowOut[j]));
+    }
+    for (keel::usize j = 0u; j < nout && j < outs.size(); ++j)
+        outs[j] = packStructfunOutput(cols[j], ordered.as_ref(), false, mr);
 }
 
 } // namespace detail

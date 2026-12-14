@@ -116,15 +116,16 @@ bool VM::dispatchTryCatch(const char *msg, const char *identifier)
     }
 
     engine_.recordLastError(msg, identifier, stack.as_ref());
-    Value exStruct = makeExceptionStruct(msg, identifier, stack.as_ref(), keel::default_allocator());
+    Value exObj = makeMExceptionObject(msg, identifier, stack.as_ref(), keel::default_allocator());
     Value cause = EngineAccess::takePendingThrowCause(engine_);
     if (!cause.isUnset() && cause.isCell()) {
-        exStruct.field("cause") = cause;
+        if (auto *st = exObj.objectStateMut())
+            st->props.put(keel::String("cause", keel::default_allocator()), cause);
         Value le = engine_.lastError();
         le.field("cause") = keel::move(cause);
         engine_.setLastError(le);
     }
-    frame.R[th.exReg] = keel::move(exStruct);
+    frame.R[th.exReg] = keel::move(exObj);
     frame.ip = th.catchIp;
     return true;
 }

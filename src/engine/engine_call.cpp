@@ -225,6 +225,11 @@ keel::String Engine::inputName(keel::i32 k)
     return names[k - 1].clone();
 }
 
+keel::String Engine::currentBuiltinArgName(keel::usize k) const
+{
+    return vm_ ? vm_->currentBuiltinCallArgName(k) : keel::String{};
+}
+
 keel::i64 Engine::currentFunctionNargin() const
 {
     return vm_ ? vm_->currentFunctionNargin() : -1;
@@ -268,6 +273,13 @@ keel::i64 Engine::queryFunctionArity(const Value &target, bool isNargout)
     case ResolvedHandle::Kind::UserFunc:
         return computeArity(res.userFunc->params, res.userFunc->returns);
     case ResolvedHandle::Kind::External:
+        if (isNargout && res.extFunc) {
+            if (const auto *mo = funcReg_->externalMaxOuts.get(
+                    reinterpret_cast<keel::usize>(res.extFunc))) {
+                return keel::as<keel::i64>(*mo);
+            }
+        }
+        return 1;
     case ResolvedHandle::Kind::ClassCtor:
         return 1;
     case ResolvedHandle::Kind::None:

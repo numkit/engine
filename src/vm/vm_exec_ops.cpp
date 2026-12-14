@@ -264,10 +264,17 @@ bool VM::execIndexGetSlow(const Instruction &I, Value *R,
         return false;
     }
     if (mv.isCell()) {
-        // Cell () indexing always returns sub-cell
-        auto indices = Value::resolveIndices(ix, mv.numel(), engine_.mr_);
-        R[I.a] = mv.indexGet(indices.data(), indices.size(),
-                             engine_.mr_);
+        if (ix.isChar() && ix.numel() == 1 && ix.charData()[0] == ':') {
+            Value col = Value::cell(mv.numel(), 1u, engine_.mr_);
+            for (keel::usize i = 0u; i < mv.numel(); ++i)
+                col.cellAt(i) = mv.cellAt(i);
+            R[I.a] = keel::move(col);
+        } else {
+            // Cell () indexing always returns sub-cell
+            auto indices = Value::resolveIndices(ix, mv.numel(), engine_.mr_);
+            R[I.a] = mv.indexGet(indices.data(), indices.size(),
+                                 engine_.mr_);
+        }
     } else if (ix.isChar() && ix.numel() == 1 && ix.charData()[0] == ':') {
         if (mv.isScalar()) {
             R[I.a] = mv;
