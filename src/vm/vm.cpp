@@ -20,6 +20,7 @@
 #include <numkit/value/index.hpp>
 #include <numkit/value/subscripts.hpp>
 #include <numkit/value/object.hpp>
+#include <numkit/value/cell_ops.hpp>
 
 #include "vm/vm_internal.hpp"
 
@@ -137,16 +138,16 @@ enter_frame:
                 // produced no output value (isUnset()/isDeleted()/0-element CSL).
                 if (I.c == 1) {
                     if (R[I.b].isCsl()) {
-                        keel::usize n = R[I.b].cslCount();
+                        keel::usize n = cells::cslCount(R[I.b]);
                         if (n > 0)
-                            R[I.a] = R[I.b].cslAt(n - 1);
+                            R[I.a] = cells::cslAt(R[I.b], n - 1);
                     } else if (!R[I.b].isUnset() && !R[I.b].isDeleted()) {
                         if (I.a != I.b)
                             R[I.a] = R[I.b];
                     }
                     break;
                 }
-                R[I.a] = collapseCsl(keel::move(R[I.b]));
+                R[I.a] = cells::collapseCsl(keel::move(R[I.b]));
                 break;
             case OpCode::COLON_ALL:
                 R[I.a] = Value::fromString(":", engine_.mr_);

@@ -7,6 +7,7 @@
 #include "compiler/compiler.hpp"
 #include <numkit/value/error.hpp>
 #include <numkit/value/fn_handle.hpp>
+#include <numkit/value/string_ops.hpp>
 #include <numkit/core/engine.hpp>
 #include "engine/stack_guard.hpp"
 #include "vm/vm.hpp"
@@ -444,7 +445,7 @@ keel::u16 Compiler::compileNodeExpand(const ASTNode *node)
         return compileString(node);
     case NodeType::DQSTRING_LITERAL: {
         keel::u16 dst = tempReg();
-        keel::i32 idx = appendConstant(Value::stringScalar(node->strValue, nullptr));
+        keel::i32 idx = appendConstant(strings::scalar(node->strValue, nullptr));
         emitAD(OpCode::LOAD_CONST, dst, idx);
         return dst;
     }

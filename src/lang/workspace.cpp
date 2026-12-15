@@ -29,6 +29,7 @@
 #include <numkit/sys/vfs.hpp>          // FileStat (exist / who -file / whos -file)
 #include <numkit/value/value.hpp>
 #include <numkit/value/value_type.hpp> // mtypeName (whos)
+#include <numkit/value/cell_ops.hpp>
 
 namespace numkit::lang {
 
@@ -219,7 +220,7 @@ void rt_import(keel::ArrayRef<Value> args, keel::usize nargout,
     if (args.empty()) {
         auto *mr = ctx.engine->allocator();
         const auto &imps = ctx.env->activeImports();
-        Value c = Value::cell(imps.size(), 1u, mr);
+        Value c = cells::create(imps.size(), 1u, mr);
         for (keel::usize i = 0u; i < imps.size(); ++i) {
             keel::String s;
             for (keel::usize k = 0u; k < imps[i].path.size(); ++k) {
@@ -230,7 +231,7 @@ void rt_import(keel::ArrayRef<Value> args, keel::usize nargout,
                 if (!s.empty()) s.push_back('.');
                 s.push_back('*');
             }
-            c.cellAt(i) = Value::fromString(s.as_ref(), mr);
+            cells::atMut(c, i) = Value::fromString(s.as_ref(), mr);
         }
         outs[0] = keel::move(c);
         return;

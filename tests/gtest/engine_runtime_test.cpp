@@ -6,6 +6,7 @@
 #include <numkit/core/debug_session.hpp>
 #include <numkit/core/engine.hpp>
 #include <numkit/core/reactive_session.hpp>
+#include <numkit/value/cell_ops.hpp>
 
 using namespace numkit;
 
@@ -189,13 +190,13 @@ TEST_F(EngineRuntimeTest, WhoAndWhosGlobAndRegexpPatterns)
     Value g = engine.eval("g_ = who('out_*'); g_");
     ASSERT_TRUE(g.isCell());
     ASSERT_EQ(g.numel(), 2u);
-    EXPECT_EQ(g.cellAt(0).toString(), "out_alpha");
-    EXPECT_EQ(g.cellAt(1).toString(), "out_beta");
+    EXPECT_EQ(cells::at(g, 0).toString(), "out_alpha");
+    EXPECT_EQ(cells::at(g, 1).toString(), "out_beta");
 
     Value q = engine.eval("q_ = who('other'); q_");
     ASSERT_TRUE(q.isCell());
     ASSERT_EQ(q.numel(), 1u);
-    EXPECT_EQ(q.cellAt(0).toString(), "other");
+    EXPECT_EQ(cells::at(q, 0).toString(), "other");
 
     Value re = engine.eval("r_ = whos('-regexp', '^out_b.*'); r_");
     ASSERT_TRUE(re.isStruct());

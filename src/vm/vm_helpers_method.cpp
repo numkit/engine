@@ -11,6 +11,7 @@
 #include <numkit/value/subscripts.hpp>
 #include <numkit/value/fn_handle.hpp>
 #include <numkit/value/object.hpp>
+#include <numkit/value/cell_ops.hpp>
 #include "engine/engine_internal.hpp"
 #include "vm/vm_internal.hpp"
 
@@ -30,9 +31,9 @@ bool VM::execCallNamedMultiSpan(keel::u16 outBase, keel::i32 funcIdx, keel::u16 
             if (outPtr[i].isUnset())
                 throw numkit::Error("Too many output arguments.");
         if (packCsl) {
-            Value csl = Value::csl(nout, engine_.mr_);
+            Value csl = cells::createCsl(nout, engine_.mr_);
             for (keel::usize i = 0; i < nout; ++i)
-                csl.cslAt(i) = keel::move(outPtr[i]);
+                cells::cslAtMut(csl, i) = keel::move(outPtr[i]);
             R[outBase] = keel::move(csl);
             return;
         }

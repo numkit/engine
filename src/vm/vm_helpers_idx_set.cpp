@@ -13,6 +13,7 @@
 #include <numkit/value/shape_ops.hpp>
 #include <numkit/value/subscripts.hpp>
 #include <numkit/value/object.hpp>
+#include <numkit/value/cell_ops.hpp>
 #include "engine/engine_internal.hpp"
 #include "vm/vm_internal.hpp"
 
@@ -89,7 +90,7 @@ bool VM::execIndexSet1DSlow(const Instruction &I, Value *R,
             return false;
         }
         if ((dst.isUnset() || dst.isDeleted()) && rhs.isCell())
-            dst = Value::cell(0, 0, engine_.mr_);
+            dst = cells::create(0, 0, engine_.mr_);
         if (rhs.isScalar() && (dst.isEmpty() || dst.isScalar() || i >= dst.numel()))
             ensureSize(dst, i, engine_.mr_);
         elemSet(dst, i, rhs);
@@ -200,7 +201,7 @@ bool VM::execIndexSet2DValues(keel::u16 dstReg, const Value &ri, const Value &ci
             (riIsColon ? propR : rowIds.count) * (ciIsColon ? propC : colIds.count);
         if (val.isScalar() || val.numel() == targetCnt) {
             if ((R[dstReg].isUnset() || R[dstReg].isDeleted()) && val.isCell())
-                R[dstReg] = Value::cell(0, 0, engine_.mr_);
+                R[dstReg] = cells::create(0, 0, engine_.mr_);
             resize2D(R[dstReg], maxR, maxC, engine_.mr_);
         }
     }
@@ -292,7 +293,7 @@ bool VM::execIndexSetND(const Instruction &I, Value *R,
         if (need3[0] > R[I.a].dims().rows() || need3[1] > R[I.a].dims().cols()
             || need3[2] > R[I.a].dims().pages()) {
             if ((R[I.a].isUnset() || R[I.a].isDeleted()) && val.isCell())
-                R[I.a] = Value::cell(0, 0, engine_.mr_);
+                R[I.a] = cells::create(0, 0, engine_.mr_);
             resize3D(R[I.a], need3[0], need3[1], need3[2], engine_.mr_);
         }
 
@@ -346,7 +347,7 @@ bool VM::execIndexSetND(const Instruction &I, Value *R,
         if (need[keel::as<keel::usize>(i)] > R[I.a].dims().dim(i)) grow = true;
     if (grow) {
         if ((R[I.a].isUnset() || R[I.a].isDeleted()) && val.isCell())
-            R[I.a] = Value::cell(0, 0, engine_.mr_);
+            R[I.a] = cells::create(0, 0, engine_.mr_);
         resizeND(R[I.a], need.data(), newNd, engine_.mr_);
     }
 

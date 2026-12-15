@@ -19,6 +19,7 @@
 #include <numkit/value/error.hpp>
 #include <numkit/core/engine.hpp>
 #include <numkit/value/index.hpp>
+#include <numkit/value/cell_ops.hpp>
 #include <keel/vmath.h>
 #include <keel/vmath_fused.h>
 
@@ -516,7 +517,7 @@ void VM::rollbackLvalDetaches()
                     cont.field(d.fieldName) = keel::move(val);
             } else {
                 if (cont.isCell() && d.cellLinearIdx < cont.numel())
-                    cont.cellAt(d.cellLinearIdx) = keel::move(val);
+                    cells::atMut(cont, d.cellLinearIdx) = keel::move(val);
             }
         }
     }

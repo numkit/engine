@@ -28,6 +28,7 @@
 #include <numkit/value/text_format.hpp>
 #include <numkit/value/value.hpp>
 #include <numkit/value/object.hpp>
+#include <numkit/value/cell_ops.hpp>
 
 #include "lang/lang_internal.hpp"
 
@@ -89,9 +90,9 @@ Value iskeyword(keel::ArrayRef<Value> args, keel::Allocator *mr)
 {
     const auto &kw = keywords();
     if (args.empty()) {
-        auto c = Value::cell(kw.size(), 1, mr);
+        auto c = cells::create(kw.size(), 1, mr);
         for (keel::usize i = 0; i < kw.size(); ++i)
-            c.cellAt(i) = Value::fromString(kw[i], mr);
+            cells::atMut(c, i) = Value::fromString(kw[i], mr);
         return c;
     }
     const keel::String s = args[0].toString();
@@ -250,9 +251,9 @@ void rt_loadedmodules(keel::ArrayRef<Value> args, keel::usize nargout, keel::Mut
     keel::unused(args);
     keel::unused(nargout);
     auto mods = coreEngine(ctx).pluginLoader().loadedModules();
-    Value c = Value::cell(1, mods.size(), ctx.engine->allocator());
+    Value c = cells::create(1, mods.size(), ctx.engine->allocator());
     for (keel::usize i = 0; i < mods.size(); ++i)
-        c.cellAt(i) = Value::fromString(mods[i].as_ref(), ctx.engine->allocator());
+        cells::atMut(c, i) = Value::fromString(mods[i].as_ref(), ctx.engine->allocator());
     outs[0] = keel::move(c);
 }
 

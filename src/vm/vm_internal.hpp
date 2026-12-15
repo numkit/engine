@@ -14,6 +14,7 @@
 #include <numkit/value/value.hpp>
 #include <numkit/value/vm_fast.hpp>
 #include <numkit/value/subscripts.hpp>
+#include <numkit/value/cell_ops.hpp>
 
 
 namespace numkit {
@@ -169,16 +170,16 @@ inline SplatArgs splatCallArgs(const Value *R, keel::u16 base, keel::u16 n)
         return r;
     }
     if (n == 1 && R[base].isCsl()) {
-        r.ptr_ = R[base].cellDataVec().data();
-        r.n_ = R[base].cslCount();
+        r.ptr_ = cells::items(R[base]).data();
+        r.n_ = cells::cslCount(R[base]);
         return r;
     }
     r.buf_.reserve(n);
     for (keel::u16 i = 0; i < n; ++i) {
         const Value &a = R[base + i];
         if (a.isCsl())
-            for (keel::usize k = 0; k < a.cslCount(); ++k)
-                r.buf_.push_back(a.cslAt(k));
+            for (keel::usize k = 0; k < cells::cslCount(a); ++k)
+                r.buf_.push_back(cells::cslAt(a, k));
         else
             r.buf_.push_back(a);
     }

@@ -19,6 +19,7 @@
 #include <numkit/value/error.hpp>
 #include <numkit/value/object.hpp>
 #include <numkit/value/text_format.hpp>
+#include <numkit/value/cell_ops.hpp>
 
 namespace numkit::lang {
 namespace {
@@ -79,7 +80,7 @@ void dispCellRecursive(Engine &eng, const Value &c, keel::StringRef prefix)
         const keel::String sub = isMat
             ? keel::format("{}{{{},{}}}", prefix, (i % rows) + 1u, (i / rows) + 1u)
             : keel::format("{}{{{}}}", prefix, i + 1u);
-        const Value &elem = c.cellAt(i);
+        const Value &elem = cells::at(c, i);
         if (elem.isCell() && !elem.isEmpty()) {
             dispCellRecursive(eng, elem, sub.as_ref());
         } else {
@@ -172,7 +173,7 @@ keel::StringRef mapKeyTypeName(const Value &self)
     if (containers::count(self) == 0u)
         return "char";
     const Value ks = containers::keys(self);
-    return (ks.isCell() && ks.numel() > 0u && ks.cellAt(0u).type() == ValueType::DOUBLE)
+    return (ks.isCell() && ks.numel() > 0u && cells::at(ks, 0u).type() == ValueType::DOUBLE)
                ? keel::StringRef("double")
                : keel::StringRef("char");
 }
@@ -185,7 +186,7 @@ keel::StringRef containerValTypeName(const Value &self)
     if (vs.type() == ValueType::DOUBLE)
         return "double";
     if (vs.isCell() && vs.numel() > 0u)
-        return mtypeName(vs.cellAt(vs.numel() - 1u).type());
+        return mtypeName(cells::at(vs, vs.numel() - 1u).type());
     return "any";
 }
 

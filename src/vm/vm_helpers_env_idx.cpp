@@ -23,6 +23,7 @@
 #include <numkit/value/text_format.hpp>
 #include <numkit/value/subscripts.hpp>
 #include <numkit/value/tensor_ops.hpp>
+#include <numkit/value/cell_ops.hpp>
 #include "engine/engine_internal.hpp"
 #include "vm/vm_internal.hpp"
 
@@ -83,9 +84,9 @@ void VM::execIndirectIndexSpan(const Value &mv, keel::u16 dstReg, const Value *A
         const Value &ix = AB[0];
         if (mv.isCell()) {
             if (ix.isChar() && ix.numel() == 1 && ix.charData()[0] == ':') {
-                Value col = Value::cell(mv.numel(), 1u, engine_.mr_);
+                Value col = cells::create(mv.numel(), 1u, engine_.mr_);
                 for (keel::usize i = 0u; i < mv.numel(); ++i)
-                    col.cellAt(i) = mv.cellAt(i);
+                    cells::atMut(col, i) = cells::at(mv, i);
                 R[dstReg] = keel::move(col);
             } else {
                 auto indices = resolveIndices(ix, mv.numel());
@@ -149,7 +150,7 @@ void VM::execIndirectIndexSpan(const Value &mv, keel::u16 dstReg, const Value *A
             keel::usize r = (keel::usize) AB[0].toScalar() - 1;
             keel::usize c = (keel::usize) AB[1].toScalar() - 1;
             keel::usize p = (keel::usize) AB[2].toScalar() - 1;
-            R[dstReg] = mv.cellAt(mv.dims().sub2indChecked(r, c, p));
+            R[dstReg] = cells::at(mv, mv.dims().sub2indChecked(r, c, p));
         } else {
             auto rowIds = ResolvedSubscript::resolve(AB[0], mv.dims().rows());
             auto colIds = ResolvedSubscript::resolve(AB[1], mv.dims().cols());
@@ -184,8 +185,8 @@ void VM::execDisplay(const Instruction &I, Value *R, const BytecodeChunk &chunk)
         return;
     const keel::String &name = chunk.strings[I.d];
     if (R[I.a].isCsl()) {
-        for (keel::usize k = 0; k < R[I.a].cslCount(); ++k) {
-            const Value &elem = R[I.a].cslAt(k);
+        for (keel::usize k = 0; k < cells::cslCount(R[I.a]); ++k) {
+            const Value &elem = cells::cslAt(R[I.a], k);
             if (elem.isUnset())
                 continue;
             if (elem.isObject())

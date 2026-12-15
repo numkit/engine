@@ -22,6 +22,7 @@
 #include <numkit/value/index.hpp>
 #include <numkit/value/shape_ops.hpp>
 #include <numkit/value/object.hpp>
+#include <numkit/value/cell_ops.hpp>
 #include "engine/engine_internal.hpp"
 #include "vm/vm_internal.hpp"
 
@@ -248,13 +249,13 @@ bool VM::execFieldGet(keel::u16 dstReg, keel::u16 objReg, keel::StringRef fname,
         const keel::usize n = objects::count(R[objReg]);
         if (n != 1) {
             if (n == 0) {
-                R[dstReg] = Value::csl(0, engine_.mr_);
+                R[dstReg] = cells::createCsl(0, engine_.mr_);
                 return false;
             }
-            Value csl = Value::csl(n, engine_.mr_);
+            Value csl = cells::createCsl(n, engine_.mr_);
             for (keel::usize i = 0; i < n; ++i) {
                 Value elem = objects::subArray(R[objReg], keel::ArrayRef<keel::usize>(&i, 1), engine_.mr_);
-                csl.cslAt(i) = engine_.objectPropGet(elem, fname, currentCallEnv());
+                cells::cslAtMut(csl, i) = engine_.objectPropGet(elem, fname, currentCallEnv());
             }
             R[dstReg] = keel::move(csl);
             return false;
@@ -278,14 +279,14 @@ bool VM::execFieldGet(keel::u16 dstReg, keel::u16 objReg, keel::StringRef fname,
         if (n == 0 && !R[objReg].hasField(fname))
             throw numkit::Error(
                 keel::format("Reference to non-existent field '{}'", fname).c_str());
-        Value csl = Value::csl(n, engine_.mr_);
+        Value csl = cells::createCsl(n, engine_.mr_);
         for (keel::usize i = 0; i < n; ++i) {
             const auto &m = R[objReg].structArrayElem(i);
             const Value *vp = m.get(fname);
             if (!vp)
                 throw numkit::Error(
                     keel::format("Reference to non-existent field '{}'", fname).c_str());
-            csl.cslAt(i) = *vp;
+            cells::cslAtMut(csl, i) = *vp;
         }
         R[dstReg] = keel::move(csl);
         return false;
@@ -360,17 +361,17 @@ bool VM::execFieldSet(keel::u16 objReg, keel::u16 valReg, keel::StringRef fname,
     if (R[objReg].isStructArray()) {
         if (R[valReg].isCsl()) {
             const keel::usize n = R[objReg].numel();
-            if (R[valReg].cslCount() != n)
+            if (cells::cslCount(R[valReg]) != n)
                 throw numkit::Error("Unable to perform assignment because the number of items on the left and right sides differ");
             for (keel::usize k = 0; k < n; ++k)
-                R[objReg].setField(k, fname, R[valReg].cslAt(k));
+                R[objReg].setField(k, fname, cells::cslAt(R[valReg], k));
         } else {
             R[objReg].setFieldAll(fname, R[valReg]);
         }
     } else if (R[valReg].isCsl()) {
-        if (R[valReg].cslCount() != 1u)
+        if (cells::cslCount(R[valReg]) != 1u)
             throw numkit::Error("Unable to perform assignment because the number of items on the left and right sides differ");
-        R[objReg].field(fname) = R[valReg].cslAt(0u);
+        R[objReg].field(fname) = cells::cslAt(R[valReg], 0u);
     } else if (!lvalDetaches_.empty()
                && lvalDetaches_.back().kind == LvalDetach::Kind::Field
                && lvalDetaches_.back().containerRegAbs == frame.regBase + objReg

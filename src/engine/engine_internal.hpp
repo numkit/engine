@@ -14,6 +14,7 @@
 #include <numkit/core/types.hpp>
 #include <numkit/value/object.hpp>
 #include <numkit/value/value.hpp>
+#include <numkit/value/cell_ops.hpp>
 
 namespace numkit {
 
@@ -452,9 +453,9 @@ inline Value buildSubsStruct(const char *type, keel::ArrayRef<Value> subscripts,
     if (keel::StringRef(type) == ".") {
         s.setField(0, "subs", subscripts.empty() ? Value::fromString("", mr) : subscripts[0]);
     } else {
-        Value subs = Value::cell(1, subscripts.size(), mr);
+        Value subs = cells::create(1, subscripts.size(), mr);
         for (keel::usize i = 0; i < subscripts.size(); ++i)
-            subs.cellAt(i) = subscripts[i];
+            cells::atMut(subs, i) = subscripts[i];
         s.setField(0, "subs", subs);
     }
     return s;

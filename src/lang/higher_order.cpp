@@ -18,6 +18,8 @@
 #include <numkit/value/value.hpp>
 #include <numkit/value/subscripts.hpp>
 #include <numkit/value/object.hpp>
+#include <numkit/value/cell_ops.hpp>
+#include <numkit/value/string_ops.hpp>
 #include "engine/callback_builtin.hpp"
 #include "engine/engine_internal.hpp"
 #include "lang/handlefn_helpers.hpp"
@@ -44,12 +46,12 @@ static Value allocMatrixShape(const Dims &d, ValueType t, keel::Allocator *mr)
 static Value allocCellShape(const Dims &d, keel::Allocator *mr)
 {
     if (d.ndim() <= 2)
-        return Value::cell(d.rows(), d.cols(), mr);
+        return cells::create(d.rows(), d.cols(), mr);
     keel::usize buf[Dims::kMaxRank];
     const keel::i32 nd = d.ndim();
     for (keel::i32 i = 0; i < nd; ++i)
         buf[i] = d.dim(i);
-    return Value::cellND(buf, nd, mr);
+    return cells::createND(buf, nd, mr);
 }
 
 static Value packHigherOrderOutput(const keel::Array<Value> &results, const Dims &outDims,
@@ -59,7 +61,7 @@ static Value packHigherOrderOutput(const keel::Array<Value> &results, const Dims
     if (!uniform) {
         Value out = allocCellShape(outDims, mr);
         for (keel::usize k = 0u; k < n; ++k)
-            out.cellAt(k) = results[k];
+            cells::atMut(out, k) = results[k];
         return out;
     }
     if (n == 0u)
@@ -91,9 +93,9 @@ static Value packHigherOrderOutput(const keel::Array<Value> &results, const Dims
         keel::usize shape[Dims::kMaxRank];
         for (keel::i32 d = 0; d < outDims.ndim(); ++d)
             shape[d] = keel::as<keel::usize>(outDims.dim(d));
-        Value out = Value::stringArrayND(shape, outDims.ndim(), mr);
+        Value out = strings::arrayND(shape, outDims.ndim(), mr);
         for (keel::usize k = 0u; k < n; ++k)
-            out.stringElemSet(k, results[k].toString(mr));
+            strings::elemSet(out, k, results[k].toString(mr));
         return out;
     }
     bool anyComplex = false;
@@ -180,7 +182,7 @@ struct CellfunCallbackBuiltin : CallbackBuiltin
         cont->dest = dest;
         cont->makeArgs = [cellArg](keel::usize i) -> keel::Array<Value> {
             keel::Array<Value> callArgs;
-            callArgs.push_back(cellArg.cellAt(i));
+            callArgs.push_back(cells::at(cellArg, i));
             return callArgs;
         };
         cont->pack = [uniform, outDims, mr](keel::Array<Value> &results) -> Value {
@@ -239,7 +241,7 @@ static Value cellfunStringForm(keel::ArrayRef<Value> args, keel::Allocator *mr,
     for (keel::usize i = 0u; i < n; ++i) {
         if (engine && (i & 1023u) == 0u)
             engine->checkCancelled();
-        const Value e = C.cellAt(i);
+        const Value e = cells::at(C, i);
         keel::f64 val = 0.0;
         if (isIsempty) {
             val = (e.isEmpty() || e.numel() == 0u) ? 1.0 : 0.0;
@@ -316,7 +318,7 @@ void rt_cellfun(keel::ArrayRef<Value> args, keel::usize nargout, keel::MutArrayR
     keel::Array<Value> argbuf(nCells);
     auto applyElem = [&](keel::usize i, keel::MutArrayRef<Value> ou) {
         for (keel::usize k = 0u; k < nCells; ++k)
-            argbuf[k] = args[1u + k].cellAt(i);
+            argbuf[k] = cells::at(args[1u + k], i);
         if (isBuiltin) {
             ou[0] = hf::applyBuiltin(mr, f, argbuf[0], "cellfun");
             return;

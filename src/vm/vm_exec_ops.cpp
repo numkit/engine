@@ -19,6 +19,7 @@
 #include <numkit/value/subscripts.hpp>
 #include <numkit/value/tensor_ops.hpp>
 #include <numkit/value/object.hpp>
+#include <numkit/value/cell_ops.hpp>
 #include "vm/vm_internal.hpp"
 
 namespace numkit {
@@ -268,9 +269,9 @@ bool VM::execIndexGetSlow(const Instruction &I, Value *R,
     }
     if (mv.isCell()) {
         if (ix.isChar() && ix.numel() == 1 && ix.charData()[0] == ':') {
-            Value col = Value::cell(mv.numel(), 1u, engine_.mr_);
+            Value col = cells::create(mv.numel(), 1u, engine_.mr_);
             for (keel::usize i = 0u; i < mv.numel(); ++i)
-                col.cellAt(i) = mv.cellAt(i);
+                cells::atMut(col, i) = cells::at(mv, i);
             R[I.a] = keel::move(col);
         } else {
             // Cell () indexing always returns sub-cell

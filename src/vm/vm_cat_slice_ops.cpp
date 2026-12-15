@@ -22,6 +22,7 @@
 #include <numkit/value/subscripts.hpp>
 #include <numkit/value/tensor_ops.hpp>
 #include <numkit/value/object.hpp>
+#include <numkit/value/cell_ops.hpp>
 #include <keel/vmath.h>
 
 #include "vm/vm_internal.hpp"
@@ -217,8 +218,8 @@ void VM::execCatOp(const Instruction &I, Value *R, const BytecodeChunk &chunk)
                 if (!dst.isUnset())
                     elems.push_back(dst);
                 if (elem.isCsl())
-                    for (keel::usize k = 0; k < elem.cslCount(); ++k)
-                        elems.push_back(elem.cslAt(k));
+                    for (keel::usize k = 0; k < cells::cslCount(elem); ++k)
+                        elems.push_back(cells::cslAt(elem, k));
                 else
                     elems.push_back(elem);
                 if (elems.empty())

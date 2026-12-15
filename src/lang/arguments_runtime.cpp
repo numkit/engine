@@ -13,6 +13,8 @@
 #include <numkit/value/tensor_ops.hpp>
 #include <numkit/value/fn_handle.hpp>
 #include <numkit/value/object.hpp>
+#include <numkit/value/cell_ops.hpp>
+#include <numkit/value/string_ops.hpp>
 
 namespace numkit::lang {
 namespace {
@@ -111,9 +113,9 @@ Value checkAndReshapeSize(const Value &val, const Value &dimsCell,
     // Row/column vector orientation reshaping: `(1,:)` or `(:,1)` accepts any
     // 2-D vector (including empty 0x0/0x1/1x0) and reshapes it to match.
     if (nSpec == 2u) {
-        const bool c0 = isColonSpec(dimsCell.cellAt(0u));
-        const bool c1 = isColonSpec(dimsCell.cellAt(1u));
-        if (!c0 && c1 && readFixedDim(dimsCell.cellAt(0u)) == 1u) {
+        const bool c0 = isColonSpec(cells::at(dimsCell, 0u));
+        const bool c1 = isColonSpec(cells::at(dimsCell, 1u));
+        if (!c0 && c1 && readFixedDim(cells::at(dimsCell, 0u)) == 1u) {
             if (d.ndims() > 2 || (d.rows() > 1u && d.cols() > 1u)) {
                 throw Error(keel::format("Invalid size for argument '{}': expected (1,:), got {}x{}.",
                                          label, d.rows(), d.cols()).c_str(),
@@ -123,7 +125,7 @@ Value checkAndReshapeSize(const Value &val, const Value &dimsCell,
                 return val;
             return reshape2D(val, 1u, d.numel(), mr);
         }
-        if (c0 && !c1 && readFixedDim(dimsCell.cellAt(1u)) == 1u) {
+        if (c0 && !c1 && readFixedDim(cells::at(dimsCell, 1u)) == 1u) {
             if (d.ndims() > 2 || (d.rows() > 1u && d.cols() > 1u)) {
                 throw Error(keel::format("Invalid size for argument '{}': expected (:,1), got {}x{}.",
                                          label, d.rows(), d.cols()).c_str(),
@@ -140,7 +142,7 @@ Value checkAndReshapeSize(const Value &val, const Value &dimsCell,
     for (keel::usize k = 0u; k < maxNd; ++k) {
         const keel::usize actualDim = (k < actualNd) ? d.dim(keel::as<keel::i32>(k)) : 1u;
         if (k < nSpec) {
-            const Value &spec = dimsCell.cellAt(k);
+            const Value &spec = cells::at(dimsCell, k);
             if (isColonSpec(spec))
                 continue;
             const keel::usize expDim = readFixedDim(spec);
@@ -165,7 +167,7 @@ Value validateSingleArg(const Value &rawVal, keel::StringRef clsName,
     Value out = coerceToClass(rawVal, clsName, eng);
     out = checkAndReshapeSize(out, dimsCell, label, eng.allocator());
     for (keel::usize i = 0u; i < valsCell.numel(); ++i) {
-        const Value &fn = valsCell.cellAt(i);
+        const Value &fn = cells::at(valsCell, i);
         if (fn.isFuncHandle())
             keel::discard(eng.callFunctionHandleMulti(fn, keel::ArrayRef<Value>(&out, 1), 0));
     }
@@ -177,12 +179,12 @@ void rt_cell_pack(keel::ArrayRef<Value> args, keel::usize,
 {
     keel::Allocator *mr = ctx.engine->allocator();
     if (args.empty()) {
-        outs[0] = Value::cell(0u, 0u, mr);
+        outs[0] = cells::create(0u, 0u, mr);
         return;
     }
-    Value c = Value::cell(1u, args.size(), mr);
+    Value c = cells::create(1u, args.size(), mr);
     for (keel::usize i = 0u; i < args.size(); ++i)
-        c.cellAt(i) = args[i];
+        cells::atMut(c, i) = args[i];
     outs[0] = keel::move(c);
 }
 
@@ -190,7 +192,7 @@ void rt_cell_at(keel::ArrayRef<Value> args, keel::usize,
                 keel::MutArrayRef<Value> outs, CallContext &)
 {
     const keel::usize idx = keel::as<keel::usize>(args[1].toScalar());
-    outs[0] = args[0].cellAt(idx - 1u);
+    outs[0] = cells::at(args[0], idx - 1u);
 }
 
 void rt_arg_required(keel::ArrayRef<Value> args, keel::usize,
@@ -222,7 +224,7 @@ void rt_apply_repeating_args(keel::ArrayRef<Value> args, keel::usize,
     const keel::usize nRep = schemas.numel();
     const keel::usize nRaw = extra.numel();
     if (nRep == 0u) {
-        outs[0] = Value::cell(0u, 0u, mr);
+        outs[0] = cells::create(0u, 0u, mr);
         return;
     }
     if (nRaw % nRep != 0u) {
@@ -230,19 +232,19 @@ void rt_apply_repeating_args(keel::ArrayRef<Value> args, keel::usize,
                     0, 0, "arguments", "", "numkit:validation:RepeatingGroupIncomplete");
     }
     const keel::usize groups = nRaw / nRep;
-    Value res = Value::cell(1u, nRep, mr);
+    Value res = cells::create(1u, nRep, mr);
     for (keel::usize r = 0u; r < nRep; ++r) {
-        res.cellAt(r) = (groups == 0u) ? Value::cell(0u, 0u, mr)
-                                       : Value::cell(1u, groups, mr);
+        cells::atMut(res, r) = (groups == 0u) ? cells::create(0u, 0u, mr)
+                                       : cells::create(1u, groups, mr);
     }
     for (keel::usize g = 0u; g < groups; ++g) {
         for (keel::usize r = 0u; r < nRep; ++r) {
-            const Value &sch = schemas.cellAt(r);
-            const Value &rawVal = extra.cellAt(g * nRep + r);
-            Value v = validateSingleArg(rawVal, sch.cellAt(1u).asStringRef(),
-                                        sch.cellAt(2u), sch.cellAt(3u),
-                                        sch.cellAt(0u).asStringRef(), eng);
-            res.cellAt(r).cellAt(g) = keel::move(v);
+            const Value &sch = cells::at(schemas, r);
+            const Value &rawVal = cells::at(extra, g * nRep + r);
+            Value v = validateSingleArg(rawVal, cells::at(sch, 1u).asStringRef(),
+                                        cells::at(sch, 2u), cells::at(sch, 3u),
+                                        cells::at(sch, 0u).asStringRef(), eng);
+            cells::atMut(cells::atMut(res, r), g) = keel::move(v);
         }
     }
     outs[0] = keel::move(res);
@@ -261,13 +263,13 @@ void rt_apply_nv_args(keel::ArrayRef<Value> args, keel::usize,
     keel::HashMap<keel::String, keel::usize> lowerIndex(mr);
 
     for (keel::usize i = 0u; i < schemas.numel(); ++i) {
-        const Value &sch = schemas.cellAt(i);
+        const Value &sch = cells::at(schemas, i);
         // [fieldName, className, dimsCell, validatorsCell, defVal, hasDef]
-        const keel::StringRef fname = sch.cellAt(0u).asStringRef();
+        const keel::StringRef fname = cells::at(sch, 0u).asStringRef();
         lowerIndex.put(asciiLowerStr(fname, mr), i);
-        if (sch.cellAt(5u).toBool()) {
-            Value v = validateSingleArg(sch.cellAt(4u), sch.cellAt(1u).asStringRef(),
-                                        sch.cellAt(2u), sch.cellAt(3u),
+        if (cells::at(sch, 5u).toBool()) {
+            Value v = validateSingleArg(cells::at(sch, 4u), cells::at(sch, 1u).asStringRef(),
+                                        cells::at(sch, 2u), cells::at(sch, 3u),
                                         fname, eng);
             s.field(fname) = keel::move(v);
         }
@@ -280,17 +282,17 @@ void rt_apply_nv_args(keel::ArrayRef<Value> args, keel::usize,
             throw Error(keel::format("Invalid argument name '{}'.", key).c_str(),
                         0, 0, "arguments", "", "numkit:arguments:UnknownParameter");
         }
-        const Value &sch = schemas.cellAt(*idxPtr);
-        const keel::StringRef canonical = sch.cellAt(0u).asStringRef();
-        Value v = validateSingleArg(val, sch.cellAt(1u).asStringRef(),
-                                    sch.cellAt(2u), sch.cellAt(3u),
+        const Value &sch = cells::at(schemas, *idxPtr);
+        const keel::StringRef canonical = cells::at(sch, 0u).asStringRef();
+        Value v = validateSingleArg(val, cells::at(sch, 1u).asStringRef(),
+                                    cells::at(sch, 2u), cells::at(sch, 3u),
                                     canonical, eng);
         s.field(canonical) = keel::move(v);
     };
 
     const keel::usize nRaw = extra.numel();
-    if (nRaw == 1u && extra.cellAt(0u).isStruct()) {
-        const Value &inSt = extra.cellAt(0u);
+    if (nRaw == 1u && cells::at(extra, 0u).isStruct()) {
+        const Value &inSt = cells::at(extra, 0u);
         for (auto entry : inSt.structFields())
             applyPair(entry.key, entry.value);
     } else {
@@ -299,12 +301,12 @@ void rt_apply_nv_args(keel::ArrayRef<Value> args, keel::usize,
                         0, 0, "arguments", "", "numkit:arguments:InvalidNameValue");
         }
         for (keel::usize i = 0u; i < nRaw; i += 2u) {
-            const Value &keyVal = extra.cellAt(i);
+            const Value &keyVal = cells::at(extra, i);
             if (!keyVal.isText()) {
                 throw Error("Parameter name must be a string or char vector.",
                             0, 0, "arguments", "", "numkit:arguments:InvalidNameValue");
             }
-            applyPair(keyVal.toString(mr), extra.cellAt(i + 1u));
+            applyPair(keyVal.toString(mr), cells::at(extra, i + 1u));
         }
     }
 
@@ -427,7 +429,7 @@ void rt_mustBeTextScalar(keel::ArrayRef<Value> args, keel::usize nargout,
         throw Error("Value must be a text scalar.", 0, 0, "mustBeTextScalar", "",
                     "numkit:validators:mustBeTextScalar");
     const Value &v = args[0];
-    const bool ok = (v.isString() && v.isScalar() && !v.stringIsMissing(0u))
+    const bool ok = (v.isString() && v.isScalar() && !strings::isMissing(v, 0u))
                  || (v.isChar() && (v.dims().ndims() == 2 && (v.dims().rows() == 1u || v.isEmpty())));
     if (!ok)
         throw Error("Value must be a text scalar.", 0, 0, "mustBeTextScalar", "",
@@ -448,15 +450,15 @@ void rt_mustBeMember(keel::ArrayRef<Value> args, keel::usize nargout,
         if (set.isCell()) {
             allowed.reserve(set.numel());
             for (keel::usize i = 0u; i < set.numel(); ++i) {
-                const Value &el = set.cellAt(i);
-                if (el.isText() && !(el.isString() && el.stringIsMissing(0u)))
+                const Value &el = cells::at(set, i);
+                if (el.isText() && !(el.isString() && strings::isMissing(el, 0u)))
                     allowed.push_back(el.asStringRef());
             }
         } else if (set.isString()) {
             allowed.reserve(set.numel());
             for (keel::usize i = 0u; i < set.numel(); ++i) {
-                if (!set.stringIsMissing(i))
-                    allowed.push_back(set.stringElemRef(i));
+                if (!strings::isMissing(set, i))
+                    allowed.push_back(strings::elemRef(set, i));
             }
         } else if (set.isChar()) {
             allowed.push_back(set.asStringRef());
@@ -479,7 +481,7 @@ void rt_mustBeMember(keel::ArrayRef<Value> args, keel::usize nargout,
             return;
         }
         for (keel::usize i = 0u; i < val.numel(); ++i) {
-            if (val.stringIsMissing(i) || !inAllowed(val.stringElemRef(i)))
+            if (strings::isMissing(val, i) || !inAllowed(strings::elemRef(val, i)))
                 throw Error("Value must be a member of the specified set.", 0, 0, "mustBeMember", "",
                             "numkit:validators:mustBeMember");
         }

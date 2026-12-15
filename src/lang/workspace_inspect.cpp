@@ -21,6 +21,7 @@
 #include <numkit/value/error.hpp>
 #include <numkit/value/value.hpp>
 #include <numkit/value/value_type.hpp>
+#include <numkit/value/cell_ops.hpp>
 
 namespace numkit::lang {
 
@@ -265,9 +266,9 @@ void rt_who(keel::ArrayRef<Value> args, keel::usize nargout,
         auto vars = inspectFilteredMatVars(args, "who", "numkit:who:badFile", ctx);
         if (nargout > 0) {
             auto *mr = ctx.engine->allocator();
-            Value c = Value::cell(vars.size(), 1, mr);
+            Value c = cells::create(vars.size(), 1, mr);
             for (keel::usize i = 0; i < vars.size(); ++i)
-                c.cellAt(i) = Value::fromString(vars[i].name.as_ref(), mr);
+                cells::atMut(c, i) = Value::fromString(vars[i].name.as_ref(), mr);
             outs[0] = keel::move(c);
             return;
         }
@@ -291,9 +292,9 @@ void rt_who(keel::ArrayRef<Value> args, keel::usize nargout,
 
     if (nargout > 0) {
         auto *mr = ctx.engine->allocator();
-        Value c = Value::cell(names.size(), 1, mr);
+        Value c = cells::create(names.size(), 1, mr);
         for (keel::usize i = 0; i < names.size(); ++i)
-            c.cellAt(i) = Value::fromString(names[i], mr);
+            cells::atMut(c, i) = Value::fromString(names[i], mr);
         outs[0] = keel::move(c);
         return;
     }

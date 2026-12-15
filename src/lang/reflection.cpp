@@ -17,6 +17,7 @@
 #include <numkit/value/object.hpp>
 #include <numkit/value/error.hpp>
 #include <numkit/value/fn_handle.hpp>
+#include <numkit/value/cell_ops.hpp>
 #include "engine/engine_internal.hpp"
 #include "lang/lang_internal.hpp"
 
@@ -125,7 +126,7 @@ void rt_functions(keel::ArrayRef<Value> args, keel::usize, keel::MutArrayRef<Val
 void rt_localfunctions(keel::ArrayRef<Value>, keel::usize, keel::MutArrayRef<Value> outs,
                         CallContext &ctx)
 {
-    outs[0] = Value::cell(0, 1, ctx.engine->allocator());
+    outs[0] = cells::create(0, 1, ctx.engine->allocator());
 }
 
 void rt_class(keel::ArrayRef<Value> args, keel::usize nargout, keel::MutArrayRef<Value> outs,
@@ -209,16 +210,16 @@ void rt_properties(keel::ArrayRef<Value> args, keel::usize, keel::MutArrayRef<Va
         for (const auto &pm : cls->propMeta)
             if (pm.getAccess == "public")
                 pub.push_back(pm.name.clone());
-        Value c = Value::cell(pub.size(), 1, ctx.engine->allocator());
+        Value c = cells::create(pub.size(), 1, ctx.engine->allocator());
         for (keel::usize i = 0; i < pub.size(); ++i)
-            c.cellAt(i) = Value::fromString(pub[i], ctx.engine->allocator());
+            cells::atMut(c, i) = Value::fromString(pub[i], ctx.engine->allocator());
         outs[0] = c;
         return;
     }
     const keel::usize n = cls ? cls->propNames.size() : 0;
-    Value c = Value::cell(n, 1, ctx.engine->allocator());
+    Value c = cells::create(n, 1, ctx.engine->allocator());
     for (keel::usize i = 0; i < n; ++i)
-        c.cellAt(i) = Value::fromString(cls->propNames[i], ctx.engine->allocator());
+        cells::atMut(c, i) = Value::fromString(cls->propNames[i], ctx.engine->allocator());
     outs[0] = c;
 }
 
@@ -242,9 +243,9 @@ void rt_methods(keel::ArrayRef<Value> args, keel::usize, keel::MutArrayRef<Value
                 names.push_back(key.clone());
         }
     keel::sort(names);
-    Value c = Value::cell(names.size(), 1, ctx.engine->allocator());
+    Value c = cells::create(names.size(), 1, ctx.engine->allocator());
     for (keel::usize i = 0; i < names.size(); ++i)
-        c.cellAt(i) = Value::fromString(names[i], ctx.engine->allocator());
+        cells::atMut(c, i) = Value::fromString(names[i], ctx.engine->allocator());
     outs[0] = c;
 }
 
@@ -272,7 +273,7 @@ void rt_isprop(keel::ArrayRef<Value> args, keel::usize, keel::MutArrayRef<Value>
         Value r = Value::matrix(args[1].dims().rows(), args[1].dims().cols(),
                                 ValueType::LOGICAL, ctx.engine->allocator());
         for (keel::usize i = 0; i < n; ++i)
-            r.logicalDataMut()[i] = has(args[1].cellAt(i).asStringRef()) ? 1 : 0;
+            r.logicalDataMut()[i] = has(cells::at(args[1], i).asStringRef()) ? 1 : 0;
         outs[0] = r;
     } else {
         outs[0] = Value::logicalScalar(has(args[1].asStringRef()), ctx.engine->allocator());
@@ -296,7 +297,7 @@ void rt_ismethod(keel::ArrayRef<Value> args, keel::usize, keel::MutArrayRef<Valu
         Value r = Value::matrix(args[1].dims().rows(), args[1].dims().cols(),
                                 ValueType::LOGICAL, ctx.engine->allocator());
         for (keel::usize i = 0; i < n; ++i)
-            r.logicalDataMut()[i] = has(args[1].cellAt(i).asStringRef()) ? 1 : 0;
+            r.logicalDataMut()[i] = has(cells::at(args[1], i).asStringRef()) ? 1 : 0;
         outs[0] = r;
     } else {
         outs[0] = Value::logicalScalar(has(args[1].asStringRef()), ctx.engine->allocator());
@@ -324,9 +325,9 @@ void rt_superclasses(keel::ArrayRef<Value> args, keel::usize, keel::MutArrayRef<
         if (cls->isHandle && !hasHandle)
             names.push_back(keel::String::from("handle"));
     }
-    Value c = Value::cell(names.size(), 1, ctx.engine->allocator());
+    Value c = cells::create(names.size(), 1, ctx.engine->allocator());
     for (keel::usize i = 0; i < names.size(); ++i)
-        c.cellAt(i) = Value::fromString(names[i], ctx.engine->allocator());
+        cells::atMut(c, i) = Value::fromString(names[i], ctx.engine->allocator());
     outs[0] = c;
 }
 

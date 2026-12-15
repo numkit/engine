@@ -22,6 +22,7 @@
 #include <numkit/value/value.hpp>
 #include <numkit/value/fn_handle.hpp>
 #include <numkit/value/object.hpp>
+#include <numkit/value/cell_ops.hpp>
 
 #include <keel/io.h>
 
@@ -127,17 +128,17 @@ void builtin_fwdCall(keel::ArrayRef<Value> args, keel::usize,
     }
     if (zeroOut) {
         if (!rs.empty() && !rs[0].isUnset()) {
-            Value cell = Value::cell(1u, 1u, ctx.engine->allocator());
-            cell.cellAt(0u) = keel::move(rs[0]);
+            Value cell = cells::create(1u, 1u, ctx.engine->allocator());
+            cells::atMut(cell, 0u) = keel::move(rs[0]);
             outs[0] = keel::move(cell);
         } else {
-            outs[0] = Value::cell(1u, 0u, ctx.engine->allocator());
+            outs[0] = cells::create(1u, 0u, ctx.engine->allocator());
         }
         return;
     }
-    Value cell = Value::cell(1, n, ctx.engine->allocator());
+    Value cell = cells::create(1, n, ctx.engine->allocator());
     for (keel::usize i = 0; i < n && i < rs.size(); ++i)
-        cell.cellAt(i) = keel::move(rs[i]);
+        cells::atMut(cell, i) = keel::move(rs[i]);
     outs[0] = keel::move(cell);
 }
 

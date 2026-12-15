@@ -9,6 +9,7 @@
 #include <numkit/core/engine.hpp>
 #include <numkit/value/index.hpp>
 #include <numkit/value/subscripts.hpp>
+#include <numkit/value/cell_ops.hpp>
 #include "vm/vm_internal.hpp"
 
 namespace numkit {
@@ -86,9 +87,9 @@ void VM::pushCallFrame(const BytecodeChunk &funcChunk, const Value *args, keel::
             R_                = caller.R;
             if (isMulti) {
                 if (packCsl) {
-                    Value csl = Value::csl(reqOuts, engine_.mr_);
+                    Value csl = cells::createCsl(reqOuts, engine_.mr_);
                     for (keel::usize i = 0; i < reqOuts; ++i)
-                        csl.cslAt(i) = keel::move(outsPtr[i]);
+                        cells::cslAtMut(csl, i) = keel::move(outsPtr[i]);
                     caller.R[outBase] = keel::move(csl);
                 } else {
                     for (keel::usize i = 0; i < reqOuts; ++i)
@@ -114,20 +115,20 @@ void VM::pushCallFrame(const BytecodeChunk &funcChunk, const Value *args, keel::
     if (va) {
         const keel::usize required = funcChunk.numParams - 1;
         vaCell = userNargs > required
-                     ? Value::cell(1, userNargs - required, engine_.mr_)
-                     : Value::cell(0, 0, engine_.mr_);
+                     ? cells::create(1, userNargs - required, engine_.mr_)
+                     : cells::create(0, 0, engine_.mr_);
         for (keel::usize i = required; i < userNargs; ++i)
-            vaCell.cellAt(i - required) = args[i];
+            cells::atMut(vaCell, i - required) = args[i];
     }
 
     Value extraArgsCell;
     if (hasArgExtra) {
         const keel::usize fixed = keel::as<keel::usize>(funcChunk.argumentsFixedParams);
         extraArgsCell = userNargs > fixed
-                            ? Value::cell(1, userNargs - fixed, engine_.mr_)
-                            : Value::cell(0, 0, engine_.mr_);
+                            ? cells::create(1, userNargs - fixed, engine_.mr_)
+                            : cells::create(0, 0, engine_.mr_);
         for (keel::usize i = fixed; i < userNargs; ++i)
-            extraArgsCell.cellAt(i - fixed) = args[i];
+            cells::atMut(extraArgsCell, i - fixed) = args[i];
     }
 
     Value seedCopy;
@@ -369,13 +370,13 @@ void VM::popCallFrame(Value retVal)
                 throw numkit::Error("Too many output arguments.");
             }
             if (packCsl) {
-                Value csl = Value::csl(nout, engine_.mr_);
+                Value csl = cells::createCsl(nout, engine_.mr_);
                 if (!returnBuf_.empty()) {
                     for (keel::usize i = 0; i < nout && i < returnBuf_.size(); ++i)
-                        csl.cslAt(i) = keel::move(returnBuf_[i]);
+                        cells::cslAtMut(csl, i) = keel::move(returnBuf_[i]);
                     returnBuf_.clear();
                 } else if (nout >= 1u) {
-                    csl.cslAt(0u) = keel::move(retVal);
+                    cells::cslAtMut(csl, 0u) = keel::move(retVal);
                 }
                 caller.R[outBase] = keel::move(csl);
             } else if (!returnBuf_.empty()) {

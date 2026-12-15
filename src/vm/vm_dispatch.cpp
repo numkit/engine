@@ -12,6 +12,7 @@
 #include <numkit/value/index.hpp>
 #include <numkit/value/subscripts.hpp>
 #include <numkit/value/object.hpp>
+#include <numkit/value/cell_ops.hpp>
 #include "vm/vm_internal.hpp"
 
 namespace numkit {
@@ -342,7 +343,7 @@ void VM::execRetVarargout(const Instruction &I, Value *R)
         returnBuf_.push_back(R[fixedBase + i]);
     if (va.isCell()) {
         for (keel::usize i = 0; i < n; ++i)
-            returnBuf_.push_back(va.cellAt(i));
+            returnBuf_.push_back(cells::at(va, i));
     }
     popCallFrame(!returnBuf_.empty() ? Value(returnBuf_[0]) : Value());
 }

@@ -21,6 +21,7 @@
 #include <numkit/value/index.hpp>
 #include <numkit/value/subscripts.hpp>
 #include <numkit/value/object.hpp>
+#include <numkit/value/cell_ops.hpp>
 
 #include "engine/engine_internal.hpp"
 #include "vm/vm_internal.hpp"
@@ -33,9 +34,9 @@ bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Inst
     switch (I.op) {
             case OpCode::CELL_LITERAL: {
                 keel::u16 base = I.b, count = I.c;
-                auto cell = Value::cell(count == 0 ? 0 : 1, count, engine_.mr_);
+                auto cell = cells::create(count == 0 ? 0 : 1, count, engine_.mr_);
                 for (keel::u16 i = 0; i < count; ++i) {
-                    cell.cellAt(i) = R[base + i];
+                    cells::atMut(cell, i) = R[base + i];
                 }
                 R[I.a] = keel::move(cell);
                 break;
@@ -43,21 +44,21 @@ bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Inst
             case OpCode::CELL_APPEND_FLATTEN: {
                 Value &acc = R[I.a];
                 if (!acc.isCell())
-                    acc = Value::cell(1, 0, engine_.mr_);
+                    acc = cells::create(1, 0, engine_.mr_);
                 keel::usize       n    = acc.numel();
                 const Value &elem = R[I.b];
                 if (elem.isCsl()) {
-                    keel::usize m = elem.cslCount();
+                    keel::usize m = cells::cslCount(elem);
                     if (m > 0) {
                         keel::usize lastCoord = n + m - 1;
-                        acc.growCellTo(&lastCoord, 1, engine_.mr_);
+                        cells::growTo(acc, &lastCoord, 1, engine_.mr_);
                         for (keel::usize j = 0; j < m; ++j)
-                            acc.cellAt(n + j) = elem.cslAt(j);
+                            cells::atMut(acc, n + j) = cells::cslAt(elem, j);
                     }
                 } else {
                     keel::usize lastCoord = n;
-                    acc.growCellTo(&lastCoord, 1, engine_.mr_);
-                    acc.cellAt(n) = elem;
+                    cells::growTo(acc, &lastCoord, 1, engine_.mr_);
+                    cells::atMut(acc, n) = elem;
                 }
                 break;
             }
@@ -90,7 +91,7 @@ bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Inst
                 const Value &cell = R[I.b];
                 const Value &sub  = R[I.c];
                 auto readSlot = [&](keel::usize idx) -> Value {
-                    const Value &v = cell.cellAt(idx);
+                    const Value &v = cells::at(cell, idx);
                     return v.isUnset() ? Value::matrix(0, 0, ValueType::DOUBLE, engine_.mr_) : v;
                 };
                 if (vm::isDoubleScalar(sub)) {
@@ -101,9 +102,9 @@ bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Inst
                 if (ids.size() == 1) {
                     R[I.a] = readSlot(ids[0]);
                 } else {
-                    Value csl = Value::csl(ids.size());
+                    Value csl = cells::createCsl(ids.size());
                     for (keel::usize k = 0; k < ids.size(); ++k)
-                        csl.cslAt(k) = readSlot(ids[k]);
+                        cells::cslAtMut(csl, k) = readSlot(ids[k]);
                     R[I.a] = keel::move(csl);
                 }
                 break;
@@ -114,8 +115,8 @@ bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Inst
                 keel::usize coords[Dims::kMaxRank];
                 for (keel::i32 k = 0; k < nargs; ++k)
                     coords[k] = checkedScalarIndex(R[I.c + k].toScalar());
-                keel::usize linear = cell.growCellTo(coords, nargs, engine_.allocator());
-                R[I.a] = cell.cellAt(linear);
+                keel::usize linear = cells::growTo(cell, coords, nargs, engine_.allocator());
+                R[I.a] = cells::at(cell, linear);
                 break;
             }
             case OpCode::CELL_GET_2D: {
@@ -148,7 +149,7 @@ bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Inst
                 const Value &rsub = R[I.c];
                 const Value &csub = R[I.e];
                 auto readSlot2D = [&](keel::usize idx) -> Value {
-                    const Value &v = cell.cellAt(idx);
+                    const Value &v = cells::at(cell, idx);
                     return v.isUnset() ? Value::matrix(0, 0, ValueType::DOUBLE, engine_.mr_) : v;
                 };
                 if (vm::isDoubleScalar(rsub) && vm::isDoubleScalar(csub)) {
@@ -162,11 +163,11 @@ bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Inst
                 if (rows.size() * cols.size() == 1) {
                     R[I.a] = readSlot2D(cell.dims().sub2ind(rows[0], cols[0]));
                 } else {
-                    Value  csl = Value::csl(rows.size() * cols.size());
+                    Value  csl = cells::createCsl(rows.size() * cols.size());
                     keel::usize k   = 0;
                     for (keel::usize c : cols)
                         for (keel::usize r : rows)
-                            csl.cslAt(k++) = readSlot2D(cell.dims().sub2ind(r, c));
+                            cells::cslAtMut(csl, k++) = readSlot2D(cell.dims().sub2ind(r, c));
                     R[I.a] = keel::move(csl);
                 }
                 break;
@@ -177,7 +178,7 @@ bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Inst
                 auto indices = resolveIndices(R[I.c], R[I.b].numel());
                 keel::u16 outBase = I.a, nout = I.e;
                 for (keel::u16 i = 0; i < nout && i < indices.size(); ++i) {
-                    const Value &v = R[I.b].cellAt(indices[i]);
+                    const Value &v = cells::at(R[I.b], indices[i]);
                     R[outBase + i] = v.isUnset() ? Value::matrix(0, 0, ValueType::DOUBLE, engine_.mr_) : v;
                 }
                 break;
@@ -193,7 +194,7 @@ bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Inst
                 for (keel::usize c : colIdx) {
                     for (keel::usize r : rowIdx) {
                         if (k >= nout) break;
-                        const Value &v = cell.cellAt(cell.dims().sub2ind(r, c));
+                        const Value &v = cells::at(cell, cell.dims().sub2ind(r, c));
                         R[outBase + k++] = v.isUnset() ? Value::matrix(0, 0, ValueType::DOUBLE, engine_.mr_) : v;
                     }
                     if (k >= nout) break;
@@ -222,7 +223,7 @@ bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Inst
                     }
                 }
                 if (R[I.a].isEmpty())
-                    R[I.a] = Value::cell(0, 0);
+                    R[I.a] = cells::create(0, 0);
                 if (!R[I.a].isCell())
                     throw numkit::Error("Cell indexing requires a cell array");
                 const bool isColonSub = R[I.b].isChar() && R[I.b].asStringRef() == ":";
@@ -238,30 +239,30 @@ bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Inst
                         }
                         if (maxLen > R[I.a].numel()) {
                             keel::usize lastCoord = maxLen - 1;
-                            R[I.a].growCellTo(&lastCoord, 1, engine_.mr_);
+                            cells::growTo(R[I.a], &lastCoord, 1, engine_.mr_);
                         }
                     }
                     auto indices = resolveIndices(R[I.b], R[I.a].numel());
                     if (R[I.c].isCsl()) {
-                        if (R[I.c].cslCount() != indices.size())
+                        if (cells::cslCount(R[I.c]) != indices.size())
                             throw numkit::Error("Unable to perform assignment because the number of items on the left and right sides differ");
                         for (keel::usize k = 0; k < indices.size(); ++k)
-                            R[I.a].cellAt(indices[k]) = R[I.c].cslAt(k);
+                            cells::atMut(R[I.a], indices[k]) = cells::cslAt(R[I.c], k);
                     } else {
                         for (keel::usize idx : indices)
-                            R[I.a].cellAt(idx) = R[I.c];
+                            cells::atMut(R[I.a], idx) = R[I.c];
                     }
                     break;
                 }
                 keel::usize i = checkedScalarIndex(R[I.b].toScalar());
                 if (i >= R[I.a].numel())
-                    R[I.a].growCellTo(&i, 1, engine_.mr_);
+                    cells::growTo(R[I.a], &i, 1, engine_.mr_);
                 const Value &rhs = R[I.c];
                 Value assignVal;
                 if (rhs.isCsl()) {
-                    if (rhs.cslCount() != 1u)
+                    if (cells::cslCount(rhs) != 1u)
                         throw numkit::Error("Unable to perform assignment because the number of items on the left and right sides differ");
-                    assignVal = rhs.cslAt(0u);
+                    assignVal = cells::cslAt(rhs, 0u);
                 } else {
                     assignVal = rhs;
                 }
@@ -271,9 +272,9 @@ bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Inst
                     && lvalDetaches_.back().valRegAbs == frame.regBase + I.c
                     && lvalDetaches_.back().cellLinearIdx == i) {
                     lvalDetaches_.pop_back();
-                    R[I.a].cellAt(i) = keel::move(assignVal);
+                    cells::atMut(R[I.a], i) = keel::move(assignVal);
                 } else {
-                    R[I.a].cellAt(i) = keel::move(assignVal);
+                    cells::atMut(R[I.a], i) = keel::move(assignVal);
                 }
                 break;
             }
@@ -299,7 +300,7 @@ bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Inst
                     }
                 }
                 if (R[I.a].isEmpty())
-                    R[I.a] = Value::cell(0, 0);
+                    R[I.a] = cells::create(0, 0);
                 if (!R[I.a].isCell())
                     throw numkit::Error("Cell indexing requires a cell array");
                 keel::usize r = checkedScalarIndex(R[I.b].toScalar()), c = checkedScalarIndex(R[I.c].toScalar());
@@ -307,10 +308,10 @@ bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Inst
                 keel::usize nr = R[I.a].dims().rows(), nc = R[I.a].dims().cols();
                 if (r + 1 > nr || c + 1 > nc) {
                     keel::usize newR = keel::max(nr, r + 1), newC = keel::max(nc, c + 1);
-                    auto grown = Value::cell(newR, newC, engine_.mr_);
+                    auto grown = cells::create(newR, newC, engine_.mr_);
                     for (keel::usize cc = 0; cc < nc; ++cc)
                         for (keel::usize rr = 0; rr < nr; ++rr)
-                            grown.cellAt(cc * newR + rr) = R[I.a].cellAt(cc * nr + rr);
+                            cells::atMut(grown, cc * newR + rr) = cells::at(R[I.a], cc * nr + rr);
                     R[I.a] = keel::move(grown);
                 }
                 keel::usize lin = R[I.a].dims().sub2ind(r, c);
@@ -320,9 +321,9 @@ bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Inst
                     && lvalDetaches_.back().valRegAbs == frame.regBase + I.e
                     && lvalDetaches_.back().cellLinearIdx == lin) {
                     lvalDetaches_.pop_back();
-                    R[I.a].cellAt(lin) = keel::move(R[I.e]);
+                    cells::atMut(R[I.a], lin) = keel::move(R[I.e]);
                 } else {
-                    R[I.a].cellAt(lin) = R[I.e];
+                    cells::atMut(R[I.a], lin) = R[I.e];
                 }
                 break;
             }
@@ -336,7 +337,7 @@ bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Inst
                     keel::usize c = checkedScalarIndex(R[base + 1].toScalar());
                     keel::usize p = checkedScalarIndex(R[base + 2].toScalar());
                     keel::usize idx = R[I.b].dims().sub2ind(r, c, p);
-                    const Value &v = R[I.b].cellAt(idx);
+                    const Value &v = cells::at(R[I.b], idx);
                     R[I.a] = v.isUnset() ? Value::matrix(0, 0, ValueType::DOUBLE, engine_.mr_) : v;
                 } else {
                     // General ND (≥4): column-major linear index from
@@ -348,7 +349,7 @@ bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Inst
                         idx += si * stride;
                         stride *= d.dim(i);
                     }
-                    const Value &v = R[I.b].cellAt(idx);
+                    const Value &v = cells::at(R[I.b], idx);
                     R[I.a] = v.isUnset() ? Value::matrix(0, 0, ValueType::DOUBLE, engine_.mr_) : v;
                 }
                 break;
@@ -356,7 +357,7 @@ bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Inst
             case OpCode::CELL_SET_ND: {
                 // a=cell, b=base, c=ndims, e=val
                 if (R[I.a].isEmpty())
-                    R[I.a] = Value::cell(0, 0);
+                    R[I.a] = cells::create(0, 0);
                 if (!R[I.a].isCell())
                     throw numkit::Error("Cell indexing requires a cell array");
                 keel::u16 base = I.b, ndims = I.c;
@@ -370,14 +371,14 @@ bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Inst
                         keel::usize newR = keel::max(nr, r + 1);
                         keel::usize newC = keel::max(nc, c + 1);
                         keel::usize newP = keel::max(np, p + 1);
-                        auto grown = Value::cell3D(newR, newC, newP);
+                        auto grown = cells::create3D(newR, newC, newP);
                         // Copy existing elements
                         for (keel::usize pp = 0; pp < np; ++pp)
                             for (keel::usize cc = 0; cc < nc; ++cc)
                                 for (keel::usize rr = 0; rr < nr; ++rr) {
                                     keel::usize oldIdx = rr + cc * nr + pp * nr * nc;
                                     keel::usize newIdx = rr + cc * newR + pp * newR * newC;
-                                    grown.cellAt(newIdx) = R[I.a].cellAt(oldIdx);
+                                    cells::atMut(grown, newIdx) = cells::at(R[I.a], oldIdx);
                                 }
                         R[I.a] = keel::move(grown);
                     }
@@ -388,9 +389,9 @@ bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Inst
                         && lvalDetaches_.back().valRegAbs == frame.regBase + I.e
                         && lvalDetaches_.back().cellLinearIdx == idx) {
                         lvalDetaches_.pop_back();
-                        R[I.a].cellAt(idx) = keel::move(R[I.e]);
+                        cells::atMut(R[I.a], idx) = keel::move(R[I.e]);
                     } else {
-                        R[I.a].cellAt(idx) = R[I.e];
+                        cells::atMut(R[I.a], idx) = R[I.e];
                     }
                 } else {
                     // General ND (≥4): auto-grow on out-of-range subscripts
@@ -425,9 +426,9 @@ bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Inst
                         && lvalDetaches_.back().valRegAbs == frame.regBase + I.e
                         && lvalDetaches_.back().cellLinearIdx == idx) {
                         lvalDetaches_.pop_back();
-                        R[I.a].cellAt(idx) = keel::move(R[I.e]);
+                        cells::atMut(R[I.a], idx) = keel::move(R[I.e]);
                     } else {
-                        R[I.a].cellAt(idx) = R[I.e];
+                        cells::atMut(R[I.a], idx) = R[I.e];
                     }
                 }
                 break;

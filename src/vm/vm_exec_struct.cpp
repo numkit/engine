@@ -14,6 +14,7 @@
 #include <numkit/value/subscripts.hpp>
 #include <numkit/value/fn_handle.hpp>
 #include <numkit/value/object.hpp>
+#include <numkit/value/cell_ops.hpp>
 #include "vm/vm_internal.hpp"
 
 namespace numkit {
@@ -149,7 +150,7 @@ void VM::execStructAndUpvalOp(const Instruction &I, Value *R,
                     }
                 }
                 if (linear < cell.numel()) {
-                    cell.cellAt(linear) = Value();
+                    cells::atMut(cell, linear) = Value();
                     lvalDetaches_.push_back({frame.regBase + I.b, frame.regBase + I.a,
                                              LvalDetach::Kind::Cell, {}, linear});
                 }
@@ -378,7 +379,7 @@ void VM::execClearDyn(const Instruction &I, Value *R,
         }
     };
     if (R[I.a].isCsl()) {
-        const keel::usize n = R[I.a].cslCount();
+        const keel::usize n = cells::cslCount(R[I.a]);
         if (n == 0 && I.b <= 1) {
             for (const auto &[vn, reg] : chunk.varMap) {
                 if (reg < chunk.numRegisters && engine_.isReservedName(vn) == 0)
@@ -390,7 +391,7 @@ void VM::execClearDyn(const Instruction &I, Value *R,
                 frame.env->clearAll(/*keepImports=*/true);
         } else {
             for (keel::usize k = 0; k < n; ++k)
-                clearOneVar(R[I.a].cslAt(k).toString());
+                clearOneVar(cells::cslAt(R[I.a], k).toString());
         }
         return;
     }

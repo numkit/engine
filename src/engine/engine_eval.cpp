@@ -16,6 +16,7 @@
 #include <numkit/core/engine.hpp>
 #include <numkit/value/error.hpp>
 #include <numkit/value/object.hpp>
+#include <numkit/value/cell_ops.hpp>
 #include "engine/script_batcher.hpp"
 #include "compiler/compiler.hpp"
 #include "debug/debugger.hpp"
@@ -310,7 +311,7 @@ Value makeExceptionStruct(keel::StringRef message,
         st.setField(i, "line", Value::scalar(keel::as<keel::f64>(stack[i].line), mr));
     }
     err.field("stack") = keel::move(st);
-    err.field("cause") = Value::cell(0, 1, mr);
+    err.field("cause") = cells::create(0, 1, mr);
     return err;
 }
 
@@ -334,7 +335,7 @@ Value makeMExceptionObject(keel::StringRef message,
         stk.setField(i, "line", Value::scalar(keel::as<keel::f64>(stack[i].line), alloc));
     }
     st->props.put(keel::String::from("stack", alloc), keel::move(stk));
-    st->props.put(keel::String::from("cause", alloc), Value::cell(0, 1, alloc));
+    st->props.put(keel::String::from("cause", alloc), cells::create(0, 1, alloc));
     return objects::create("MException", keel::move(st), /*isHandle=*/false, mr);
 }
 

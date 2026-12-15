@@ -18,6 +18,7 @@
 #include <numkit/value/error.hpp>
 #include <numkit/value/value.hpp>
 #include <numkit/value/object.hpp>
+#include <numkit/value/cell_ops.hpp>
 
 namespace numkit::lang {
 
@@ -143,9 +144,9 @@ void rt_what(keel::ArrayRef<Value> args, keel::usize nargout,
 
     auto toCellCol = [mr](keel::Array<keel::String> &items) {
         keel::sort(items.begin(), items.end());
-        Value c = Value::cell(items.size(), 1u, mr);
+        Value c = cells::create(items.size(), 1u, mr);
         for (keel::usize i = 0; i < items.size(); ++i)
-            c.cellAt(i) = Value::fromString(items[i].as_ref(), mr);
+            cells::atMut(c, i) = Value::fromString(items[i].as_ref(), mr);
         return c;
     };
 
@@ -212,9 +213,9 @@ void rt_what(keel::ArrayRef<Value> args, keel::usize nargout,
         Value st = Value::structure(mr);
         st.field("path") = Value::fromString(t ? t->category.as_ref() : topic.as_ref(), mr);
         st.field("m") = toCellCol(funcs);
-        st.field("mat") = Value::cell(0, 1u, mr);
-        st.field("classes") = Value::cell(0, 1u, mr);
-        st.field("packages") = Value::cell(0, 1u, mr);
+        st.field("mat") = cells::create(0, 1u, mr);
+        st.field("classes") = cells::create(0, 1u, mr);
+        st.field("packages") = cells::create(0, 1u, mr);
         outs[0] = keel::move(st);
         return;
     }
@@ -252,9 +253,9 @@ void rt_builtins(keel::ArrayRef<Value> args, keel::usize,
                 names.push_back(it.name.clone(mr));
         }
     }
-    Value cellOut = Value::cell(names.size(), 1u, mr);
+    Value cellOut = cells::create(names.size(), 1u, mr);
     for (keel::usize i = 0; i < names.size(); ++i)
-        cellOut.cellAt(i) = Value::fromString(names[i].as_ref(), mr);
+        cells::atMut(cellOut, i) = Value::fromString(names[i].as_ref(), mr);
     outs[0] = keel::move(cellOut);
 }
 
@@ -277,9 +278,9 @@ void rt_categories(keel::ArrayRef<Value> args, keel::usize nargout,
     }
     auto *mr = eng.allocator();
     const auto &topics = EngineAccess::dynamicHelpTopics(eng);
-    Value cellOut = Value::cell(topics.size(), 1u, mr);
+    Value cellOut = cells::create(topics.size(), 1u, mr);
     for (keel::usize i = 0; i < topics.size(); ++i)
-        cellOut.cellAt(i) = Value::fromString(topics[i].category.as_ref(), mr);
+        cells::atMut(cellOut, i) = Value::fromString(topics[i].category.as_ref(), mr);
     outs[0] = keel::move(cellOut);
 }
 
@@ -289,13 +290,13 @@ void rt_inmem(keel::ArrayRef<Value>, keel::usize nargout,
     Engine &eng = coreEngine(ctx);
     auto *mr = eng.allocator();
     keel::Array<keel::String> fns = EngineAccess::userFunctionNames(eng, mr);
-    Value cellM = Value::cell(fns.size(), 1u, mr);
+    Value cellM = cells::create(fns.size(), 1u, mr);
     for (keel::usize i = 0; i < fns.size(); ++i)
-        cellM.cellAt(i) = Value::fromString(fns[i].as_ref(), mr);
+        cells::atMut(cellM, i) = Value::fromString(fns[i].as_ref(), mr);
     if (nargout >= 2)
-        outs[1] = Value::cell(0u, 1u, mr);
+        outs[1] = cells::create(0u, 1u, mr);
     if (nargout >= 3)
-        outs[2] = Value::cell(0u, 1u, mr);
+        outs[2] = cells::create(0u, 1u, mr);
     outs[0] = keel::move(cellM);
 }
 

@@ -16,6 +16,7 @@
 #include <numkit/value/value.hpp>
 #include <numkit/value/error.hpp>
 #include <numkit/value/object.hpp>
+#include <numkit/value/cell_ops.hpp>
 
 namespace numkit::lang {
 using numkit::formatOnce;
@@ -173,12 +174,12 @@ Value addCauseStruct(const Value &baseMe, const Value &causeMe, keel::Allocator 
         throw Error("addCause: both arguments must be MException values",
                     0, 0, "addCause", "", "numkit:MException:badCause");
     const Value *existingPtr = getExField(baseMe, "cause");
-    const Value existing = existingPtr ? *existingPtr : Value::cell(0, 1, mr);
+    const Value existing = existingPtr ? *existingPtr : cells::create(0, 1, mr);
     const keel::usize n = existing.isCell() ? existing.numel() : 0u;
-    Value next = Value::cell(n + 1u, 1u, mr);
+    Value next = cells::create(n + 1u, 1u, mr);
     for (keel::usize i = 0u; i < n; ++i)
-        next.cellAt(i) = existing.cellAt(i);
-    next.cellAt(n) = causeMe;
+        cells::atMut(next, i) = cells::at(existing, i);
+    cells::atMut(next, n) = causeMe;
     Value out = baseMe;
     if (out.isStruct()) {
         out.field("cause") = keel::move(next);
