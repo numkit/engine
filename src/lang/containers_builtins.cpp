@@ -18,6 +18,7 @@
 #include <numkit/value/datatypes.hpp>
 #include <numkit/value/error.hpp>
 #include <numkit/value/object.hpp>
+#include <numkit/value/text_format.hpp>
 
 namespace numkit::lang {
 namespace {
@@ -83,7 +84,7 @@ void dispCellRecursive(Engine &eng, const Value &c, keel::StringRef prefix)
             dispCellRecursive(eng, elem, sub.as_ref());
         } else {
             eng.outputText(keel::format("{} =\n", sub).as_ref());
-            keel::String disp = elem.formatDisplay("", eng.displayFormat());
+            keel::String disp = formatDisplay(elem, "", eng.displayFormat());
             disp.push_back('\n');
             eng.outputText(disp.as_ref());
         }

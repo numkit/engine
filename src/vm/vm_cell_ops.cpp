@@ -91,8 +91,8 @@ bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Inst
                     const Value &v = cell.cellAt(idx);
                     return v.isUnset() ? Value::matrix(0, 0, ValueType::DOUBLE, engine_.mr_) : v;
                 };
-                if (sub.isDoubleScalar()) {
-                    R[I.a] = readSlot(Value::checkedScalarIndex(sub.scalarVal()));
+                if (vm::isDoubleScalar(sub)) {
+                    R[I.a] = readSlot(Value::checkedScalarIndex(vm::scalarVal(sub)));
                     break;
                 }
                 auto ids = Value::resolveIndices(sub, cell.numel());
@@ -149,9 +149,9 @@ bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Inst
                     const Value &v = cell.cellAt(idx);
                     return v.isUnset() ? Value::matrix(0, 0, ValueType::DOUBLE, engine_.mr_) : v;
                 };
-                if (rsub.isDoubleScalar() && csub.isDoubleScalar()) {
-                    keel::usize r = Value::checkedScalarIndex(rsub.scalarVal());
-                    keel::usize c = Value::checkedScalarIndex(csub.scalarVal());
+                if (vm::isDoubleScalar(rsub) && vm::isDoubleScalar(csub)) {
+                    keel::usize r = Value::checkedScalarIndex(vm::scalarVal(rsub));
+                    keel::usize c = Value::checkedScalarIndex(vm::scalarVal(csub));
                     R[I.a] = readSlot2D(cell.dims().sub2ind(r, c));
                     break;
                 }

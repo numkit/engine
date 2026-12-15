@@ -4,6 +4,8 @@
 #include <keel/utf8.h>
 #include "compiler/compiler.hpp"
 #include <numkit/value/error.hpp>
+#include <numkit/value/vm_fast.hpp>
+#include <numkit/value/text_format.hpp>
 #include <numkit/core/engine.hpp>
 #include "engine/stack_guard.hpp"
 #include "vm/vm.hpp"
@@ -547,10 +549,10 @@ keel::String Compiler::disassemble(const BytecodeChunk &chunk)
             && ins.d >= 0
             && keel::as<keel::usize>(ins.d) < chunk.constants.size()) {
             auto &cv = chunk.constants[ins.d];
-            if (cv.isDoubleScalar())
-                os.append(keel::format("  ; val={}", cv.scalarVal()));
+            if (vm::isDoubleScalar(cv))
+                os.append(keel::format("  ; val={}", vm::scalarVal(cv)));
             else
-                os.append(keel::format("  ; {}", cv.debugString()));
+                os.append(keel::format("  ; {}", debugString(cv)));
         }
         os.push_back('\n');
     }

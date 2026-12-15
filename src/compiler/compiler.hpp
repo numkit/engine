@@ -359,9 +359,16 @@ private:
     keel::i32 tryCompilePairedPermuteCall(const ASTNode *node, keel::u16 callNargout);
     keel::i32 tryCompileWorkspaceBuiltinCall(const ASTNode *node, keel::StringRef name,
                                              keel::usize nargs);
+    bool isFusionKnownIdent(const keel::String &name) const;
+    bool isFusionPureSubtree(const ASTNode *op, keel::i32 depth) const;
     keel::i32 tryCompileFused(const ASTNode *node);
     keel::u16 compileFused(const ASTNode *node, keel::i32 ruleId,
                           keel::ArrayRef<const ASTNode *> operands);
+    bool tryCompileCoalescedFused(const ASTNode *foldedRhs,
+                                  const ASTNode *const *stmts,
+                                  keel::usize numStmts,
+                                  const keel::String &dstVar,
+                                  keel::ArrayRef<keel::StringRef> elimVars);
     keel::u16 compileCommandCall(const ASTNode *node);
     void recordCallArgNames(const ASTNode *callNode, keel::usize callInstrIdx);
     keel::u16 compileFunctionDef(const ASTNode *node,

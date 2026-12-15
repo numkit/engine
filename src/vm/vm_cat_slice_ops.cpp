@@ -63,10 +63,10 @@ void VM::execCatOp(const Instruction &I, Value *R, const BytecodeChunk &chunk)
                     dst = val;
                     break;
                 }
-                if ((val.isDoubleScalar() || (val.isHeapDouble() && val.numel() == 1))
-                    && dst.heapRefCount() == 1
+                if ((vm::isDoubleScalar(val) || (vm::isHeapDouble(val) && val.numel() == 1))
+                    && vm::heapRefCount(dst) == 1
                     && (dst.isEmpty()
-                        || (dst.isHeapDouble() && dst.dims().rows() == 1))) {
+                        || (vm::isHeapDouble(dst) && dst.dims().rows() == 1))) {
                     dst.appendScalar(val.toScalar(), engine_.mr_);
                     break;
                 }
@@ -123,10 +123,10 @@ void VM::execCatOp(const Instruction &I, Value *R, const BytecodeChunk &chunk)
                 // two-element vertcat otherwise.
                 Value &dst = R[I.a];
                 const Value &val = R[I.b];
-                if ((val.isDoubleScalar() || (val.isHeapDouble() && val.numel() == 1))
-                    && dst.heapRefCount() == 1
+                if ((vm::isDoubleScalar(val) || (vm::isHeapDouble(val) && val.numel() == 1))
+                    && vm::heapRefCount(dst) == 1
                     && (dst.isEmpty()
-                        || (dst.isHeapDouble() && dst.dims().cols() == 1))) {
+                        || (vm::isHeapDouble(dst) && dst.dims().cols() == 1))) {
                     dst.appendScalarCol(val.toScalar(), engine_.mr_);
                     break;
                 }
@@ -242,20 +242,20 @@ bool VM::execSlice2DBinOpSet(const Instruction &I, Value *R)
                     keel::usize rank = keel::as<keel::usize>(I.c >> 4u);
                     if (rank == 0u) rank = 2u;
                     const keel::u16 opKind = keel::as<keel::u16>(I.c & 0xFu);
-                    const bool allDbl = dst.isHeapDouble() && va.isHeapDouble() && vb.isHeapDouble();
-                    const bool allSgl = dst.isHeapType(ValueType::SINGLE)
-                                        && va.isHeapType(ValueType::SINGLE)
-                                        && vb.isHeapType(ValueType::SINGLE);
+                    const bool allDbl = vm::isHeapDouble(dst) && vm::isHeapDouble(va) && vm::isHeapDouble(vb);
+                    const bool allSgl = vm::isHeapType(dst, ValueType::SINGLE)
+                                        && vm::isHeapType(va, ValueType::SINGLE)
+                                        && vm::isHeapType(vb, ValueType::SINGLE);
                     bool shapeOk = false;
-                    if (rank >= 1u && rank <= 4u && dst.heapRefCount() == 1 && (allDbl || allSgl)
+                    if (rank >= 1u && rank <= 4u && vm::heapRefCount(dst) == 1 && (allDbl || allSgl)
                         && dst.rawData() != va.rawData() && dst.rawData() != vb.rawData()) {
                         if (rank == 1u) {
                             shapeOk = dst.dims().isVector() && va.dims().isVector() && vb.dims().isVector();
                         } else {
                             const keel::i32 rI32 = keel::as<keel::i32>(rank);
-                            shapeOk = (dst.heapDims().ndim() == rI32
-                                       && va.heapDims().ndim() == rI32
-                                       && vb.heapDims().ndim() == rI32);
+                            shapeOk = (vm::heapDims(dst).ndim() == rI32
+                                       && vm::heapDims(va).ndim() == rI32
+                                       && vm::heapDims(vb).ndim() == rI32);
                         }
                     }
                     if (shapeOk) {
@@ -268,9 +268,9 @@ bool VM::execSlice2DBinOpSet(const Instruction &I, Value *R)
                         } else {
                             for (keel::usize d = 0u; d < rank; ++d) {
                                 const keel::i32 di = keel::as<keel::i32>(d);
-                                dimLimits[d]             = dst.heapDims().dim(di);
-                                dimLimits[rank + d]      = va.heapDims().dim(di);
-                                dimLimits[2u * rank + d] = vb.heapDims().dim(di);
+                                dimLimits[d]             = vm::heapDims(dst).dim(di);
+                                dimLimits[rank + d]      = vm::heapDims(va).dim(di);
+                                dimLimits[2u * rank + d] = vm::heapDims(vb).dim(di);
                             }
                         }
                         keel::usize start0[12] = {};
@@ -330,9 +330,9 @@ bool VM::execSlice2DBinOpSet(const Instruction &I, Value *R)
                             if (rank == 1u) {
                                 const keel::usize len = spanLen[0];
                                 if (allDbl) {
-                                    runSpan(va.doubleDataFast() + start0[1],
-                                            vb.doubleDataFast() + start0[2],
-                                            dst.doubleDataMutFast() + start0[0], len);
+                                    runSpan(vm::doubleDataFast(va) + start0[1],
+                                            vm::doubleDataFast(vb) + start0[2],
+                                            vm::doubleDataMutFast(dst) + start0[0], len);
                                 } else {
                                     runSpan(va.singleData() + start0[1],
                                             vb.singleData() + start0[2],
@@ -367,9 +367,9 @@ bool VM::execSlice2DBinOpSet(const Instruction &I, Value *R)
                                 if (allDbl) {
                                     keel::vmath::binary_op_strided_outer<keel::f64>(
                                         bop,
-                                        va.doubleDataFast() + aBase,
-                                        vb.doubleDataFast() + bBase,
-                                        dst.doubleDataMutFast() + dstBase,
+                                        vm::doubleDataFast(va) + aBase,
+                                        vm::doubleDataFast(vb) + bBase,
+                                        vm::doubleDataMutFast(dst) + dstBase,
                                         n0, n0, n0, outerCount,
                                         outerDims, aOuterSt, bOuterSt, dstOuterSt);
                                 } else {
@@ -420,7 +420,7 @@ bool VM::execCallTransposedTry(const Instruction &I, Value *&R, CallFrame &frame
                         const bool wasPermuted =
                             (I.e & keel::as<keel::u16>(1u << k)) != 0;
                         if (!wasPermuted) {
-                            if (av.isDoubleScalar()
+                            if (vm::isDoubleScalar(av)
                                 || (av.isScalar() && !av.isComplex()
                                     && (av.isNumeric() || av.isLogical()))) {
                                 continue;
@@ -429,12 +429,12 @@ bool VM::execCallTransposedTry(const Instruction &I, Value *&R, CallFrame &frame
                             return false;
                         }
                         const bool isFloatHeap =
-                            av.isHeapDouble() || av.isHeapType(ValueType::SINGLE);
-                        if (!isFloatHeap || av.heapDims().ndim() != expectedRank || av.numel() <= 1u) {
+                            vm::isHeapDouble(av) || vm::isHeapType(av, ValueType::SINGLE);
+                        if (!isFloatHeap || vm::heapDims(av).ndim() != expectedRank || av.numel() <= 1u) {
                             argsOk = false;
                             return false;
                         }
-                        if (expectedRank == 2 && (av.heapDims().rows() <= 1u || av.heapDims().cols() <= 1u)) {
+                        if (expectedRank == 2 && (vm::heapDims(av).rows() <= 1u || vm::heapDims(av).cols() <= 1u)) {
                             argsOk = false;
                             return false;
                         }

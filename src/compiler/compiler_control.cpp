@@ -7,6 +7,7 @@
 #include <keel/utf8.h>
 #include "compiler/compiler.hpp"
 #include "compiler/compiler_internal.hpp"
+#include "engine/engine_internal.hpp"
 #include "engine/stack_guard.hpp"
 #include "vm/vm.hpp"
 #include <numkit/core/engine.hpp>
@@ -104,7 +105,7 @@ keel::u16 Compiler::compileBlock(const ASTNode *node)
         //   t1     = X.'              | permute(X, p1);
         //   t2     = fn(..., t1, ...);
         //   dstVar = t2.'             | ipermute(t2, p1) | permute(t2, inv(p1));
-        if (idx + 2u < node->children.size()) {
+        if (idx + 2u < node->children.size() && EngineAccess::debugController(engine_) == nullptr) {
             const ASTNode *s0 = node->children[idx].get();
             const ASTNode *s1 = node->children[idx + 1u].get();
             const ASTNode *s2 = node->children[idx + 2u].get();
@@ -498,7 +499,8 @@ keel::u16 Compiler::compileBlock(const ASTNode *node)
                 keel::Array<keel::StringRef> elimVars;
                 keel::Array<keel::String> taintedInputs;
                 keel::usize bestEnd = 0u;
-                ASTNodePtr bestSynthAssign;
+                keel::usize bestFoldedIdx = 0u;
+                keel::usize bestElimCount = 0u;
 
                 const keel::usize maxEnd = keel::min(node->children.size() - 1u, idx + 15u);
                 for (keel::usize k = idx; k <= maxEnd; ++k) {
@@ -576,25 +578,9 @@ keel::u16 Compiler::compileBlock(const ASTNode *node)
                             if (!reachesNext) chainConnected = false;
                         }
                         if (chainConnected && engine_.tryMatchTreeFusion(keptFolded)) {
-                            keel::usize copyBudget = 320u;
-                            keel::Array<SubstEntry> emptySub;
-                            ASTNodePtr rhsCopy = cloneSubst(cloneSubst, keptFolded, emptySub, copyBudget);
-                            if (rhsCopy) {
-                                auto synth = keel::make_unique<ASTNode>();
-                                synth->type = NodeType::ASSIGN;
-                                synth->line = sk->line;
-                                synth->col = sk->col;
-                                synth->suppressOutput = sk->suppressOutput;
-                                auto lhsClone = keel::make_unique<ASTNode>();
-                                lhsClone->type = NodeType::IDENTIFIER;
-                                lhsClone->line = sk->children[0]->line;
-                                lhsClone->col = sk->children[0]->col;
-                                lhsClone->strValue = lhsName.clone();
-                                synth->children.push_back(keel::move(lhsClone));
-                                synth->children.push_back(keel::move(rhsCopy));
-                                bestEnd = k;
-                                bestSynthAssign = keel::move(synth);
-                            }
+                            bestEnd = k;
+                            bestFoldedIdx = ownedFolded.size() - 1u;
+                            bestElimCount = elimVars.size();
                         }
                     }
 
@@ -613,11 +599,19 @@ keel::u16 Compiler::compileBlock(const ASTNode *node)
                         taintedInputs.push_back(keel::String(id));
                 }
 
-                if (bestEnd > idx && bestSynthAssign) {
-                    last = compileNode(bestSynthAssign.get());
-                    releaseTemps();
-                    idx = bestEnd;
-                    continue;
+                if (bestEnd > idx) {
+                    keel::SmallArray<const ASTNode *, 16> seq;
+                    for (keel::usize s = idx; s <= bestEnd; ++s)
+                        seq.push_back(node->children[s].get());
+                    const keel::String &finalVar = seq.back()->children[0]->strValue;
+                    if (tryCompileCoalescedFused(
+                            ownedFolded[bestFoldedIdx].get(),
+                            seq.data(), seq.size(), finalVar,
+                            keel::ArrayRef<keel::StringRef>(elimVars.data(), bestElimCount))) {
+                        releaseTemps();
+                        idx = bestEnd;
+                        continue;
+                    }
                 }
             }
         }

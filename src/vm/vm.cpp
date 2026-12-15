@@ -74,11 +74,11 @@ enter_frame:
             case OpCode::LOAD_CONST: {
                 const bool wasHandle = R[I.a].isObject() && R[I.a].objectIsHandle();
                 const Value &cv = chunk.constants[I.d];
-                if (cv.isDoubleScalar()) {
-                    if (R[I.a].isDoubleScalar())
-                        R[I.a].setScalarFast(cv.scalarVal());
+                if (vm::isDoubleScalar(cv)) {
+                    if (vm::isDoubleScalar(R[I.a]))
+                        vm::setScalarFast(R[I.a], vm::scalarVal(cv));
                     else
-                        R[I.a].setScalarVal(cv.scalarVal());
+                        vm::setScalarVal(R[I.a], vm::scalarVal(cv));
                 } else {
                     R[I.a] = cv;
                 }
@@ -111,11 +111,11 @@ enter_frame:
             }
             case OpCode::MOVE: {
                 const bool wasHandle = R[I.a].isObject() && R[I.a].objectIsHandle();
-                if (R[I.b].isDoubleScalar()) {
-                    if (R[I.a].isDoubleScalar())
-                        R[I.a].setScalarFast(R[I.b].scalarVal());
+                if (vm::isDoubleScalar(R[I.b])) {
+                    if (vm::isDoubleScalar(R[I.a]))
+                        vm::setScalarFast(R[I.a], vm::scalarVal(R[I.b]));
                     else
-                        R[I.a].setScalarVal(R[I.b].scalarVal());
+                        vm::setScalarVal(R[I.a], vm::scalarVal(R[I.b]));
                 } else if (I.c == 1) {
                     R[I.a] = keel::move(R[I.b]);
                 } else {
@@ -156,7 +156,7 @@ enter_frame:
             // ── Scalar arithmetic ────────────────────────────────
             case OpCode::ADD:
                 if (isArithScalar(R[I.b]) && isArithScalar(R[I.c])) {
-                    R[I.a].setScalarFast(asScalar(R[I.b]) + asScalar(R[I.c]));
+                    vm::setScalarFast(R[I.a], asScalar(R[I.b]) + asScalar(R[I.c]));
                 } else if (!tryInPlaceBinaryOp(R[I.a], OpCode::ADD, R[I.b], R[I.c], engine_.mr_)) {
                     { if (tryBinaryOpFrame(I.a, I.op, I.b, I.c, frame, ip)) goto enter_frame;
                           R[I.a] = binarySlowPath(I.op, R[I.b], R[I.c]); }
@@ -164,7 +164,7 @@ enter_frame:
                 break;
             case OpCode::SUB:
                 if (isArithScalar(R[I.b]) && isArithScalar(R[I.c])) {
-                    R[I.a].setScalarFast(asScalar(R[I.b]) - asScalar(R[I.c]));
+                    vm::setScalarFast(R[I.a], asScalar(R[I.b]) - asScalar(R[I.c]));
                 } else if (!tryInPlaceBinaryOp(R[I.a], OpCode::SUB, R[I.b], R[I.c], engine_.mr_)) {
                     { if (tryBinaryOpFrame(I.a, I.op, I.b, I.c, frame, ip)) goto enter_frame;
                           R[I.a] = binarySlowPath(I.op, R[I.b], R[I.c]); }
@@ -176,7 +176,7 @@ enter_frame:
                     break;
                 }
                 if (isArithScalar(R[I.b]) && isArithScalar(R[I.c])) {
-                    R[I.a].setScalarFast(asScalar(R[I.b]) * asScalar(R[I.c]));
+                    vm::setScalarFast(R[I.a], asScalar(R[I.b]) * asScalar(R[I.c]));
                 } else if (!tryInPlaceBinaryOp(R[I.a], OpCode::MUL, R[I.b], R[I.c], engine_.mr_)) {
                     { if (tryBinaryOpFrame(I.a, I.op, I.b, I.c, frame, ip)) goto enter_frame;
                           R[I.a] = binarySlowPath(I.op, R[I.b], R[I.c]); }
@@ -184,7 +184,7 @@ enter_frame:
                 break;
             case OpCode::EMUL:
                 if (isArithScalar(R[I.b]) && isArithScalar(R[I.c])) {
-                    R[I.a].setScalarFast(asScalar(R[I.b]) * asScalar(R[I.c]));
+                    vm::setScalarFast(R[I.a], asScalar(R[I.b]) * asScalar(R[I.c]));
                 } else if (!tryInPlaceBinaryOp(R[I.a], OpCode::EMUL, R[I.b], R[I.c], engine_.mr_)) {
                     { if (tryBinaryOpFrame(I.a, I.op, I.b, I.c, frame, ip)) goto enter_frame;
                           R[I.a] = binarySlowPath(I.op, R[I.b], R[I.c]); }
@@ -192,7 +192,7 @@ enter_frame:
                 break;
             case OpCode::RDIV:
                 if (isArithScalar(R[I.b]) && isArithScalar(R[I.c])) {
-                    R[I.a].setScalarFast(asScalar(R[I.b]) / asScalar(R[I.c]));
+                    vm::setScalarFast(R[I.a], asScalar(R[I.b]) / asScalar(R[I.c]));
                 } else if (!tryInPlaceBinaryOp(R[I.a], OpCode::RDIV, R[I.b], R[I.c], engine_.mr_)) {
                     { if (tryBinaryOpFrame(I.a, I.op, I.b, I.c, frame, ip)) goto enter_frame;
                           R[I.a] = binarySlowPath(I.op, R[I.b], R[I.c]); }
@@ -200,7 +200,7 @@ enter_frame:
                 break;
             case OpCode::ERDIV:
                 if (isArithScalar(R[I.b]) && isArithScalar(R[I.c])) {
-                    R[I.a].setScalarFast(asScalar(R[I.b]) / asScalar(R[I.c]));
+                    vm::setScalarFast(R[I.a], asScalar(R[I.b]) / asScalar(R[I.c]));
                 } else if (!tryInPlaceBinaryOp(R[I.a], OpCode::ERDIV, R[I.b], R[I.c], engine_.mr_)) {
                     { if (tryBinaryOpFrame(I.a, I.op, I.b, I.c, frame, ip)) goto enter_frame;
                           R[I.a] = binarySlowPath(I.op, R[I.b], R[I.c]); }
@@ -209,7 +209,7 @@ enter_frame:
             case OpCode::LDIV:
             case OpCode::ELDIV:
                 if (isArithScalar(R[I.b]) && isArithScalar(R[I.c])) {
-                    R[I.a].setScalarFast(asScalar(R[I.c]) / asScalar(R[I.b]));
+                    vm::setScalarFast(R[I.a], asScalar(R[I.c]) / asScalar(R[I.b]));
                 } else
                     { if (tryBinaryOpFrame(I.a, I.op, I.b, I.c, frame, ip)) goto enter_frame;
                           R[I.a] = binarySlowPath(I.op, R[I.b], R[I.c]); }
@@ -226,23 +226,23 @@ enter_frame:
 
             // ── Scalar-specialized arithmetic (no type checks) ────
             case OpCode::ADD_SS:
-                R[I.a].setScalarFast(R[I.b].scalarVal() + R[I.c].scalarVal());
+                vm::setScalarFast(R[I.a], vm::scalarVal(R[I.b]) + vm::scalarVal(R[I.c]));
                 break;
             case OpCode::SUB_SS:
-                R[I.a].setScalarFast(R[I.b].scalarVal() - R[I.c].scalarVal());
+                vm::setScalarFast(R[I.a], vm::scalarVal(R[I.b]) - vm::scalarVal(R[I.c]));
                 break;
             case OpCode::MUL_SS:
-                R[I.a].setScalarFast(R[I.b].scalarVal() * R[I.c].scalarVal());
+                vm::setScalarFast(R[I.a], vm::scalarVal(R[I.b]) * vm::scalarVal(R[I.c]));
                 break;
             case OpCode::RDIV_SS:
-                R[I.a].setScalarFast(R[I.b].scalarVal() / R[I.c].scalarVal());
+                vm::setScalarFast(R[I.a], vm::scalarVal(R[I.b]) / vm::scalarVal(R[I.c]));
                 break;
             case OpCode::POW_SS:
-                execPowScalar(I.a, R[I.b].scalarVal(), R[I.c].scalarVal(),
+                execPowScalar(I.a, vm::scalarVal(R[I.b]), vm::scalarVal(R[I.c]),
                               OpCode::EPOW, I.b, I.c, R);
                 break;
             case OpCode::NEG_S:
-                R[I.a].setScalarFast(-R[I.b].scalarVal());
+                vm::setScalarFast(R[I.a], -vm::scalarVal(R[I.b]));
                 break;
 
             // ── Fused multiply-add/sub (loop opt #2) ──────────────
@@ -257,7 +257,7 @@ enter_frame:
                 const bool isAdd = (I.op == OpCode::MULADD);
                 if (I.d == 0 && isArithScalar(R[I.b]) && isArithScalar(R[I.c]) && isArithScalar(R[I.e])) {
                     keel::f64 prod = asScalar(R[I.c]) * asScalar(R[I.e]);
-                    R[I.a].setScalarFast(isAdd ? (asScalar(R[I.b]) + prod) : (asScalar(R[I.b]) - prod));
+                    vm::setScalarFast(R[I.a], isAdd ? (asScalar(R[I.b]) + prod) : (asScalar(R[I.b]) - prod));
                 } else if (I.d == 0 && tryVectorMulAddSub(R[I.a], isAdd, false, R[I.b], R[I.c], R[I.e], engine_.mr_)) {
                     // Handled by vector MulAdd fast path
                 } else {
@@ -270,7 +270,7 @@ enter_frame:
                 const bool isAdd = (I.op == OpCode::EMULADD);
                 if (isArithScalar(R[I.b]) && isArithScalar(R[I.c]) && isArithScalar(R[I.e])) {
                     keel::f64 prod = asScalar(R[I.c]) * asScalar(R[I.e]);
-                    R[I.a].setScalarFast(isAdd ? (asScalar(R[I.b]) + prod) : (asScalar(R[I.b]) - prod));
+                    vm::setScalarFast(R[I.a], isAdd ? (asScalar(R[I.b]) + prod) : (asScalar(R[I.b]) - prod));
                 } else if (!tryVectorMulAddSub(R[I.a], isAdd, true, R[I.b], R[I.c], R[I.e], engine_.mr_)) {
                     Value prod = binarySlowPath(OpCode::EMUL, R[I.c], R[I.e]);
                     R[I.a] = binarySlowPath(isAdd ? OpCode::ADD : OpCode::SUB, R[I.b], prod);
@@ -286,67 +286,67 @@ enter_frame:
                         break;
                     }
                     if (!(R[I.b].isObject() && R[I.c].isObject())) {
-                        R[I.a].setLogicalFast(false);
+                        vm::setLogicalFast(R[I.a], false);
                         break;
                     }
                 }
                 if (isArithScalar(R[I.b]) && isArithScalar(R[I.c])) {
-                    R[I.a].setLogicalFast(asScalar(R[I.b]) == asScalar(R[I.c]));
+                    vm::setLogicalFast(R[I.a], asScalar(R[I.b]) == asScalar(R[I.c]));
                 } else
                     { if (tryBinaryOpFrame(I.a, I.op, I.b, I.c, frame, ip)) goto enter_frame;
                           R[I.a] = binarySlowPath(I.op, R[I.b], R[I.c]); }
                 break;
             case OpCode::NE:
                 if (isArithScalar(R[I.b]) && isArithScalar(R[I.c])) {
-                    R[I.a].setLogicalFast(asScalar(R[I.b]) != asScalar(R[I.c]));
+                    vm::setLogicalFast(R[I.a], asScalar(R[I.b]) != asScalar(R[I.c]));
                 } else
                     { if (tryBinaryOpFrame(I.a, I.op, I.b, I.c, frame, ip)) goto enter_frame;
                           R[I.a] = binarySlowPath(I.op, R[I.b], R[I.c]); }
                 break;
             case OpCode::LT:
                 if (isArithScalar(R[I.b]) && isArithScalar(R[I.c])) {
-                    R[I.a].setLogicalFast(asScalar(R[I.b]) < asScalar(R[I.c]));
+                    vm::setLogicalFast(R[I.a], asScalar(R[I.b]) < asScalar(R[I.c]));
                 } else
                     { if (tryBinaryOpFrame(I.a, I.op, I.b, I.c, frame, ip)) goto enter_frame;
                           R[I.a] = binarySlowPath(I.op, R[I.b], R[I.c]); }
                 break;
             case OpCode::GT:
                 if (isArithScalar(R[I.b]) && isArithScalar(R[I.c])) {
-                    R[I.a].setLogicalFast(asScalar(R[I.b]) > asScalar(R[I.c]));
+                    vm::setLogicalFast(R[I.a], asScalar(R[I.b]) > asScalar(R[I.c]));
                 } else
                     { if (tryBinaryOpFrame(I.a, I.op, I.b, I.c, frame, ip)) goto enter_frame;
                           R[I.a] = binarySlowPath(I.op, R[I.b], R[I.c]); }
                 break;
             case OpCode::LE:
                 if (isArithScalar(R[I.b]) && isArithScalar(R[I.c])) {
-                    R[I.a].setLogicalFast(asScalar(R[I.b]) <= asScalar(R[I.c]));
+                    vm::setLogicalFast(R[I.a], asScalar(R[I.b]) <= asScalar(R[I.c]));
                 } else
                     { if (tryBinaryOpFrame(I.a, I.op, I.b, I.c, frame, ip)) goto enter_frame;
                           R[I.a] = binarySlowPath(I.op, R[I.b], R[I.c]); }
                 break;
             case OpCode::GE:
                 if (isArithScalar(R[I.b]) && isArithScalar(R[I.c])) {
-                    R[I.a].setLogicalFast(asScalar(R[I.b]) >= asScalar(R[I.c]));
+                    vm::setLogicalFast(R[I.a], asScalar(R[I.b]) >= asScalar(R[I.c]));
                 } else
                     { if (tryBinaryOpFrame(I.a, I.op, I.b, I.c, frame, ip)) goto enter_frame;
                           R[I.a] = binarySlowPath(I.op, R[I.b], R[I.c]); }
                 break;
             case OpCode::AND:
-                if (R[I.b].isDoubleScalar() && R[I.c].isDoubleScalar()) {
-                    keel::f64 bv = R[I.b].scalarVal(), cv = R[I.c].scalarVal();
+                if (vm::isDoubleScalar(R[I.b]) && vm::isDoubleScalar(R[I.c])) {
+                    keel::f64 bv = vm::scalarVal(R[I.b]), cv = vm::scalarVal(R[I.c]);
                     if (keel::is_nan(bv) || keel::is_nan(cv))
                         throw numkit::Error("NaN values cannot be converted to logicals.");
-                    R[I.a].setLogicalFast(bv != 0.0 && cv != 0.0);
+                    vm::setLogicalFast(R[I.a], bv != 0.0 && cv != 0.0);
                 } else
                     { if (tryBinaryOpFrame(I.a, I.op, I.b, I.c, frame, ip)) goto enter_frame;
                           R[I.a] = binarySlowPath(I.op, R[I.b], R[I.c]); }
                 break;
             case OpCode::OR:
-                if (R[I.b].isDoubleScalar() && R[I.c].isDoubleScalar()) {
-                    keel::f64 bv = R[I.b].scalarVal(), cv = R[I.c].scalarVal();
+                if (vm::isDoubleScalar(R[I.b]) && vm::isDoubleScalar(R[I.c])) {
+                    keel::f64 bv = vm::scalarVal(R[I.b]), cv = vm::scalarVal(R[I.c]);
                     if (keel::is_nan(bv) || keel::is_nan(cv))
                         throw numkit::Error("NaN values cannot be converted to logicals.");
-                    R[I.a].setLogicalFast(bv != 0.0 || cv != 0.0);
+                    vm::setLogicalFast(R[I.a], bv != 0.0 || cv != 0.0);
                 } else
                     { if (tryBinaryOpFrame(I.a, I.op, I.b, I.c, frame, ip)) goto enter_frame;
                           R[I.a] = binarySlowPath(I.op, R[I.b], R[I.c]); }
@@ -354,8 +354,8 @@ enter_frame:
 
             // ── Unary ────────────────────────────────────────────
             case OpCode::NEG:
-                if (R[I.b].isDoubleScalar()) {
-                    R[I.a].setScalarFast(-R[I.b].scalarVal());
+                if (vm::isDoubleScalar(R[I.b])) {
+                    vm::setScalarFast(R[I.a], -vm::scalarVal(R[I.b]));
                 } else
                     { if (tryUnaryOpFrame(I.a, I.op, I.b, frame, ip)) goto enter_frame;
                           R[I.a] = unarySlowPath(I.op, R[I.b]); }
@@ -364,11 +364,11 @@ enter_frame:
                 R[I.a] = R[I.b];
                 break;
             case OpCode::NOT:
-                if (R[I.b].isDoubleScalar()) {
-                    keel::f64 bv = R[I.b].scalarVal();
+                if (vm::isDoubleScalar(R[I.b])) {
+                    keel::f64 bv = vm::scalarVal(R[I.b]);
                     if (keel::is_nan(bv))
                         throw numkit::Error("NaN values cannot be converted to logicals.");
-                    R[I.a].setLogicalFast(bv == 0.0);
+                    vm::setLogicalFast(R[I.a], bv == 0.0);
                 } else
                     { if (tryUnaryOpFrame(I.a, I.op, I.b, frame, ip)) goto enter_frame;
                           R[I.a] = unarySlowPath(I.op, R[I.b]); }
@@ -379,12 +379,12 @@ enter_frame:
                     throw numkit::Error(
                         "Operands to the logical AND (&&) and OR (||) operators must be convertible to logical scalar values.");
                 }
-                R[I.a].setLogicalFast(src.toBool());
+                vm::setLogicalFast(R[I.a], src.toBool());
                 break;
             }
             case OpCode::CTRANSPOSE:
             case OpCode::TRANSPOSE:
-                if (R[I.b].isDoubleScalar()) {
+                if (vm::isDoubleScalar(R[I.b])) {
                     R[I.a] = R[I.b];
                 } else
                     { if (tryUnaryOpFrame(I.a, I.op, I.b, frame, ip)) goto enter_frame;
@@ -406,8 +406,8 @@ enter_frame:
                 ip += I.d;
                 continue;
             case OpCode::JMP_TRUE:
-                if (R[I.a].isLogicalScalar()) {
-                    if (R[I.a].isLogicalTrue()) {
+                if (vm::isLogicalScalar(R[I.a])) {
+                    if (vm::isLogicalTrue(R[I.a])) {
                         if (I.d < 0)
                             engine_.checkCancelled();
                         ip += I.d;
@@ -427,8 +427,8 @@ enter_frame:
                 }
                 break;
             case OpCode::JMP_FALSE:
-                if (R[I.a].isLogicalScalar()) {
-                    if (R[I.a].isLogicalFalse()) {
+                if (vm::isLogicalScalar(R[I.a])) {
+                    if (vm::isLogicalFalse(R[I.a])) {
                         if (I.d < 0)
                             engine_.checkCancelled();
                         ip += I.d;
@@ -485,14 +485,14 @@ enter_frame:
                 // scalar branch chain and elemAt's internal type-switch; reads
                 // straight into an inline scalar register. (Argument is read
                 // before the write, so a dst==src register alias is safe.)
-                if (mv.isHeapDouble() && ix.isDoubleScalar()) {
-                    keel::usize i = checkedIndex(ix.scalarVal(), mv.heapDims().numel());
-                    R[I.a].setScalarFast(mv.doubleDataFast()[i]);
+                if (vm::isHeapDouble(mv) && vm::isDoubleScalar(ix)) {
+                    keel::usize i = checkedIndex(vm::scalarVal(ix), vm::heapDims(mv).numel());
+                    vm::setScalarFast(R[I.a], vm::doubleDataFast(mv)[i]);
                     break;
                 }
-                if (mv.isDoubleScalar() && ix.isDoubleScalar()) {
-                    checkedIndex(ix.scalarVal(), 1);
-                    R[I.a].setScalarFast(mv.scalarVal());
+                if (vm::isDoubleScalar(mv) && vm::isDoubleScalar(ix)) {
+                    checkedIndex(vm::scalarVal(ix), 1);
+                    vm::setScalarFast(R[I.a], vm::scalarVal(mv));
                     break;
                 }
                 if (execIndexGetSlow(I, R, frame, ip))
@@ -502,14 +502,14 @@ enter_frame:
             case OpCode::INDEX_GET_2D: {
                 const Value &mv = R[I.b];
                 // ── Scalar fast path: A(i,j) with scalar double indices ──
-                if (R[I.c].isDoubleScalar() && R[I.e].isDoubleScalar()
-                    && mv.isHeapDouble() && mv.heapDims().ndim() <= 2) {
-                    const auto &hd = mv.heapDims();
-                    keel::usize r = Value::checkedScalarIndex(R[I.c].scalarVal());
-                    keel::usize c = Value::checkedScalarIndex(R[I.e].scalarVal());
+                if (vm::isDoubleScalar(R[I.c]) && vm::isDoubleScalar(R[I.e])
+                    && vm::isHeapDouble(mv) && vm::heapDims(mv).ndim() <= 2) {
+                    const auto &hd = vm::heapDims(mv);
+                    keel::usize r = Value::checkedScalarIndex(vm::scalarVal(R[I.c]));
+                    keel::usize c = Value::checkedScalarIndex(vm::scalarVal(R[I.e]));
                     if (r >= hd.rows() || c >= hd.cols())
                         throw numkit::Error("Index exceeds array dimensions");
-                    R[I.a].setScalarFast(mv.doubleDataFast()[hd.sub2ind(r, c)]);
+                    vm::setScalarFast(R[I.a], vm::doubleDataFast(mv)[hd.sub2ind(r, c)]);
                     break;
                 }
                 if (execIndexGet2DSlow(I, R, frame, ip))
@@ -526,11 +526,11 @@ enter_frame:
                 break;
             case OpCode::INDEX_SET: {
                 const Value &ix = R[I.b];
-                if (R[I.a].isHeapDouble() && R[I.a].heapRefCount() == 1
-                    && ix.isDoubleScalar() && R[I.c].isDoubleScalar()) {
-                    keel::usize i = checkedIndex(ix.scalarVal(), keel::Limits<keel::usize>::kMax);
-                    if (i < R[I.a].heapDims().numel()) {
-                        R[I.a].doubleDataMutFast()[i] = R[I.c].scalarVal();
+                if (vm::isHeapDouble(R[I.a]) && vm::heapRefCount(R[I.a]) == 1
+                    && vm::isDoubleScalar(ix) && vm::isDoubleScalar(R[I.c])) {
+                    keel::usize i = checkedIndex(vm::scalarVal(ix), keel::Limits<keel::usize>::kMax);
+                    if (i < vm::heapDims(R[I.a]).numel()) {
+                        vm::doubleDataMutFast(R[I.a])[i] = vm::scalarVal(R[I.c]);
                         break;
                     }
                 }

@@ -123,73 +123,77 @@ keel::u16 Compiler::compileFused(const ASTNode *node, keel::i32 ruleId,
     return res;
 }
 
+bool Compiler::isFusionKnownIdent(const keel::String &name) const
+{
+    if (varRegisters_.contains(name) || upvalueRegs_.contains(name)
+        || engine_.isReservedName(name))
+        return true;
+    if (isTopLevel_ && engine_.getVariable(name) != nullptr)
+        return true;
+    return false;
+}
+
+bool Compiler::isFusionPureSubtree(const ASTNode *op, keel::i32 depth) const
+{
+    if (!op || depth > 12)
+        return depth <= 12;
+    while (op && (op->type == NodeType::UNARY_OP || op->type == NodeType::FIELD_ACCESS)
+           && !op->children.empty()) {
+        op = op->children[0].get();
+    }
+    if (!op)
+        return true;
+    if (op->type == NodeType::IDENTIFIER)
+        return isFusionKnownIdent(op->strValue);
+    if (op->type == NodeType::MATRIX_LITERAL)
+        return op->children.empty();
+    if (op->type == NodeType::COLON_EXPR) {
+        for (const auto &ch : op->children)
+            if (!isFusionPureSubtree(ch.get(), depth + 1))
+                return false;
+        return true;
+    }
+    if (op->type == NodeType::BINARY_OP && op->children.size() == 2)
+        return isFusionPureSubtree(op->children[0].get(), depth + 1)
+            && isFusionPureSubtree(op->children[1].get(), depth + 1);
+    if (op->type == NodeType::INDEX && !op->children.empty()) {
+        const ASTNode *head = op->children[0].get();
+        if (!head || head->type != NodeType::IDENTIFIER)
+            return false;
+        if (!varRegisters_.contains(head->strValue) && !upvalueRegs_.contains(head->strValue))
+            return false;
+        for (keel::usize k = 1; k < op->children.size(); ++k)
+            if (!isFusionPureSubtree(op->children[k].get(), depth + 1))
+                return false;
+        return true;
+    }
+    if (op->type == NodeType::CALL && !op->children.empty()) {
+        const ASTNode *head = op->children[0].get();
+        if (op->children.size() == 2 && op->children[1]->type == NodeType::COLON_EXPR &&
+            op->children[1]->children.empty())
+            return isFusionPureSubtree(head, depth + 1);
+        if (!head || head->type != NodeType::IDENTIFIER)
+            return false;
+        if (varRegisters_.contains(head->strValue) || upvalueRegs_.contains(head->strValue)) {
+            for (keel::usize k = 1; k < op->children.size(); ++k)
+                if (!isFusionPureSubtree(op->children[k].get(), depth + 1))
+                    return false;
+            return true;
+        }
+        if (isFusionKnownIdent(head->strValue) || !engine_.hasCallableName(head->strValue))
+            return false;
+        for (keel::usize k = 1; k < op->children.size(); ++k)
+            if (!isFusionPureSubtree(op->children[k].get(), depth + 1))
+                return false;
+        return true;
+    }
+    return true;
+}
+
 keel::i32 Compiler::tryCompileFused(const ASTNode *node)
 {
     if (inFusionFallback_ || !engine_.fusionEnabled() || nextReg_ >= 65000)
         return -1;
-    auto isKnownIdent = [&](const keel::String &name) -> bool {
-        if (varRegisters_.contains(name) || upvalueRegs_.contains(name)
-            || engine_.isReservedName(name))
-            return true;
-        if (isTopLevel_ && engine_.getVariable(name) != nullptr)
-            return true;
-        return false;
-    };
-    auto isKnownSubtree = [&](auto &self, const ASTNode *op, keel::i32 depth) -> bool {
-        if (!op || depth > 12)
-            return depth <= 12;
-        while (op && (op->type == NodeType::UNARY_OP || op->type == NodeType::FIELD_ACCESS)
-               && !op->children.empty()) {
-            op = op->children[0].get();
-        }
-        if (!op)
-            return true;
-        if (op->type == NodeType::IDENTIFIER)
-            return isKnownIdent(op->strValue);
-        if (op->type == NodeType::MATRIX_LITERAL)
-            return op->children.empty();
-        if (op->type == NodeType::COLON_EXPR) {
-            for (const auto &ch : op->children)
-                if (!self(self, ch.get(), depth + 1))
-                    return false;
-            return true;
-        }
-        if (op->type == NodeType::BINARY_OP && op->children.size() == 2)
-            return self(self, op->children[0].get(), depth + 1)
-                && self(self, op->children[1].get(), depth + 1);
-        if (op->type == NodeType::INDEX && !op->children.empty()) {
-            const ASTNode *head = op->children[0].get();
-            if (!head || head->type != NodeType::IDENTIFIER)
-                return false;
-            if (!varRegisters_.contains(head->strValue) && !upvalueRegs_.contains(head->strValue))
-                return false;
-            for (keel::usize k = 1; k < op->children.size(); ++k)
-                if (!self(self, op->children[k].get(), depth + 1))
-                    return false;
-            return true;
-        }
-        if (op->type == NodeType::CALL && !op->children.empty()) {
-            const ASTNode *head = op->children[0].get();
-            if (op->children.size() == 2 && op->children[1]->type == NodeType::COLON_EXPR &&
-                op->children[1]->children.empty())
-                return self(self, head, depth + 1);
-            if (!head || head->type != NodeType::IDENTIFIER)
-                return false;
-            if (varRegisters_.contains(head->strValue) || upvalueRegs_.contains(head->strValue)) {
-                for (keel::usize k = 1; k < op->children.size(); ++k)
-                    if (!self(self, op->children[k].get(), depth + 1))
-                        return false;
-                return true;
-            }
-            if (isKnownIdent(head->strValue) || !engine_.hasCallableName(head->strValue))
-                return false;
-            for (keel::usize k = 1; k < op->children.size(); ++k)
-                if (!self(self, op->children[k].get(), depth + 1))
-                    return false;
-            return true;
-        }
-        return true;
-    };
     // Guard variable-indexed CALL nodes (`x(x >= c)`): if `node` is `CALL(ident, ...)`
     // where `ident` is a known variable (not a builtin), ensure top-level workspace
     // variables do not hijack a same-named builtin function unless `ident` is a local/
@@ -197,7 +201,7 @@ keel::i32 Compiler::tryCompileFused(const ASTNode *node)
     if (node->type == NodeType::CALL && !node->children.empty()
         && node->children[0] && node->children[0]->type == NodeType::IDENTIFIER) {
         const keel::String &nm = node->children[0]->strValue;
-        if (isKnownIdent(nm) && !varRegisters_.contains(nm) && !upvalueRegs_.contains(nm)
+        if (isFusionKnownIdent(nm) && !varRegisters_.contains(nm) && !upvalueRegs_.contains(nm)
             && (engine_.isKnownLeafName(nm) || engine_.hasFunction(nm))) {
             return -1;
         }
@@ -209,7 +213,7 @@ keel::i32 Compiler::tryCompileFused(const ASTNode *node)
             continue;
         bool allPure = true;
         for (const ASTNode *op : *operands) {
-            if (!isKnownSubtree(isKnownSubtree, op, 0)) {
+            if (!isFusionPureSubtree(op, 0)) {
                 allPure = false;
                 break;
             }
@@ -222,7 +226,7 @@ keel::i32 Compiler::tryCompileFused(const ASTNode *node)
         if (tm->planId >= 0 && tm->operands.size() <= 32u) {
             bool allPure = true;
             for (const ASTNode *op : tm->operands) {
-                if (!isKnownSubtree(isKnownSubtree, op, 0)) {
+                if (!isFusionPureSubtree(op, 0)) {
                     allPure = false;
                     break;
                 }
@@ -232,6 +236,92 @@ keel::i32 Compiler::tryCompileFused(const ASTNode *node)
         }
     }
     return -1;
+}
+
+bool Compiler::tryCompileCoalescedFused(const ASTNode *foldedRhs,
+                                        const ASTNode *const *stmts,
+                                        keel::usize numStmts,
+                                        const keel::String &dstVar,
+                                        keel::ArrayRef<keel::StringRef> elimVars)
+{
+    if (inFusionFallback_ || !engine_.fusionEnabled() || nextReg_ >= 65000
+        || numStmts < 2u || !stmts[numStmts - 1]->suppressOutput
+        || upvalueRegs_.contains(dstVar))
+        return false;
+    auto tm = engine_.tryMatchTreeFusion(foldedRhs);
+    if (!tm || tm->planId < 0 || tm->operands.size() > 32u)
+        return false;
+    for (const ASTNode *op : tm->operands) {
+        if (!isFusionPureSubtree(op, 0))
+            return false;
+    }
+
+    const keel::usize preStart = chunk_.code.size();
+    const SourceLoc firstLoc{
+        stmts[0]->line > 0 ? keel::as<keel::u16>(stmts[0]->line) : currentLoc_.line,
+        stmts[0]->col > 0 ? keel::as<keel::u16>(stmts[0]->col) : currentLoc_.col};
+    currentLoc_ = firstLoc;
+
+    keel::Array<keel::u16> opRegs;
+    opRegs.reserve(tm->operands.size());
+    for (const ASTNode *op : tm->operands)
+        opRegs.push_back(compileNode(op));
+    const keel::u16 opBase = keel::as<keel::u16>(nextReg_);
+    for (keel::u16 r : opRegs) {
+        const keel::u16 slot = tempReg();
+        if (r != slot) emitAB(OpCode::MOVE, slot, r);
+    }
+
+    markAssigned(dstVar);
+    const keel::u16 dstReg = varRegLookup(dstVar);
+    const keel::usize fusePos = chunk_.code.size();
+    emit(Instruction::make_abcde(OpCode::FUSE_EWISE, dstReg, opBase,
+                                 keel::as<keel::u16>(tm->operands.size()),
+                                 -(tm->planId + 1), /*skip*/ 0));
+    if (!mayClear_)
+        definedRegs_.set(dstReg);
+    emitUpvalStoreIfShared(dstVar, dstReg);
+
+    for (keel::usize k = preStart; k <= fusePos && k < chunk_.sourceMap.size(); ++k)
+        chunk_.sourceMap[k] = firstLoc;
+
+    const keel::usize spanStart = chunk_.code.size();
+    const keel::i32 fbEntry = nextReg_;
+    {
+        auto savedConstCache = constRegCache_.clone();
+        RegBitset savedScalars{scalarRegs_.words.clone()};
+        struct FlagGuard {
+            bool &f;
+            explicit FlagGuard(bool &x) : f(x) { f = true; }
+            ~FlagGuard() { f = false; }
+        } guard(inFusionFallback_);
+        for (keel::usize s = 0u; s < numStmts; ++s) {
+            compileNode(stmts[s]);
+            const keel::i32 floor = (fbEntry > maxVarReg_) ? fbEntry : maxVarReg_;
+            if (nextReg_ > floor) {
+                nextReg_ = floor;
+                constRegCache_.clear();
+                scalarRegs_.reset();
+            }
+        }
+        constRegCache_ = keel::move(savedConstCache);
+        scalarRegs_ = keel::move(savedScalars);
+    }
+
+    const keel::usize span = chunk_.code.size() - spanStart;
+    if (span > 65534) {
+        chunk_.code[fusePos] = Instruction::make_abc(OpCode::NOP, 0, 0, 0);
+    } else {
+        chunk_.code[fusePos].e = keel::as<keel::u16>(span);
+    }
+    scalarRegs_.reset(dstReg);
+    for (keel::StringRef ev : elimVars) {
+        if (const keel::u16 *er = varRegisters_.get(ev)) {
+            scalarRegs_.reset(*er);
+            definedRegs_.reset(*er);
+        }
+    }
+    return true;
 }
 
 // Paired N-D permute/ipermute elimination (`ipermute(f(permute(V, p), ...), p)` or

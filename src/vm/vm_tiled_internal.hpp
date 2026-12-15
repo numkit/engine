@@ -9,6 +9,7 @@
 #include <keel/small_array.h>
 #include "compiler/bytecode.hpp"
 #include <numkit/value/value.hpp>
+#include <numkit/value/vm_fast.hpp>
 
 namespace numkit::tiled_detail {
 
@@ -110,12 +111,12 @@ struct TiledLoopPlan
 
 inline bool isArithScalarVal(const Value &v) noexcept
 {
-    return v.isDoubleScalar() || v.isLogicalScalar();
+    return vm::isDoubleScalar(v) || vm::isLogicalScalar(v);
 }
 
 inline keel::f64 getArithScalarVal(const Value &v) noexcept
 {
-    return v.fastScalarVal();
+    return vm::fastScalarVal(v);
 }
 
 inline bool isSupportedBuiltin1(FastBuiltinId id) noexcept

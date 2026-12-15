@@ -74,7 +74,7 @@ void VM::execPowScalar(keel::u16 dst, keel::f64 base, keel::f64 exp, OpCode fall
         result = 1.0 / base;
     else
         result = keel::pow(base, exp);
-    R[dst].setScalarFast(result);
+    vm::setScalarFast(R[dst], result);
 }
 
 void VM::execEqIdentical(const Instruction &I, Value *R)
@@ -106,18 +106,18 @@ void VM::execEqIdentical(const Instruction &I, Value *R)
             }
         }
     }
-    R[I.a].setLogicalFast(matched);
+    vm::setLogicalFast(R[I.a], matched);
 }
 
 bool VM::execFuseEwise(const Instruction &I, Value *R)
 {
-    if (!engine_.fusionEnabled())
+    if (!engine_.fusionEnabled() || debugCtl() != nullptr)
         return false;
     Value fout;
-    bool canHint = R[I.a].hasHeap() && R[I.a].heapRefCount() == 1;
+    bool canHint = vm::hasHeap(R[I.a]) && vm::heapRefCount(R[I.a]) == 1;
     for (keel::usize k = 0; k < keel::as<keel::usize>(I.c) && canHint; ++k) {
         if (&R[I.b + k] == &R[I.a]
-            || (R[I.b + k].hasHeap() && R[I.b + k].rawData() == R[I.a].rawData()))
+            || (vm::hasHeap(R[I.b + k]) && R[I.b + k].rawData() == R[I.a].rawData()))
             canHint = false;
     }
     if (canHint)
@@ -130,7 +130,7 @@ bool VM::execFuseEwise(const Instruction &I, Value *R)
         R[I.a] = keel::move(fout);
         return true;
     }
-    if (canHint && fout.hasHeap())
+    if (canHint && vm::hasHeap(fout))
         R[I.a] = keel::move(fout);
     return false;
 }
@@ -139,7 +139,7 @@ bool VM::execForInit(const Instruction &I, Value *R)
 {
     ForState fs;
     fs.index = 0;
-    if (R[I.b].isDoubleScalar()) {
+    if (vm::isDoubleScalar(R[I.b])) {
         fs.range = R[I.b];
         fs.count = 1;
         fs.rows = 0;
@@ -168,15 +168,15 @@ bool VM::execForInit(const Instruction &I, Value *R)
 bool VM::execRowGet(const Instruction &I, Value *R, CallFrame &frame, const Instruction *ip)
 {
     const Value &mv = R[I.b];
-    if (mv.isHeapDouble() && mv.heapDims().ndim() <= 2 && R[I.c].isDoubleScalar()) {
-        const auto &hd = mv.heapDims();
+    if (vm::isHeapDouble(mv) && vm::heapDims(mv).ndim() <= 2 && vm::isDoubleScalar(R[I.c])) {
+        const auto &hd = vm::heapDims(mv);
         const keel::usize rows = hd.rows();
         const keel::usize cols = hd.cols();
-        const keel::usize r = Value::checkedScalarIndex(R[I.c].scalarVal());
+        const keel::usize r = Value::checkedScalarIndex(vm::scalarVal(R[I.c]));
         if (r >= rows)
             throw numkit::Error("Index exceeds array dimensions");
         if (cols == 1) {
-            R[I.a].setScalarFast(mv.doubleDataFast()[r]);
+            vm::setScalarFast(R[I.a], vm::doubleDataFast(mv)[r]);
             return false;
         }
         if (cols == 0) {
@@ -184,21 +184,21 @@ bool VM::execRowGet(const Instruction &I, Value *R, CallFrame &frame, const Inst
             return false;
         }
         auto copyRow = [&](keel::f64 *out) {
-            const keel::f64 *sr = mv.doubleDataFast() + r;
+            const keel::f64 *sr = vm::doubleDataFast(mv) + r;
             for (keel::usize c = 0; c < cols; ++c)
                 out[c] = sr[c * rows];
         };
         Value &dstVal = R[I.a];
-        if (dstVal.isHeapDouble() && dstVal.heapRefCount() == 1
-            && dstVal.heapDims().ndim() == 2
-            && dstVal.heapDims().rows() == 1
-            && dstVal.heapDims().cols() == cols
-            && dstVal.doubleDataFast() != mv.doubleDataFast()) {
-            copyRow(dstVal.doubleDataMutFast());
+        if (vm::isHeapDouble(dstVal) && vm::heapRefCount(dstVal) == 1
+            && vm::heapDims(dstVal).ndim() == 2
+            && vm::heapDims(dstVal).rows() == 1
+            && vm::heapDims(dstVal).cols() == cols
+            && vm::doubleDataFast(dstVal) != vm::doubleDataFast(mv)) {
+            copyRow(vm::doubleDataMutFast(dstVal));
             return false;
         }
         Value res = Value::matrixUninit(1, cols, ValueType::DOUBLE, engine_.mr_);
-        copyRow(res.doubleDataMutFast());
+        copyRow(vm::doubleDataMutFast(res));
         R[I.a] = keel::move(res);
         return false;
     }
@@ -208,15 +208,15 @@ bool VM::execRowGet(const Instruction &I, Value *R, CallFrame &frame, const Inst
 bool VM::execColGet(const Instruction &I, Value *R, CallFrame &frame, const Instruction *ip)
 {
     const Value &mv = R[I.b];
-    if (mv.isHeapDouble() && mv.heapDims().ndim() <= 2 && R[I.c].isDoubleScalar()) {
-        const auto &hd = mv.heapDims();
+    if (vm::isHeapDouble(mv) && vm::heapDims(mv).ndim() <= 2 && vm::isDoubleScalar(R[I.c])) {
+        const auto &hd = vm::heapDims(mv);
         const keel::usize rows = hd.rows();
         const keel::usize cols = hd.cols();
-        const keel::usize col = Value::checkedScalarIndex(R[I.c].scalarVal());
+        const keel::usize col = Value::checkedScalarIndex(vm::scalarVal(R[I.c]));
         if (col >= cols)
             throw numkit::Error("Index exceeds array dimensions");
         if (rows == 1) {
-            R[I.a].setScalarFast(mv.doubleDataFast()[col]);
+            vm::setScalarFast(R[I.a], vm::doubleDataFast(mv)[col]);
             return false;
         }
         if (rows == 0) {
@@ -224,13 +224,13 @@ bool VM::execColGet(const Instruction &I, Value *R, CallFrame &frame, const Inst
             return false;
         }
         Value &dstVal = R[I.a];
-        if (rows < 512u && dstVal.isHeapDouble() && dstVal.heapRefCount() == 1
-            && dstVal.heapDims().ndim() == 2
-            && dstVal.heapDims().rows() == rows
-            && dstVal.heapDims().cols() == 1
-            && dstVal.doubleDataFast() != mv.doubleDataFast()) {
-            keel::mem_copy(dstVal.doubleDataMutFast(),
-                           mv.doubleDataFast() + col * rows,
+        if (rows < 512u && vm::isHeapDouble(dstVal) && vm::heapRefCount(dstVal) == 1
+            && vm::heapDims(dstVal).ndim() == 2
+            && vm::heapDims(dstVal).rows() == rows
+            && vm::heapDims(dstVal).cols() == 1
+            && vm::doubleDataFast(dstVal) != vm::doubleDataFast(mv)) {
+            keel::mem_copy(vm::doubleDataMutFast(dstVal),
+                           vm::doubleDataFast(mv) + col * rows,
                            rows * sizeof(keel::f64));
             return false;
         }
@@ -245,20 +245,20 @@ bool VM::execIndexSet2D(const Instruction &I, Value *R, CallFrame &frame, const 
     const Value &ri = R[I.b];
     const Value &ci = R[I.c];
     const Value &val = R[I.e];
-    if (ri.isDoubleScalar() && ci.isDoubleScalar()
-        && val.isDoubleScalar() && R[I.a].isHeapDouble()
-        && R[I.a].heapDims().ndim() <= 2) {
-        keel::usize r = Value::checkedScalarIndex(ri.scalarVal());
-        keel::usize c = Value::checkedScalarIndex(ci.scalarVal());
-        const auto &d = R[I.a].heapDims();
+    if (vm::isDoubleScalar(ri) && vm::isDoubleScalar(ci)
+        && vm::isDoubleScalar(val) && vm::isHeapDouble(R[I.a])
+        && vm::heapDims(R[I.a]).ndim() <= 2) {
+        keel::usize r = Value::checkedScalarIndex(vm::scalarVal(ri));
+        keel::usize c = Value::checkedScalarIndex(vm::scalarVal(ci));
+        const auto &d = vm::heapDims(R[I.a]);
         if (r < d.rows() && c < d.cols()) {
-            R[I.a].doubleDataMutFast()[d.sub2ind(r, c)] = val.scalarVal();
+            vm::doubleDataMutFast(R[I.a])[d.sub2ind(r, c)] = vm::scalarVal(val);
             return false;
         }
         keel::usize newR = keel::max(d.rows(), r + 1);
         keel::usize newC = keel::max(d.cols(), c + 1);
         R[I.a].resize(newR, newC, engine_.mr_);
-        R[I.a].doubleDataMutFast()[R[I.a].heapDims().sub2ind(r, c)] = val.scalarVal();
+        vm::doubleDataMutFast(R[I.a])[vm::heapDims(R[I.a]).sub2ind(r, c)] = vm::scalarVal(val);
         return false;
     }
     return execIndexSet2DSlow(I, R, frame, ip);
@@ -266,23 +266,23 @@ bool VM::execIndexSet2D(const Instruction &I, Value *R, CallFrame &frame, const 
 
 bool VM::execRowSet(const Instruction &I, Value *R, CallFrame &frame, const Instruction *ip)
 {
-    if (R[I.a].isHeapDouble() && R[I.a].heapDims().ndim() <= 2
-        && R[I.b].isDoubleScalar()) {
-        const keel::usize r = Value::checkedScalarIndex(R[I.b].scalarVal());
-        const auto &d = R[I.a].heapDims();
+    if (vm::isHeapDouble(R[I.a]) && vm::heapDims(R[I.a]).ndim() <= 2
+        && vm::isDoubleScalar(R[I.b])) {
+        const keel::usize r = Value::checkedScalarIndex(vm::scalarVal(R[I.b]));
+        const auto &d = vm::heapDims(R[I.a]);
         const keel::usize rows = d.rows();
         const keel::usize cols = d.cols();
         if (r < rows && cols > 0) {
-            if (R[I.c].isDoubleScalar()) {
-                const keel::f64 sv = R[I.c].scalarVal();
-                keel::f64 *dst = R[I.a].doubleDataMutFast() + r;
+            if (vm::isDoubleScalar(R[I.c])) {
+                const keel::f64 sv = vm::scalarVal(R[I.c]);
+                keel::f64 *dst = vm::doubleDataMutFast(R[I.a]) + r;
                 for (keel::usize c = 0; c < cols; ++c)
                     dst[c * rows] = sv;
                 return false;
             }
-            if (I.a != I.c && R[I.c].isHeapDouble() && R[I.c].heapDims().numel() == cols) {
-                keel::f64 *dst = R[I.a].doubleDataMutFast() + r;
-                const keel::f64 *src = R[I.c].doubleDataFast();
+            if (I.a != I.c && vm::isHeapDouble(R[I.c]) && vm::heapDims(R[I.c]).numel() == cols) {
+                keel::f64 *dst = vm::doubleDataMutFast(R[I.a]) + r;
+                const keel::f64 *src = vm::doubleDataFast(R[I.c]);
                 for (keel::usize c = 0; c < cols; ++c)
                     dst[c * rows] = src[c];
                 return false;
@@ -295,21 +295,21 @@ bool VM::execRowSet(const Instruction &I, Value *R, CallFrame &frame, const Inst
 
 bool VM::execColSet(const Instruction &I, Value *R, CallFrame &frame, const Instruction *ip)
 {
-    if (R[I.a].isHeapDouble() && R[I.a].heapDims().ndim() <= 2
-        && R[I.b].isDoubleScalar()) {
-        const keel::usize col = Value::checkedScalarIndex(R[I.b].scalarVal());
-        const auto &d = R[I.a].heapDims();
+    if (vm::isHeapDouble(R[I.a]) && vm::heapDims(R[I.a]).ndim() <= 2
+        && vm::isDoubleScalar(R[I.b])) {
+        const keel::usize col = Value::checkedScalarIndex(vm::scalarVal(R[I.b]));
+        const auto &d = vm::heapDims(R[I.a]);
         const keel::usize rows = d.rows();
         const keel::usize cols = d.cols();
         if (col < cols && rows > 0) {
-            if (R[I.c].isDoubleScalar()) {
-                keel::fill_n(R[I.a].doubleDataMutFast() + col * rows,
-                             rows, R[I.c].scalarVal());
+            if (vm::isDoubleScalar(R[I.c])) {
+                keel::fill_n(vm::doubleDataMutFast(R[I.a]) + col * rows,
+                             rows, vm::scalarVal(R[I.c]));
                 return false;
             }
-            if (I.a != I.c && R[I.c].isHeapDouble() && R[I.c].heapDims().numel() == rows) {
-                keel::mem_copy(R[I.a].doubleDataMutFast() + col * rows,
-                               R[I.c].doubleDataFast(),
+            if (I.a != I.c && vm::isHeapDouble(R[I.c]) && vm::heapDims(R[I.c]).numel() == rows) {
+                keel::mem_copy(vm::doubleDataMutFast(R[I.a]) + col * rows,
+                               vm::doubleDataFast(R[I.c]),
                                rows * sizeof(keel::f64));
                 return false;
             }

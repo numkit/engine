@@ -116,7 +116,7 @@ void VM::execStructAndUpvalOp(const Instruction &I, Value *R,
     case OpCode::LVAL_UNSHARE_FIELD: {
         // a=childReg, b=objReg, c=isDyn(0/1), d=nameIdx, e=nameReg
         Value &obj = R[I.b];
-        if (obj.isStruct() && !obj.isStructArray() && obj.heapRefCount() == 1
+        if (obj.isStruct() && !obj.isStructArray() && vm::heapRefCount(obj) == 1
             && !R[I.a].isObject()) {
             keel::String fname = (I.c == 0) ? chunk.strings[I.d].clone() : R[I.e].toString();
             if (obj.hasField(fname)) {
@@ -130,7 +130,7 @@ void VM::execStructAndUpvalOp(const Instruction &I, Value *R,
     case OpCode::LVAL_UNSHARE_CELL: {
         // a=childReg, b=cellReg, c=idxBase, e=nargs
         Value &cell = R[I.b];
-        if (cell.isCell() && cell.heapRefCount() == 1 && !R[I.a].isObject()) {
+        if (cell.isCell() && vm::heapRefCount(cell) == 1 && !R[I.a].isObject()) {
             const keel::i32 nargs = I.e;
             if (nargs > 0 && nargs <= Dims::kMaxRank) {
                 keel::usize linear = 0;

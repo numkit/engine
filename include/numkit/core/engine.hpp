@@ -21,6 +21,7 @@
 #include <numkit/sys/rng_context.hpp>
 #include <numkit/sys/vfs.hpp>
 #include <numkit/value/object.hpp>
+#include <numkit/value/text_format.hpp>
 #include <numkit/value/value.hpp>
 
 namespace keel { class QuotaAllocator; }

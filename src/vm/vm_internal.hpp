@@ -12,6 +12,7 @@
 #include <numkit/core/types.hpp>
 #include <numkit/value/index.hpp>
 #include <numkit/value/value.hpp>
+#include <numkit/value/vm_fast.hpp>
 
 
 namespace numkit {
@@ -50,8 +51,8 @@ struct ResolvedSubscript {
             r.count = dimSize;
             return r;
         }
-        if (idx.isDoubleScalar()) {
-            keel::usize ii = Value::checkedScalarIndex(idx.scalarVal());
+        if (vm::isDoubleScalar(idx)) {
+            keel::usize ii = Value::checkedScalarIndex(vm::scalarVal(idx));
             if (ii >= dimSize)
                 throw numkit::Error("Index exceeds array dimensions");
             r.single = ii;
@@ -71,8 +72,8 @@ struct ResolvedSubscript {
             r.isColon = true;
             return r;
         }
-        if (idx.isDoubleScalar()) {
-            r.single = Value::checkedScalarIndex(idx.scalarVal());
+        if (vm::isDoubleScalar(idx)) {
+            r.single = Value::checkedScalarIndex(vm::scalarVal(idx));
             r.isSingle = true;
             r.count = 1;
             return r;
@@ -196,12 +197,12 @@ void rebuildLocalVarMap(keel::Array<keel::Pair<keel::String, Value>> &out,
 
 inline bool isArithScalar(const Value &v) noexcept
 {
-    return v.isDoubleScalar() || v.isLogicalScalar();
+    return vm::isDoubleScalar(v) || vm::isLogicalScalar(v);
 }
 
 inline keel::f64 asScalar(const Value &v) noexcept
 {
-    return v.fastScalarVal();
+    return vm::fastScalarVal(v);
 }
 
 bool tryInPlaceBinaryOp(Value &dst, OpCode op, const Value &lhs, const Value &rhs,

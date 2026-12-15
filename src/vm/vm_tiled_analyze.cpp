@@ -51,7 +51,7 @@ bool analyzeTiledSliceLoop(const BytecodeChunk &chunk,
     auto registerMat = [&](keel::u16 reg, bool isRead, bool isWrite) -> bool {
         if (reg == vReg || reg >= chunk.numRegisters)
             return false;
-        if (!R[reg].isHeapDouble() || R[reg].heapDims().ndim() != 2)
+        if (!vm::isHeapDouble(R[reg]) || vm::heapDims(R[reg]).ndim() != 2)
             return false;
         keel::i8 slot = regToMatSlot[reg];
         if (slot < 0) {
@@ -102,14 +102,14 @@ bool analyzeTiledSliceLoop(const BytecodeChunk &chunk,
 
     // Verify consistent transverse dimension (W in Row mode, H in Col mode)
     plan.indepLen = (plan.mode == SliceMode::Row)
-                    ? R[plan.matRegs[0]].heapDims().cols()
-                    : R[plan.matRegs[0]].heapDims().rows();
+                    ? vm::heapDims(R[plan.matRegs[0]]).cols()
+                    : vm::heapDims(R[plan.matRegs[0]]).rows();
     const keel::usize indepLen = plan.indepLen;
     if (indepLen < 64 || indepLen * count < 16384)
         return false;
 
     for (keel::usize m = 0; m < plan.numMats; ++m) {
-        const Dims &md = R[plan.matRegs[m]].heapDims();
+        const Dims &md = vm::heapDims(R[plan.matRegs[m]]);
         if (md.rows() < 2 || md.cols() < 2)
             return false;
         const keel::usize mIndep = (plan.mode == SliceMode::Row) ? md.cols() : md.rows();
@@ -136,10 +136,10 @@ bool analyzeTiledSliceLoop(const BytecodeChunk &chunk,
             plan.preloadScalar[r] = true;
             return RegKind::Scalar;
         }
-        if (v.isHeapDouble() && v.heapDims().ndim() == 2) {
+        if (vm::isHeapDouble(v) && vm::heapDims(v).ndim() == 2) {
             const bool shapeOk = (plan.mode == SliceMode::Row)
-                                 ? (v.heapDims().rows() == 1 && v.heapDims().cols() == indepLen)
-                                 : (v.heapDims().cols() == 1 && v.heapDims().rows() == indepLen);
+                                 ? (vm::heapDims(v).rows() == 1 && vm::heapDims(v).cols() == indepLen)
+                                 : (vm::heapDims(v).cols() == 1 && vm::heapDims(v).rows() == indepLen);
             if (shapeOk) {
                 plan.kind[r] = RegKind::Vec;
                 plan.preloadVec[r] = true;
@@ -535,7 +535,7 @@ bool analyzeTiledSliceLoop(const BytecodeChunk &chunk,
 
     // ── Step 3: Scalar dry-run across all `count` iterations to prove 100% bounds validity ──
     for (keel::usize m = 0; m < plan.numMats; ++m) {
-        const Dims &md = R[plan.matRegs[m]].heapDims();
+        const Dims &md = vm::heapDims(R[plan.matRegs[m]]);
         plan.matRows[m] = md.rows();
         plan.matSliceLim[m] = (plan.mode == SliceMode::Row) ? md.rows() : md.cols();
     }

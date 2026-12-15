@@ -25,6 +25,7 @@
 #include <numkit/sys/process.hpp>
 #include <numkit/value/argcheck.hpp>
 #include <numkit/value/error.hpp>
+#include <numkit/value/text_format.hpp>
 #include <numkit/value/value.hpp>
 
 #include "lang/lang_internal.hpp"
@@ -528,7 +529,7 @@ void builtin_formatteddisplaytext(keel::ArrayRef<Value> args, keel::usize,
                                     ctx.engine->allocator());
         return;
     }
-    outs[0] = Value::fromString(args[0].formatDisplay("", fmt, ctx.engine->allocator()),
+    outs[0] = Value::fromString(formatDisplay(args[0], "", fmt, ctx.engine->allocator()),
                                 ctx.engine->allocator());
 }
 

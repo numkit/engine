@@ -283,11 +283,11 @@ bool VM::execIndexGetSlow(const Instruction &I, Value *R,
         } else {
             R[I.a] = numkit::narrowComplex(mv.reshape(mv.numel(), 1, engine_.mr_), engine_.mr_);
         }
-    } else if (mv.isScalar() && ix.isDoubleScalar()) {
-        checkedIndex(ix.scalarVal(), 1); // validate bounds
+    } else if (mv.isScalar() && vm::isDoubleScalar(ix)) {
+        checkedIndex(vm::scalarVal(ix), 1); // validate bounds
         R[I.a] = mv;
-    } else if (ix.isDoubleScalar()) {
-        keel::usize i = checkedIndex(ix.scalarVal(), mv.numel());
+    } else if (vm::isDoubleScalar(ix)) {
+        keel::usize i = checkedIndex(vm::scalarVal(ix), mv.numel());
         R[I.a] = mv.elemAt(i, engine_.mr_);
     } else if (ix.isLogical()) {
         R[I.a] = mv.logicalIndex(ix.logicalData(), ix.numel(),
@@ -380,13 +380,13 @@ bool VM::execColGetSlow(const Instruction &I, Value *R,
                         CallFrame &frame, const Instruction *ip)
 {
     const Value &mv = R[I.b];
-    if ((mv.isHeapType(ValueType::COMPLEX) || mv.isHeapType(ValueType::COMPLEX_SINGLE)
-         || mv.isHeapType(ValueType::SINGLE))
-        && mv.heapDims().ndim() <= 2 && R[I.c].isDoubleScalar()) {
-        const auto &hd = mv.heapDims();
+    if ((vm::isHeapType(mv, ValueType::COMPLEX) || vm::isHeapType(mv, ValueType::COMPLEX_SINGLE)
+         || vm::isHeapType(mv, ValueType::SINGLE))
+        && vm::heapDims(mv).ndim() <= 2 && vm::isDoubleScalar(R[I.c])) {
+        const auto &hd = vm::heapDims(mv);
         const keel::usize rows = hd.rows();
         const keel::usize cols = hd.cols();
-        const keel::usize col  = Value::checkedScalarIndex(R[I.c].scalarVal());
+        const keel::usize col  = Value::checkedScalarIndex(vm::scalarVal(R[I.c]));
         if (col >= cols)
             throw numkit::Error("Index exceeds array dimensions");
         R[I.a] = mv.makeSliceView(Dims(rows, 1u), col * rows, engine_.mr_);
@@ -443,18 +443,18 @@ bool VM::execIndexGetND(const Instruction &I, Value *R,
         auto isColonSub = [](const Value &v) noexcept -> bool {
             return v.isChar() && v.numel() == 1u && v.charData()[0] == ':';
         };
-        if (mv.hasHeap() && mv.heapDims().ndim() <= 3
+        if (vm::hasHeap(mv) && vm::heapDims(mv).ndim() <= 3
             && !mv.isCell() && !mv.isStruct() && !mv.isString()
-            && isColonSub(R[base]) && R[base + 2].isDoubleScalar()) {
-            const auto &hd         = mv.heapDims();
+            && isColonSub(R[base]) && vm::isDoubleScalar(R[base + 2])) {
+            const auto &hd         = vm::heapDims(mv);
             const keel::usize rows  = hd.rows();
             const keel::usize cols  = hd.cols();
             const keel::usize pages = hd.pages();
-            const keel::usize page  = Value::checkedScalarIndex(R[base + 2].scalarVal());
+            const keel::usize page  = Value::checkedScalarIndex(vm::scalarVal(R[base + 2]));
             if (page >= pages)
                 throw numkit::Error("Index exceeds array dimensions");
-            if (R[base + 1].isDoubleScalar()) {
-                const keel::usize col = Value::checkedScalarIndex(R[base + 1].scalarVal());
+            if (vm::isDoubleScalar(R[base + 1])) {
+                const keel::usize col = Value::checkedScalarIndex(vm::scalarVal(R[base + 1]));
                 if (col >= cols)
                     throw numkit::Error("Index exceeds array dimensions");
                 R[I.a] = mv.makeSliceView(Dims(rows, 1u), hd.sub2ind(0u, col, page), engine_.mr_);

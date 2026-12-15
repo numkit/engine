@@ -61,8 +61,8 @@ void VM::execCallBuiltin(const Instruction &I, Value *R)
     const FastBuiltinId bid = static_cast<FastBuiltinId>(I.d);
 
     // 1-arg scalar fast path
-    if (na == 1 && R[argBase].isDoubleScalar()) {
-        keel::f64 v = R[argBase].scalarVal();
+    if (na == 1 && vm::isDoubleScalar(R[argBase])) {
+        keel::f64 v = vm::scalarVal(R[argBase]);
         keel::f64 result;
         bool handled = true;
         switch (bid) {
@@ -88,19 +88,19 @@ void VM::execCallBuiltin(const Instruction &I, Value *R)
                      : (v < 0)     ? -1.0
                                    : 0.0;
             break;
-        case FastBuiltinId::IsNan: R[I.a].setLogicalFast(keel::is_nan(v)); return;
-        case FastBuiltinId::IsInf: R[I.a].setLogicalFast(keel::is_inf(v)); return;
+        case FastBuiltinId::IsNan: vm::setLogicalFast(R[I.a], keel::is_nan(v)); return;
+        case FastBuiltinId::IsInf: vm::setLogicalFast(R[I.a], keel::is_inf(v)); return;
         default: handled = false; break;
         }
         if (handled) {
-            R[I.a].setScalarFast(result);
+            vm::setScalarFast(R[I.a], result);
             return;
         }
     }
 
     // 2-arg scalar fast path
-    if (na == 2 && R[argBase].isDoubleScalar() && R[argBase + 1].isDoubleScalar()) {
-        keel::f64 a = R[argBase].scalarVal(), b = R[argBase + 1].scalarVal();
+    if (na == 2 && vm::isDoubleScalar(R[argBase]) && vm::isDoubleScalar(R[argBase + 1])) {
+        keel::f64 a = vm::scalarVal(R[argBase]), b = vm::scalarVal(R[argBase + 1]);
         keel::f64 result;
         bool handled = true;
         switch (bid) {
@@ -118,7 +118,7 @@ void VM::execCallBuiltin(const Instruction &I, Value *R)
         default: handled = false; break;
         }
         if (handled) {
-            R[I.a].setScalarFast(result);
+            vm::setScalarFast(R[I.a], result);
             return;
         }
     }
@@ -150,7 +150,7 @@ void VM::execCallBuiltin(const Instruction &I, Value *R)
             // outs[0] when no arg register aliases R[I.a]; opt-in
             // adapters (NUMKIT_UNARY_ADAPTER_HINT) reuse its buffer
             // instead of allocating fresh.
-            bool canHint = R[I.a].hasHeap();
+            bool canHint = vm::hasHeap(R[I.a]);
             for (keel::u16 i = 0; i < na && canHint; ++i)
                 if (&R[argBase + i] == &R[I.a])
                     canHint = false;
@@ -311,7 +311,7 @@ bool VM::execCallNamedSingleSpan(keel::u16 dstReg, keel::i32 funcIdx, keel::u16 
         } else if (ce.extFunc && !hasImports && originStable) {
             keel::ArrayRef<Value> as(AB, NF);
             Value ob[1];
-            bool canHint = nargout_val > 0 && R[dstReg].hasHeap();
+            bool canHint = nargout_val > 0 && vm::hasHeap(R[dstReg]);
             for (keel::usize i = 0; i < NF && canHint; ++i)
                 if (&AB[i] == &R[dstReg])
                     canHint = false;
@@ -432,7 +432,7 @@ bool VM::execCallNamedSingleSpan(keel::u16 dstReg, keel::i32 funcIdx, keel::u16 
         }
         keel::ArrayRef<Value> as(AB, NF);
         Value ob[1];
-        bool canHint = nargout_val > 0 && R[dstReg].hasHeap();
+        bool canHint = nargout_val > 0 && vm::hasHeap(R[dstReg]);
         for (keel::usize i = 0; i < NF && canHint; ++i)
             if (&AB[i] == &R[dstReg])
                 canHint = false;

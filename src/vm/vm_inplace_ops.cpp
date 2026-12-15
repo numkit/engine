@@ -52,23 +52,23 @@ bool tryInPlaceBinaryOp(Value &dst, OpCode op,
                                const Value &lhs, const Value &rhs,
                                keel::Allocator *mr)
 {
-    if (!dst.hasHeap() || dst.heapRefCount() != 1 || dst.heapDims().numel() == 0)
+    if (!vm::hasHeap(dst) || vm::heapRefCount(dst) != 1 || vm::heapDims(dst).numel() == 0)
         return false;
 
     const bool lhsScalar = isArithScalar(lhs);
     const bool rhsScalar = isArithScalar(rhs);
     keel::vmath::BinaryOp bop{};
 
-    if (dst.isHeapDouble()) {
+    if (vm::isHeapDouble(dst)) {
         if (!mapDoubleBinOp(op, lhsScalar || rhsScalar, rhsScalar, bop))
             return false;
 
-        if (lhs.isHeapDouble() && rhs.isHeapDouble()) {
-            if (dst.heapDims() == lhs.heapDims() && dst.heapDims() == rhs.heapDims()) {
-                const keel::usize n = dst.heapDims().numel();
-                const keel::f64 *a = lhs.doubleDataFast();
-                const keel::f64 *b = rhs.doubleDataFast();
-                keel::f64 *o = dst.doubleDataMutFast();
+        if (vm::isHeapDouble(lhs) && vm::isHeapDouble(rhs)) {
+            if (vm::heapDims(dst) == vm::heapDims(lhs) && vm::heapDims(dst) == vm::heapDims(rhs)) {
+                const keel::usize n = vm::heapDims(dst).numel();
+                const keel::f64 *a = vm::doubleDataFast(lhs);
+                const keel::f64 *b = vm::doubleDataFast(rhs);
+                keel::f64 *o = vm::doubleDataMutFast(dst);
                 switch (bop) {
                 case keel::vmath::BinaryOp::Add: keel::vmath::add<keel::f64>(a, b, o, n); return true;
                 case keel::vmath::BinaryOp::Sub: keel::vmath::sub<keel::f64>(a, b, o, n); return true;
@@ -77,20 +77,20 @@ bool tryInPlaceBinaryOp(Value &dst, OpCode op,
                 }
             }
             // 2D implicit-expansion broadcast into pre-allocated matching dst buffer
-            if (dst.heapDims().ndim() <= 2 && lhs.heapDims().ndim() <= 2 && rhs.heapDims().ndim() <= 2
-                && dst.doubleDataFast() != lhs.doubleDataFast()
-                && dst.doubleDataFast() != rhs.doubleDataFast()) {
-                const keel::usize ar = lhs.heapDims().rows(), ac = lhs.heapDims().cols();
-                const keel::usize br = rhs.heapDims().rows(), bc = rhs.heapDims().cols();
+            if (vm::heapDims(dst).ndim() <= 2 && vm::heapDims(lhs).ndim() <= 2 && vm::heapDims(rhs).ndim() <= 2
+                && vm::doubleDataFast(dst) != vm::doubleDataFast(lhs)
+                && vm::doubleDataFast(dst) != vm::doubleDataFast(rhs)) {
+                const keel::usize ar = vm::heapDims(lhs).rows(), ac = vm::heapDims(lhs).cols();
+                const keel::usize br = vm::heapDims(rhs).rows(), bc = vm::heapDims(rhs).cols();
                 if ((ar == br || ar == 1 || br == 1) && (ac == bc || ac == 1 || bc == 1)) {
                     const keel::usize outR = (ar == 0 || br == 0) ? 0 : keel::max(ar, br);
                     const keel::usize outC = (ac == 0 || bc == 0) ? 0 : keel::max(ac, bc);
                     if (outR > 0 && outC > 0
-                        && dst.heapDims().rows() == outR && dst.heapDims().cols() == outC) {
+                        && vm::heapDims(dst).rows() == outR && vm::heapDims(dst).cols() == outC) {
                         keel::vmath::broadcast_2d_colmajor<keel::f64>(bop,
-                                                                      lhs.doubleDataFast(), ar, ac,
-                                                                      rhs.doubleDataFast(), br, bc,
-                                                                      dst.doubleDataMutFast(), outR, outC);
+                                                                      vm::doubleDataFast(lhs), ar, ac,
+                                                                      vm::doubleDataFast(rhs), br, bc,
+                                                                      vm::doubleDataMutFast(dst), outR, outC);
                         return true;
                     }
                 }
@@ -98,21 +98,21 @@ bool tryInPlaceBinaryOp(Value &dst, OpCode op,
             return false;
         }
 
-        if (lhsScalar && rhs.isHeapDouble() && dst.heapDims() == rhs.heapDims()) {
-            const keel::usize n = dst.heapDims().numel();
+        if (lhsScalar && vm::isHeapDouble(rhs) && vm::heapDims(dst) == vm::heapDims(rhs)) {
+            const keel::usize n = vm::heapDims(dst).numel();
             const keel::f64 sv = asScalar(lhs);
             keel::vmath::broadcast_2d_colmajor<keel::f64>(bop, &sv, 1, 1,
-                                                          rhs.doubleDataFast(), n, 1,
-                                                          dst.doubleDataMutFast(), n, 1);
+                                                          vm::doubleDataFast(rhs), n, 1,
+                                                          vm::doubleDataMutFast(dst), n, 1);
             return true;
         }
 
-        if (lhs.isHeapDouble() && rhsScalar && dst.heapDims() == lhs.heapDims()) {
-            const keel::usize n = dst.heapDims().numel();
+        if (vm::isHeapDouble(lhs) && rhsScalar && vm::heapDims(dst) == vm::heapDims(lhs)) {
+            const keel::usize n = vm::heapDims(dst).numel();
             const keel::f64 sv = asScalar(rhs);
-            keel::vmath::broadcast_2d_colmajor<keel::f64>(bop, lhs.doubleDataFast(), n, 1,
+            keel::vmath::broadcast_2d_colmajor<keel::f64>(bop, vm::doubleDataFast(lhs), n, 1,
                                                           &sv, 1, 1,
-                                                          dst.doubleDataMutFast(), n, 1);
+                                                          vm::doubleDataMutFast(dst), n, 1);
             return true;
         }
 
@@ -120,17 +120,17 @@ bool tryInPlaceBinaryOp(Value &dst, OpCode op,
     }
 
     // ── SINGLE in-place fast path ───────────────────────────────────────
-    if (dst.isHeapType(ValueType::SINGLE)) {
-        const bool lhsSingleS = lhs.isHeapType(ValueType::SINGLE) && lhs.isScalar();
-        const bool rhsSingleS = rhs.isHeapType(ValueType::SINGLE) && rhs.isScalar();
+    if (vm::isHeapType(dst, ValueType::SINGLE)) {
+        const bool lhsSingleS = vm::isHeapType(lhs, ValueType::SINGLE) && lhs.isScalar();
+        const bool rhsSingleS = vm::isHeapType(rhs, ValueType::SINGLE) && rhs.isScalar();
         const bool anyS = lhsScalar || rhsScalar || lhsSingleS || rhsSingleS;
         const bool rS   = rhsScalar || rhsSingleS;
         if (!mapDoubleBinOp(op, anyS, rS, bop))
             return false;
 
-        if (lhs.isHeapType(ValueType::SINGLE) && rhs.isHeapType(ValueType::SINGLE)
-            && dst.heapDims() == lhs.heapDims() && dst.heapDims() == rhs.heapDims()) {
-            const keel::usize n = dst.heapDims().numel();
+        if (vm::isHeapType(lhs, ValueType::SINGLE) && vm::isHeapType(rhs, ValueType::SINGLE)
+            && vm::heapDims(dst) == vm::heapDims(lhs) && vm::heapDims(dst) == vm::heapDims(rhs)) {
+            const keel::usize n = vm::heapDims(dst).numel();
             const keel::f32 *a = lhs.singleData();
             const keel::f32 *b = rhs.singleData();
             keel::f32 *o = dst.singleDataMut();
@@ -141,18 +141,18 @@ bool tryInPlaceBinaryOp(Value &dst, OpCode op,
             case keel::vmath::BinaryOp::Div: keel::vmath::div<keel::f32>(a, b, o, n); return true;
             }
         }
-        if ((lhsScalar || lhsSingleS) && rhs.isHeapType(ValueType::SINGLE)
-            && dst.heapDims() == rhs.heapDims()) {
-            const keel::usize n = dst.heapDims().numel();
+        if ((lhsScalar || lhsSingleS) && vm::isHeapType(rhs, ValueType::SINGLE)
+            && vm::heapDims(dst) == vm::heapDims(rhs)) {
+            const keel::usize n = vm::heapDims(dst).numel();
             const keel::f32 sv = lhsSingleS ? lhs.singleData()[0] : keel::as<keel::f32>(asScalar(lhs));
             keel::vmath::broadcast_2d_colmajor<keel::f32>(bop, &sv, 1u, 1u,
                                                           rhs.singleData(), n, 1u,
                                                           dst.singleDataMut(), n, 1u);
             return true;
         }
-        if (lhs.isHeapType(ValueType::SINGLE) && (rhsScalar || rhsSingleS)
-            && dst.heapDims() == lhs.heapDims()) {
-            const keel::usize n = dst.heapDims().numel();
+        if (vm::isHeapType(lhs, ValueType::SINGLE) && (rhsScalar || rhsSingleS)
+            && vm::heapDims(dst) == vm::heapDims(lhs)) {
+            const keel::usize n = vm::heapDims(dst).numel();
             const keel::f32 sv = rhsSingleS ? rhs.singleData()[0] : keel::as<keel::f32>(asScalar(rhs));
             keel::vmath::broadcast_2d_colmajor<keel::f32>(bop, lhs.singleData(), n, 1u,
                                                           &sv, 1u, 1u,
@@ -163,16 +163,16 @@ bool tryInPlaceBinaryOp(Value &dst, OpCode op,
     }
 
     // ── COMPLEX / COMPLEX_SINGLE (incl. mixed real/complex) in-place fast path
-    if (dst.isHeapType(ValueType::COMPLEX) || dst.isHeapType(ValueType::COMPLEX_SINGLE)) {
+    if (vm::isHeapType(dst, ValueType::COMPLEX) || vm::isHeapType(dst, ValueType::COMPLEX_SINGLE)) {
         if (!lhs.isComplex() && !rhs.isComplex())
             return false;
-        const bool isSglCx = dst.isHeapType(ValueType::COMPLEX_SINGLE);
+        const bool isSglCx = vm::isHeapType(dst, ValueType::COMPLEX_SINGLE);
         auto isCxCompatible = [isSglCx](const Value &v) noexcept -> bool {
             if (isSglCx) {
                 return v.type() == ValueType::COMPLEX_SINGLE || v.type() == ValueType::SINGLE
-                    || v.type() == ValueType::COMPLEX || v.isDoubleScalar() || v.isHeapDouble();
+                    || v.type() == ValueType::COMPLEX || vm::isDoubleScalar(v) || vm::isHeapDouble(v);
             }
-            return v.type() == ValueType::COMPLEX || v.isDoubleScalar() || v.isHeapDouble();
+            return v.type() == ValueType::COMPLEX || vm::isDoubleScalar(v) || vm::isHeapDouble(v);
         };
         if (!isCxCompatible(lhs) || !isCxCompatible(rhs))
             return false;
@@ -213,18 +213,18 @@ bool tryInPlaceBinaryOp(Value &dst, OpCode op,
                     ptr = v.singleData();
                 }
                 tag = keel::vmath::MixedOperandTag::Single;
-            } else if (v.isDoubleScalar()) {
+            } else if (vm::isDoubleScalar(v)) {
                 if (isSglCx) {
-                    buf.c32Val = keel::c32(keel::as<keel::f32>(v.scalarVal()), 0.0f);
+                    buf.c32Val = keel::c32(keel::as<keel::f32>(vm::scalarVal(v)), 0.0f);
                     ptr = &buf.c32Val;
                     tag = keel::vmath::MixedOperandTag::Complex32;
                 } else {
-                    buf.c64Val = keel::c64(v.scalarVal(), 0.0);
+                    buf.c64Val = keel::c64(vm::scalarVal(v), 0.0);
                     ptr = &buf.c64Val;
                     tag = keel::vmath::MixedOperandTag::Complex;
                 }
             } else {
-                ptr = v.doubleDataFast();
+                ptr = vm::doubleDataFast(v);
                 tag = keel::vmath::MixedOperandTag::Double;
             }
         };
@@ -247,19 +247,19 @@ bool tryInPlaceBinaryOp(Value &dst, OpCode op,
             return true;
         };
 
-        if (!lSc && !rSc && dst.heapDims() == lhs.dims() && dst.heapDims() == rhs.dims()) {
-            const keel::usize n = dst.heapDims().numel();
+        if (!lSc && !rSc && vm::heapDims(dst) == lhs.dims() && vm::heapDims(dst) == rhs.dims()) {
+            const keel::usize n = vm::heapDims(dst).numel();
             return runBcast(n, 1u, n, 1u, n, 1u);
         }
-        if (lSc && !rSc && dst.heapDims() == rhs.dims()) {
-            const keel::usize n = dst.heapDims().numel();
+        if (lSc && !rSc && vm::heapDims(dst) == rhs.dims()) {
+            const keel::usize n = vm::heapDims(dst).numel();
             return runBcast(1u, 1u, n, 1u, n, 1u);
         }
-        if (!lSc && rSc && dst.heapDims() == lhs.dims()) {
-            const keel::usize n = dst.heapDims().numel();
+        if (!lSc && rSc && vm::heapDims(dst) == lhs.dims()) {
+            const keel::usize n = vm::heapDims(dst).numel();
             return runBcast(n, 1u, 1u, 1u, n, 1u);
         }
-        if (!lSc && !rSc && dst.heapDims().ndim() <= 2
+        if (!lSc && !rSc && vm::heapDims(dst).ndim() <= 2
             && lhs.dims().ndim() <= 2 && rhs.dims().ndim() <= 2
             && dst.rawData() != lhs.rawData() && dst.rawData() != rhs.rawData()) {
             const keel::usize ar = lhs.dims().rows(), ac = lhs.dims().cols();
@@ -268,7 +268,7 @@ bool tryInPlaceBinaryOp(Value &dst, OpCode op,
                 const keel::usize outR = (ar == 0u || br == 0u) ? 0u : keel::max(ar, br);
                 const keel::usize outC = (ac == 0u || bc == 0u) ? 0u : keel::max(ac, bc);
                 if (outR > 0u && outC > 0u
-                    && dst.heapDims().rows() == outR && dst.heapDims().cols() == outC) {
+                    && vm::heapDims(dst).rows() == outR && vm::heapDims(dst).cols() == outC) {
                     return runBcast(ar, ac, br, bc, outR, outC);
                 }
             }
@@ -280,7 +280,7 @@ bool tryInPlaceBinaryOp(Value &dst, OpCode op,
 
 static Value allocOrReuseLikeTyped(Value &dst, const Dims &targetDims, ValueType vt, keel::Allocator *mr)
 {
-    if (dst.isHeapType(vt) && dst.heapRefCount() == 1 && dst.heapDims() == targetDims)
+    if (vm::isHeapType(dst, vt) && vm::heapRefCount(dst) == 1 && vm::heapDims(dst) == targetDims)
         return keel::move(dst);
     if (targetDims.ndim() <= 2)
         return Value::matrixUninit(targetDims.rows(), targetDims.cols(), vt, mr);
@@ -303,9 +303,9 @@ bool tryVectorMulAddSub(Value &dst, bool isPlus, bool isElemwise,
     const bool aS   = isArithScalar(mulA);
     const bool bS   = isArithScalar(mulB);
 
-    const bool accH = acc.isHeapDouble();
-    const bool aH   = mulA.isHeapDouble();
-    const bool bH   = mulB.isHeapDouble();
+    const bool accH = vm::isHeapDouble(acc);
+    const bool aH   = vm::isHeapDouble(mulA);
+    const bool bH   = vm::isHeapDouble(mulB);
 
     if ((accS || accH) && (aS || aH) && (bS || bH)) {
         // Matrix '*' requires at least one of (mulA, mulB) to be scalar
@@ -313,14 +313,14 @@ bool tryVectorMulAddSub(Value &dst, bool isPlus, bool isElemwise,
             return false;
 
         const Dims *shape = nullptr;
-        if (accH) shape = &acc.heapDims();
+        if (accH) shape = &vm::heapDims(acc);
         if (aH) {
-            if (shape && !(*shape == mulA.heapDims())) return false;
-            shape = &mulA.heapDims();
+            if (shape && !(*shape == vm::heapDims(mulA))) return false;
+            shape = &vm::heapDims(mulA);
         }
         if (bH) {
-            if (shape && !(*shape == mulB.heapDims())) return false;
-            shape = &mulB.heapDims();
+            if (shape && !(*shape == vm::heapDims(mulB))) return false;
+            shape = &vm::heapDims(mulB);
         }
         if (!shape || shape->numel() <= 1)
             return false;
@@ -329,13 +329,13 @@ bool tryVectorMulAddSub(Value &dst, bool isPlus, bool isElemwise,
         const keel::f64 accVal = accS ? asScalar(acc) : 0.0;
         const keel::f64 aVal   = aS   ? asScalar(mulA) : 0.0;
         const keel::f64 bVal   = bS   ? asScalar(mulB) : 0.0;
-        const keel::f64 *accPtr = accH ? acc.doubleDataFast()  : nullptr;
-        const keel::f64 *aPtr   = aH   ? mulA.doubleDataFast() : nullptr;
-        const keel::f64 *bPtr   = bH   ? mulB.doubleDataFast() : nullptr;
+        const keel::f64 *accPtr = accH ? vm::doubleDataFast(acc)  : nullptr;
+        const keel::f64 *aPtr   = aH   ? vm::doubleDataFast(mulA) : nullptr;
+        const keel::f64 *bPtr   = bH   ? vm::doubleDataFast(mulB) : nullptr;
 
         Value outVal = allocOrReuseLikeTyped(dst, *shape, ValueType::DOUBLE, mr);
         keel::vmath::fused_fma_sign<keel::f64>(
-            accPtr, accVal, aPtr, aVal, bPtr, bVal, isPlus, outVal.doubleDataMutFast(), n);
+            accPtr, accVal, aPtr, aVal, bPtr, bVal, isPlus, vm::doubleDataMutFast(outVal), n);
 
         dst = keel::move(outVal);
         return true;
@@ -343,10 +343,10 @@ bool tryVectorMulAddSub(Value &dst, bool isPlus, bool isElemwise,
 
     // ── SINGLE MAC (`out = acc ± mulA * mulB`) with dst reuse ───────────
     if (!acc.isComplex() && !mulA.isComplex() && !mulB.isComplex()
-        && (acc.isHeapType(ValueType::SINGLE) || mulA.isHeapType(ValueType::SINGLE)
-            || mulB.isHeapType(ValueType::SINGLE))) {
+        && (vm::isHeapType(acc, ValueType::SINGLE) || vm::isHeapType(mulA, ValueType::SINGLE)
+            || vm::isHeapType(mulB, ValueType::SINGLE))) {
         auto isSglCompatible = [](const Value &v) noexcept -> bool {
-            return isArithScalar(v) || v.isHeapType(ValueType::SINGLE);
+            return isArithScalar(v) || vm::isHeapType(v, ValueType::SINGLE);
         };
         if (isSglCompatible(acc) && isSglCompatible(mulA) && isSglCompatible(mulB)) {
             const bool accSc = acc.isScalar();
@@ -356,29 +356,29 @@ bool tryVectorMulAddSub(Value &dst, bool isPlus, bool isElemwise,
                 return false;
 
             const Dims *shape = nullptr;
-            if (!accSc) shape = &acc.heapDims();
+            if (!accSc) shape = &vm::heapDims(acc);
             if (!aSc) {
-                if (shape && !(*shape == mulA.heapDims())) return false;
-                shape = &mulA.heapDims();
+                if (shape && !(*shape == vm::heapDims(mulA))) return false;
+                shape = &vm::heapDims(mulA);
             }
             if (!bSc) {
-                if (shape && !(*shape == mulB.heapDims())) return false;
-                shape = &mulB.heapDims();
+                if (shape && !(*shape == vm::heapDims(mulB))) return false;
+                shape = &vm::heapDims(mulB);
             }
             if (!shape || shape->numel() <= 1)
                 return false;
 
             auto readF32Sc = [](const Value &v) noexcept -> keel::f32 {
-                return v.isHeapType(ValueType::SINGLE) ? v.singleData()[0]
+                return vm::isHeapType(v, ValueType::SINGLE) ? v.singleData()[0]
                                                        : keel::as<keel::f32>(asScalar(v));
             };
             const keel::usize n   = shape->numel();
             const keel::f32 accSv = accSc ? readF32Sc(acc)  : 0.0f;
             const keel::f32 aSv   = aSc   ? readF32Sc(mulA) : 0.0f;
             const keel::f32 bSv   = bSc   ? readF32Sc(mulB) : 0.0f;
-            const keel::f32 *accP = (!accSc && acc.isHeapType(ValueType::SINGLE))  ? acc.singleData()  : nullptr;
-            const keel::f32 *aP   = (!aSc   && mulA.isHeapType(ValueType::SINGLE)) ? mulA.singleData() : nullptr;
-            const keel::f32 *bP   = (!bSc   && mulB.isHeapType(ValueType::SINGLE)) ? mulB.singleData() : nullptr;
+            const keel::f32 *accP = (!accSc && vm::isHeapType(acc, ValueType::SINGLE))  ? acc.singleData()  : nullptr;
+            const keel::f32 *aP   = (!aSc   && vm::isHeapType(mulA, ValueType::SINGLE)) ? mulA.singleData() : nullptr;
+            const keel::f32 *bP   = (!bSc   && vm::isHeapType(mulB, ValueType::SINGLE)) ? mulB.singleData() : nullptr;
             if ((!accSc && !accP) || (!aSc && !aP) || (!bSc && !bP))
                 return false;
 
@@ -405,14 +405,14 @@ bool tryVectorMulAddSub(Value &dst, bool isPlus, bool isElemwise,
                 return false;
 
             const Dims *shape = nullptr;
-            if (!accSc) shape = &acc.heapDims();
+            if (!accSc) shape = &vm::heapDims(acc);
             if (!aSc) {
-                if (shape && !(*shape == mulA.heapDims())) return false;
-                shape = &mulA.heapDims();
+                if (shape && !(*shape == vm::heapDims(mulA))) return false;
+                shape = &vm::heapDims(mulA);
             }
             if (!bSc) {
-                if (shape && !(*shape == mulB.heapDims())) return false;
-                shape = &mulB.heapDims();
+                if (shape && !(*shape == vm::heapDims(mulB))) return false;
+                shape = &vm::heapDims(mulB);
             }
             if (!shape || shape->numel() <= 1)
                 return false;
@@ -448,7 +448,7 @@ bool tryVectorMulAddSub(Value &dst, bool isPlus, bool isElemwise,
     if (acc.type() == ValueType::COMPLEX || mulA.type() == ValueType::COMPLEX
         || mulB.type() == ValueType::COMPLEX) {
         auto isCxCompatible = [](const Value &v) noexcept -> bool {
-            return v.type() == ValueType::COMPLEX || isArithScalar(v) || v.isHeapDouble();
+            return v.type() == ValueType::COMPLEX || isArithScalar(v) || vm::isHeapDouble(v);
         };
         if (isCxCompatible(acc) && isCxCompatible(mulA) && isCxCompatible(mulB)) {
             const bool accSc = acc.isScalar();
@@ -458,14 +458,14 @@ bool tryVectorMulAddSub(Value &dst, bool isPlus, bool isElemwise,
                 return false;
 
             const Dims *shape = nullptr;
-            if (!accSc) shape = &acc.heapDims();
+            if (!accSc) shape = &vm::heapDims(acc);
             if (!aSc) {
-                if (shape && !(*shape == mulA.heapDims())) return false;
-                shape = &mulA.heapDims();
+                if (shape && !(*shape == vm::heapDims(mulA))) return false;
+                shape = &vm::heapDims(mulA);
             }
             if (!bSc) {
-                if (shape && !(*shape == mulB.heapDims())) return false;
-                shape = &mulB.heapDims();
+                if (shape && !(*shape == vm::heapDims(mulB))) return false;
+                shape = &vm::heapDims(mulB);
             }
             if (!shape || shape->numel() <= 1)
                 return false;
@@ -478,11 +478,11 @@ bool tryVectorMulAddSub(Value &dst, bool isPlus, bool isElemwise,
             const keel::c64 aSv    = aSc   ? readCxSc(mulA) : keel::c64{};
             const keel::c64 bSv    = bSc   ? readCxSc(mulB) : keel::c64{};
             const keel::c64 *accCx = (!accSc && acc.type() == ValueType::COMPLEX) ? acc.complexData()    : nullptr;
-            const keel::f64 *accRe = (!accSc && !acc.isComplex())                 ? acc.doubleDataFast() : nullptr;
+            const keel::f64 *accRe = (!accSc && !acc.isComplex())                 ? vm::doubleDataFast(acc) : nullptr;
             const keel::c64 *aCx   = (!aSc   && mulA.type() == ValueType::COMPLEX)? mulA.complexData()   : nullptr;
-            const keel::f64 *aRe   = (!aSc   && !mulA.isComplex())                ? mulA.doubleDataFast(): nullptr;
+            const keel::f64 *aRe   = (!aSc   && !mulA.isComplex())                ? vm::doubleDataFast(mulA): nullptr;
             const keel::c64 *bCx   = (!bSc   && mulB.type() == ValueType::COMPLEX)? mulB.complexData()   : nullptr;
-            const keel::f64 *bRe   = (!bSc   && !mulB.isComplex())                ? mulB.doubleDataFast(): nullptr;
+            const keel::f64 *bRe   = (!bSc   && !mulB.isComplex())                ? vm::doubleDataFast(mulB): nullptr;
 
             Value outVal = allocOrReuseLikeTyped(dst, *shape, ValueType::COMPLEX, mr);
             const bool anyImag = keel::vmath::fused_fma_mixed_cx<keel::c64>(

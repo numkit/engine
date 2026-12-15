@@ -196,9 +196,9 @@ bool VM::tryExecTiledSliceLoop(const BytecodeChunk &chunk,
             if (plan.writtenInBody[r]) {
                 // Keep a snapshot ref if R[r] will be detached/reused for post-loop output
                 savedPreloadVals.push_back(R[r]);
-                preloadVecPtrs[vs] = savedPreloadVals.back().doubleDataFast();
+                preloadVecPtrs[vs] = vm::doubleDataFast(savedPreloadVals.back());
             } else {
-                preloadVecPtrs[vs] = R[r].doubleDataFast();
+                preloadVecPtrs[vs] = vm::doubleDataFast(R[r]);
             }
         }
     }
@@ -207,10 +207,10 @@ bool VM::tryExecTiledSliceLoop(const BytecodeChunk &chunk,
     keel::f64 *matMutPtrs[kMaxMats] = {};
     for (keel::usize m = 0; m < numMats; ++m) {
         if (plan.matWritten[m]) {
-            matMutPtrs[m] = R[plan.matRegs[m]].doubleDataMutFast();
+            matMutPtrs[m] = vm::doubleDataMutFast(R[plan.matRegs[m]]);
             matConstPtrs[m] = matMutPtrs[m];
         } else {
-            matConstPtrs[m] = R[plan.matRegs[m]].doubleDataFast();
+            matConstPtrs[m] = vm::doubleDataFast(R[plan.matRegs[m]]);
         }
     }
 
@@ -220,14 +220,14 @@ bool VM::tryExecTiledSliceLoop(const BytecodeChunk &chunk,
     for (keel::usize vs = 0; vs < numVecSlots; ++vs) {
         const keel::u16 r = plan.vecSlotRegs[vs];
         if (plan.writtenInBody[r]) {
-            if (R[r].isHeapDouble() && R[r].heapRefCount() == 1
-                && R[r].heapDims().ndim() == 2
-                && R[r].heapDims().rows() == vecOutRows
-                && R[r].heapDims().cols() == vecOutCols) {
-                outVecPtrs[vs] = R[r].doubleDataMutFast();
+            if (vm::isHeapDouble(R[r]) && vm::heapRefCount(R[r]) == 1
+                && vm::heapDims(R[r]).ndim() == 2
+                && vm::heapDims(R[r]).rows() == vecOutRows
+                && vm::heapDims(R[r]).cols() == vecOutCols) {
+                outVecPtrs[vs] = vm::doubleDataMutFast(R[r]);
             } else {
                 R[r] = Value::matrixUninit(vecOutRows, vecOutCols, ValueType::DOUBLE, engine_.mr_);
-                outVecPtrs[vs] = R[r].doubleDataMutFast();
+                outVecPtrs[vs] = vm::doubleDataMutFast(R[r]);
             }
         }
     }
@@ -587,10 +587,10 @@ bool VM::tryExecTiledSliceLoop(const BytecodeChunk &chunk,
     }
 
     // Commit final post-loop scalar registers (including loop var `vReg`)
-    R[vReg].setScalarFast(plan.finalScalars[vReg]);
+    vm::setScalarFast(R[vReg], plan.finalScalars[vReg]);
     for (keel::usize r = 0; r < chunk.numRegisters; ++r) {
         if (plan.kind[r] == RegKind::Scalar && plan.writtenInBody[r])
-            R[r].setScalarFast(plan.finalScalars[r]);
+            vm::setScalarFast(R[r], plan.finalScalars[r]);
     }
 
     return true;

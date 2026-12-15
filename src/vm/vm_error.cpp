@@ -94,7 +94,7 @@ bool VM::dispatchTryCatch(const char *msg, const char *identifier)
         forStack_.resize(keel::min(forStack_.size(), f.forStackBase));
         // Cleanup registers
         for (keel::u32 i = 0; i < f.nregs; ++i)
-            if (!f.R[i].isDoubleScalar() && !f.R[i].isEmpty())
+            if (!vm::isDoubleScalar(f.R[i]) && !f.R[i].isEmpty())
                 f.R[i] = Value();
         regStackTop_ = f.regBase;
         frames_.pop_back();

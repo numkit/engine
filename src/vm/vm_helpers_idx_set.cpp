@@ -67,8 +67,8 @@ bool VM::execIndexSet1DSlow(const Instruction &I, Value *R,
                          R[I.a].objectClassNameRef())
                 .c_str());
 
-    if (ix.isDoubleScalar()) {
-        keel::usize i = Value::checkedScalarIndex(ix.scalarVal());
+    if (vm::isDoubleScalar(ix)) {
+        keel::usize i = Value::checkedScalarIndex(vm::scalarVal(ix));
         Value &dst = R[I.a];
         const Value &rhs = R[I.c];
         if (rhs.isStruct() && (dst.isUnset() || dst.isEmpty() || dst.isStruct())) {
@@ -79,10 +79,10 @@ bool VM::execIndexSet1DSlow(const Instruction &I, Value *R,
                 dst.setField(i, name, rhs.field(name));
             return false;
         }
-        if ((rhs.isDoubleScalar() || (rhs.isScalar() && rhs.isNumeric() && !rhs.isComplex()))
+        if ((vm::isDoubleScalar(rhs) || (rhs.isScalar() && rhs.isNumeric() && !rhs.isComplex()))
             && i == dst.numel()
-            && dst.heapRefCount() == 1
-            && (dst.isEmpty() || (dst.isHeapDouble() && dst.dims().rows() == 1))) {
+            && vm::heapRefCount(dst) == 1
+            && (dst.isEmpty() || (vm::isHeapDouble(dst) && dst.dims().rows() == 1))) {
             dst.appendScalar(rhs.toScalar(), engine_.mr_);
             return false;
         }
@@ -101,8 +101,8 @@ bool VM::execIndexSet1DSlow(const Instruction &I, Value *R,
         const bool sameCount = (rhs.numel() == n);
 
         if (sameCount
-            && dst.hasHeap() && rhs.hasHeap()
-            && dst.heapRefCount() == 1 && rhs.heapRefCount() == 1
+            && vm::hasHeap(dst) && vm::hasHeap(rhs)
+            && vm::heapRefCount(dst) == 1 && vm::heapRefCount(rhs) == 1
             && dst.type() == rhs.type()
             && (dst.type() == ValueType::DOUBLE || dst.type() == ValueType::COMPLEX
                 || dst.type() == ValueType::COMPLEX_SINGLE
@@ -112,7 +112,7 @@ bool VM::execIndexSet1DSlow(const Instruction &I, Value *R,
                 || dst.type() == ValueType::INT32 || dst.type() == ValueType::INT64
                 || dst.type() == ValueType::UINT8 || dst.type() == ValueType::UINT16
                 || dst.type() == ValueType::UINT32 || dst.type() == ValueType::UINT64)) {
-            dst.swapHeapBufferUnchecked(rhs);
+            vm::swapHeapBufferUnchecked(dst, rhs);
             return false;
         }
         dst.indexSet(nullptr, n, rhs);

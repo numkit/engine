@@ -20,6 +20,7 @@
 #include <numkit/core/engine.hpp>
 #include <numkit/value/index.hpp>
 #include <numkit/value/shape_ops.hpp>
+#include <numkit/value/text_format.hpp>
 #include "engine/engine_internal.hpp"
 #include "vm/vm_internal.hpp"
 
@@ -103,11 +104,11 @@ void VM::execIndirectIndexSpan(const Value &mv, keel::u16 dstReg, const Value *A
             } else {
                 R[dstReg] = numkit::narrowComplex(mv.reshape(mv.numel(), 1, engine_.mr_), engine_.mr_);
             }
-        } else if (mv.isScalar() && ix.isDoubleScalar()) {
-            checkedIndex(ix.scalarVal(), 1);
+        } else if (mv.isScalar() && vm::isDoubleScalar(ix)) {
+            checkedIndex(vm::scalarVal(ix), 1);
             R[dstReg] = mv;
-        } else if (ix.isDoubleScalar()) {
-            keel::usize i = checkedIndex(ix.scalarVal(), mv.numel());
+        } else if (vm::isDoubleScalar(ix)) {
+            keel::usize i = checkedIndex(vm::scalarVal(ix), mv.numel());
             R[dstReg] = mv.elemAt(i, engine_.mr_);
         } else if (ix.isLogical()) {
             R[dstReg] = mv.logicalIndex(ix.logicalData(), ix.numel(), engine_.mr_);
@@ -188,7 +189,7 @@ void VM::execDisplay(const Instruction &I, Value *R, const BytecodeChunk &chunk)
             if (elem.isObject())
                 engine_.displayObject(name, elem);
             else
-                engine_.outputText(elem.formatDisplay(name, engine_.displayFormat()));
+                engine_.outputText(formatDisplay(elem, name, engine_.displayFormat()));
         }
         return;
     }
@@ -196,7 +197,7 @@ void VM::execDisplay(const Instruction &I, Value *R, const BytecodeChunk &chunk)
         engine_.displayObject(name, R[I.a]); // honours class disp/display override
         return;
     }
-    engine_.outputText(R[I.a].formatDisplay(name, engine_.displayFormat()));
+    engine_.outputText(formatDisplay(R[I.a], name, engine_.displayFormat()));
 }
 
 void VM::execWho(const Instruction &I, Value *R, const BytecodeChunk &chunk)

@@ -327,7 +327,7 @@ void VM::popCallFrame(Value retVal)
 
     // Cleanup: release heap objects in frame
     for (keel::u32 i = 0; i < frame.nregs; ++i) {
-        if (!frame.R[i].isDoubleScalar() && !frame.R[i].isEmpty())
+        if (!vm::isDoubleScalar(frame.R[i]) && !frame.R[i].isEmpty())
             frame.R[i] = Value();
     }
 
@@ -414,28 +414,28 @@ void VM::forSetVar(Value &varReg, const ForState &fs)
         // start/stop bounds are validated at FOR_INIT_RANGE time, so
         // here we just emit the value with no allocation.
         const keel::f64 v = fs.lazyStart + keel::as<keel::f64>(fs.index) * fs.lazyStep;
-        if (varReg.isDoubleScalar())
-            varReg.setScalarFast(v);
+        if (vm::isDoubleScalar(varReg))
+            vm::setScalarFast(varReg, v);
         else
-            varReg.setScalarVal(v);
+            vm::setScalarVal(varReg, v);
         return;
     }
     if (fs.rows == 0) {
         // Scalar range — only one iteration, use safe path
-        if (varReg.isDoubleScalar())
-            varReg.setScalarFast(fs.range.scalarVal());
+        if (vm::isDoubleScalar(varReg))
+            vm::setScalarFast(varReg, vm::scalarVal(fs.range));
         else
-            varReg.setScalarVal(fs.range.scalarVal());
+            vm::setScalarVal(varReg, vm::scalarVal(fs.range));
         return;
     }
 
     // Fast double row-vector / matrix path
     if (fs.rangeType == ValueType::DOUBLE && fs.data != nullptr) {
         if (fs.rows == 1) {
-            if (varReg.isDoubleScalar())
-                varReg.setScalarFast(fs.data[fs.index]);
+            if (vm::isDoubleScalar(varReg))
+                vm::setScalarFast(varReg, fs.data[fs.index]);
             else
-                varReg.setScalarVal(fs.data[fs.index]);
+                vm::setScalarVal(varReg, fs.data[fs.index]);
             return;
         }
         keel::usize rows = fs.rows;
