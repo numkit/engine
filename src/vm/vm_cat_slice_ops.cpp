@@ -19,6 +19,8 @@
 #include <numkit/value/error.hpp>
 #include <numkit/core/engine.hpp>
 #include <numkit/value/index.hpp>
+#include <numkit/value/subscripts.hpp>
+#include <numkit/value/tensor_ops.hpp>
 #include <keel/vmath.h>
 
 #include "vm/vm_internal.hpp"
@@ -53,7 +55,7 @@ void VM::execCatOp(const Instruction &I, Value *R, const BytecodeChunk &chunk)
                     }
                 }
                 if (!handled)
-                    R[I.a] = Value::horzcat(&R[I.b], I.c, engine_.mr_);
+                    R[I.a] = horzcat(keel::ArrayRef<Value>(&R[I.b], I.c), engine_.mr_);
                 break;
             }
             case OpCode::HORZCAT_APPEND: {
@@ -67,7 +69,7 @@ void VM::execCatOp(const Instruction &I, Value *R, const BytecodeChunk &chunk)
                     && vm::heapRefCount(dst) == 1
                     && (dst.isEmpty()
                         || (vm::isHeapDouble(dst) && dst.dims().rows() == 1))) {
-                    dst.appendScalar(val.toScalar(), engine_.mr_);
+                    appendScalar(dst, val.toScalar(), engine_.mr_);
                     break;
                 }
                 Value elems[2] = { dst, val };
@@ -86,7 +88,7 @@ void VM::execCatOp(const Instruction &I, Value *R, const BytecodeChunk &chunk)
                         }
                     }
                 }
-                R[I.a] = Value::horzcat(elems, 2, engine_.mr_);
+                R[I.a] = horzcat(keel::ArrayRef<Value>(elems, 2), engine_.mr_);
                 break;
             }
             case OpCode::VERTCAT: {
@@ -113,7 +115,7 @@ void VM::execCatOp(const Instruction &I, Value *R, const BytecodeChunk &chunk)
                     }
                 }
                 if (!handled)
-                    R[I.a] = Value::vertcat(&R[I.b], I.c, engine_.mr_);
+                    R[I.a] = vertcat(keel::ArrayRef<Value>(&R[I.b], I.c), engine_.mr_);
                 break;
             }
             case OpCode::VERTCAT_APPEND: {
@@ -127,7 +129,7 @@ void VM::execCatOp(const Instruction &I, Value *R, const BytecodeChunk &chunk)
                     && vm::heapRefCount(dst) == 1
                     && (dst.isEmpty()
                         || (vm::isHeapDouble(dst) && dst.dims().cols() == 1))) {
-                    dst.appendScalarCol(val.toScalar(), engine_.mr_);
+                    appendScalarCol(dst, val.toScalar(), engine_.mr_);
                     break;
                 }
                 Value elems[2] = { dst, val };
@@ -146,7 +148,7 @@ void VM::execCatOp(const Instruction &I, Value *R, const BytecodeChunk &chunk)
                         }
                     }
                 }
-                R[I.a] = Value::vertcat(elems, 2, engine_.mr_);
+                R[I.a] = vertcat(keel::ArrayRef<Value>(elems, 2), engine_.mr_);
                 break;
             }
             case OpCode::HORZCAT_APPEND_CSL: {
@@ -200,7 +202,7 @@ void VM::execCatOp(const Instruction &I, Value *R, const BytecodeChunk &chunk)
                 else if (elems.size() == 1)
                     dst = keel::move(elems[0]);
                 else
-                    dst = Value::horzcat(elems.data(), elems.size(), engine_.mr_);
+                    dst = horzcat(keel::ArrayRef<Value>(elems.data(), elems.size()), engine_.mr_);
                 break;
             }
             case OpCode::HORZCAT_APPEND_FLATTEN: {
@@ -223,7 +225,7 @@ void VM::execCatOp(const Instruction &I, Value *R, const BytecodeChunk &chunk)
                 else if (elems.size() == 1)
                     dst = keel::move(elems[0]);
                 else
-                    dst = Value::horzcat(elems.data(), elems.size(), engine_.mr_);
+                    dst = horzcat(keel::ArrayRef<Value>(elems.data(), elems.size()), engine_.mr_);
                 break;
             }
 

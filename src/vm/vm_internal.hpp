@@ -13,6 +13,7 @@
 #include <numkit/value/index.hpp>
 #include <numkit/value/value.hpp>
 #include <numkit/value/vm_fast.hpp>
+#include <numkit/value/subscripts.hpp>
 
 
 namespace numkit {
@@ -52,7 +53,7 @@ struct ResolvedSubscript {
             return r;
         }
         if (vm::isDoubleScalar(idx)) {
-            keel::usize ii = Value::checkedScalarIndex(vm::scalarVal(idx));
+            keel::usize ii = checkedScalarIndex(vm::scalarVal(idx));
             if (ii >= dimSize)
                 throw numkit::Error("Index exceeds array dimensions");
             r.single = ii;
@@ -60,7 +61,7 @@ struct ResolvedSubscript {
             r.count = 1;
             return r;
         }
-        r.vec = Value::resolveIndices(idx, dimSize, alloc);
+        r.vec = resolveIndices(idx, dimSize, alloc);
         r.count = r.vec.size();
         return r;
     }
@@ -73,12 +74,12 @@ struct ResolvedSubscript {
             return r;
         }
         if (vm::isDoubleScalar(idx)) {
-            r.single = Value::checkedScalarIndex(vm::scalarVal(idx));
+            r.single = checkedScalarIndex(vm::scalarVal(idx));
             r.isSingle = true;
             r.count = 1;
             return r;
         }
-        r.vec = Value::resolveIndicesUnchecked(idx, alloc);
+        r.vec = resolveIndicesUnchecked(idx, alloc);
         r.count = r.vec.size();
         return r;
     }
@@ -93,7 +94,7 @@ inline keel::usize checkedIndex(keel::f64 idx, keel::usize numel)
         throw numkit::Error(
             keel::format("Index {} exceeds array size {}", i + 1, numel).c_str());
     }
-    keel::discard(Value::checkedScalarIndex(idx));
+    keel::discard(checkedScalarIndex(idx));
     return 0;
 }
 

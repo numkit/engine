@@ -8,6 +8,7 @@
 #include <numkit/value/error.hpp>
 #include <numkit/core/engine.hpp>
 #include <numkit/value/index.hpp>
+#include <numkit/value/subscripts.hpp>
 #include "vm/vm_internal.hpp"
 
 namespace numkit {
@@ -451,11 +452,11 @@ void VM::forSetVar(Value &varReg, const ForState &fs)
     // Unified path for all other ValueTypes (SINGLE, INT8..UINT64, COMPLEX,
     // LOGICAL, CHAR, CELL, STRING, STRUCT, OBJECT) and N-D arrays.
     if (fs.rows == 1) {
-        varReg = fs.range.elemAt(fs.index, engine_.mr_);
+        varReg = elemAt(fs.range, fs.index, engine_.mr_);
         return;
     }
     keel::usize colIdx = fs.index;
-    varReg = fs.range.indexGet2D(nullptr, fs.rows, &colIdx, 1, engine_.mr_);
+    varReg = indexGet2D(fs.range, nullptr, fs.rows, &colIdx, 1, engine_.mr_);
 }
 
 } // namespace numkit

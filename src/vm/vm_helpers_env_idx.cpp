@@ -21,6 +21,8 @@
 #include <numkit/value/index.hpp>
 #include <numkit/value/shape_ops.hpp>
 #include <numkit/value/text_format.hpp>
+#include <numkit/value/subscripts.hpp>
+#include <numkit/value/tensor_ops.hpp>
 #include "engine/engine_internal.hpp"
 #include "vm/vm_internal.hpp"
 
@@ -86,8 +88,8 @@ void VM::execIndirectIndexSpan(const Value &mv, keel::u16 dstReg, const Value *A
                     col.cellAt(i) = mv.cellAt(i);
                 R[dstReg] = keel::move(col);
             } else {
-                auto indices = Value::resolveIndices(ix, mv.numel());
-                R[dstReg] = mv.indexGet(indices.data(), indices.size(), engine_.mr_);
+                auto indices = resolveIndices(ix, mv.numel());
+                R[dstReg] = indexGet(mv, indices.data(), indices.size(), engine_.mr_);
             }
         } else if (ix.isChar() && ix.numel() == 1 && ix.charData()[0] == ':') {
             // BUG #14: scalar(:) on a tag-stored value (e.g. `true(:)`,
@@ -102,24 +104,24 @@ void VM::execIndirectIndexSpan(const Value &mv, keel::u16 dstReg, const Value *A
             } else if (mv.numel() == 0) {
                 R[dstReg] = Value::matrix(0, 1, mv.type(), engine_.mr_);
             } else {
-                R[dstReg] = numkit::narrowComplex(mv.reshape(mv.numel(), 1, engine_.mr_), engine_.mr_);
+                R[dstReg] = numkit::narrowComplex(reshape2D(mv, mv.numel(), 1, engine_.mr_), engine_.mr_);
             }
         } else if (mv.isScalar() && vm::isDoubleScalar(ix)) {
             checkedIndex(vm::scalarVal(ix), 1);
             R[dstReg] = mv;
         } else if (vm::isDoubleScalar(ix)) {
             keel::usize i = checkedIndex(vm::scalarVal(ix), mv.numel());
-            R[dstReg] = mv.elemAt(i, engine_.mr_);
+            R[dstReg] = elemAt(mv, i, engine_.mr_);
         } else if (ix.isLogical()) {
-            R[dstReg] = mv.logicalIndex(ix.logicalData(), ix.numel(), engine_.mr_);
+            R[dstReg] = logicalIndex(mv, ix.logicalData(), ix.numel(), engine_.mr_);
         } else {
             // General index vector — resolveIndices handles all numeric/char
             // index types (int*, single, char codes) and validates
             // positivity/integrality/bounds, matching the INDEX_GET opcode.
             // (Raw doubleData() threw "Not a double array" on e.g. A(int32(2))
             // and silently truncated fractional indices.)
-            auto indices = Value::resolveIndices(ix, mv.numel());
-            Value res = mv.indexGet(indices.data(), indices.size(), engine_.mr_);
+            auto indices = resolveIndices(ix, mv.numel());
+            Value res = indexGet(mv, indices.data(), indices.size(), engine_.mr_);
             const bool mvIsNonScalarVec = !mv.dims().is3D() && mv.dims().ndim() == 2
                 && ((mv.dims().rows() == 1 && mv.dims().cols() > 1)
                     || (mv.dims().cols() == 1 && mv.dims().rows() > 1));
@@ -127,7 +129,7 @@ void VM::execIndirectIndexSpan(const Value &mv, keel::u16 dstReg, const Value *A
                 && (ix.dims().rows() == 1 || ix.dims().cols() == 1);
             if (indices.size() > 1 && (!mvIsNonScalarVec || !ixIsVec)) {
                 if (res.dims().rows() != ix.dims().rows() || res.dims().cols() != ix.dims().cols())
-                    res = res.reshape(ix.dims().rows(), ix.dims().cols(), engine_.mr_);
+                    res = reshape2D(res, ix.dims().rows(), ix.dims().cols(), engine_.mr_);
             }
             R[dstReg] = keel::move(res);
         }
@@ -139,7 +141,7 @@ void VM::execIndirectIndexSpan(const Value &mv, keel::u16 dstReg, const Value *A
             ? (mv.dims().rows() > 0 ? mv.dims().numel() / mv.dims().rows() : mv.dims().cols())
             : mv.dims().cols();
         auto colIds = ResolvedSubscript::resolve(ci, colDim);
-        R[dstReg] = mv.indexGet2D(rowIds.data(), rowIds.count,
+        R[dstReg] = indexGet2D(mv, rowIds.data(), rowIds.count,
                                colIds.data(), colIds.count,
                                engine_.mr_);
     } else if (na == 3) {
@@ -152,7 +154,7 @@ void VM::execIndirectIndexSpan(const Value &mv, keel::u16 dstReg, const Value *A
             auto rowIds = ResolvedSubscript::resolve(AB[0], mv.dims().rows());
             auto colIds = ResolvedSubscript::resolve(AB[1], mv.dims().cols());
             auto pageIds = ResolvedSubscript::resolve(AB[2], mv.dims().pages());
-            R[dstReg] = mv.indexGet3D(rowIds.data(), rowIds.count,
+            R[dstReg] = indexGet3D(mv, rowIds.data(), rowIds.count,
                                    colIds.data(), colIds.count,
                                    pageIds.data(), pageIds.count,
                                    engine_.mr_);
@@ -168,11 +170,11 @@ void VM::execIndirectIndexSpan(const Value &mv, keel::u16 dstReg, const Value *A
         idxCounts.resize(nd);
         for (keel::i32 i = 0; i < nd; ++i) {
             const keel::usize lim = (i < mv.dims().ndim()) ? mv.dims().dim(i) : 1;
-            idxLists[i] = Value::resolveIndices(AB[i], lim);
+            idxLists[i] = resolveIndices(AB[i], lim);
             idxPtrs[i] = idxLists[i].data();
             idxCounts[i] = idxLists[i].size();
         }
-        R[dstReg] = mv.indexGetND(idxPtrs.data(), idxCounts.data(), nd, engine_.mr_);
+        R[dstReg] = indexGetND(mv, idxPtrs.data(), idxCounts.data(), nd, engine_.mr_);
     }
 }
 

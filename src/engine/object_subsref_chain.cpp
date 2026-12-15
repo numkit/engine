@@ -8,6 +8,8 @@
 #include <numkit/core/engine.hpp>
 #include <numkit/value/error.hpp>
 #include <numkit/value/index.hpp>
+#include <numkit/value/subscripts.hpp>
+#include <numkit/value/tensor_ops.hpp>
 #include "engine/engine_internal.hpp"
 #include "vm/vm.hpp"
 
@@ -28,8 +30,8 @@ keel::Array<keel::usize> resolveSubsForDim(const Value &sub, keel::usize dimLen,
         keel::iota(out.begin(), out.end(), keel::usize{0});
         return out;
     }
-    return uncheckedGrow ? Value::resolveIndicesUnchecked(sub)
-                         : Value::resolveIndices(sub, dimLen);
+    return uncheckedGrow ? resolveIndicesUnchecked(sub)
+                         : resolveIndices(sub, dimLen);
 }
 
 Value getStructSubField(const Value &S, keel::usize k, keel::StringRef fname)
@@ -162,7 +164,7 @@ Value builtinSubsrefOne(const Value &cur, keel::StringRef kind, const Value &sub
         }
         keel::usize lin = 0, stride = 1;
         for (keel::usize i = 0; i < nd; ++i) {
-            const keel::usize si = Value::checkedScalarIndex(subCell.cellAt(i).toScalar());
+            const keel::usize si = checkedScalarIndex(subCell.cellAt(i).toScalar());
             lin += si * stride;
             stride *= cur.dims().dim(keel::as<keel::i32>(i));
         }
@@ -184,32 +186,32 @@ Value builtinSubsrefOne(const Value &cur, keel::StringRef kind, const Value &sub
                         col.cellAt(i) = cur.cellAt(i);
                     return col;
                 }
-                return cur.reshapeDims(Dims(cur.numel(), 1u), mr);
+                return reshapeDims(cur, Dims(cur.numel(), 1u), mr);
             }
             if (cur.isObject()) {
-                auto idxs = Value::resolveIndices(subCell.cellAt(0), cur.objectCount());
+                auto idxs = resolveIndices(subCell.cellAt(0), cur.objectCount());
                 return cur.objectSubArray(idxs.as_ref(), mr);
             }
             if (cur.isCell()) {
-                auto idxs = Value::resolveIndices(subCell.cellAt(0), cur.numel());
+                auto idxs = resolveIndices(subCell.cellAt(0), cur.numel());
                 Value out = Value::cell(idxs.size() > 0 ? 1u : 0u, idxs.size(), mr);
                 for (keel::usize i = 0; i < idxs.size(); ++i)
                     out.cellAt(i) = cur.cellAt(idxs[i]);
                 return out;
             }
-            auto idxs = Value::resolveIndices(subCell.cellAt(0), cur.numel());
-            Value r = cur.indexGet(idxs.data(), idxs.size(), mr);
+            auto idxs = resolveIndices(subCell.cellAt(0), cur.numel());
+            Value r = indexGet(cur, idxs.data(), idxs.size(), mr);
             const Dims &subD = subCell.cellAt(0).dims();
             if (!subCell.cellAt(0).isLogical() && cur.dims().isVector() && subD.isVector()
                 && idxs.size() > 1u && cur.dims().rows() > 1u && subD.cols() > 1u) {
-                r = r.reshapeDims(Dims(idxs.size(), 1u), mr);
+                r = reshapeDims(r, Dims(idxs.size(), 1u), mr);
             }
             return r;
         }
         if (nd == 2u) {
             auto rids = resolveSubsForDim(subCell.cellAt(0), cur.dims().rows(), false);
             auto cids = resolveSubsForDim(subCell.cellAt(1), cur.dims().cols(), false);
-            return cur.indexGet2D(rids.data(), rids.size(), cids.data(), cids.size(), mr);
+            return indexGet2D(cur, rids.data(), rids.size(), cids.data(), cids.size(), mr);
         }
         keel::Array<keel::Array<keel::usize>> lists(nd);
         keel::Array<const keel::usize *> ptrs(nd);
@@ -222,7 +224,7 @@ Value builtinSubsrefOne(const Value &cur, keel::StringRef kind, const Value &sub
             ptrs[i] = lists[i].data();
             counts[i] = lists[i].size();
         }
-        return cur.indexGetND(ptrs.data(), counts.data(), keel::as<keel::i32>(nd), mr);
+        return indexGetND(cur, ptrs.data(), counts.data(), keel::as<keel::i32>(nd), mr);
     }
 
     throw numkit::Error("Invalid subscript type (expected '.', '()', or '{}').");
@@ -295,7 +297,7 @@ Value builtinSubsasgnOne(Value cur, keel::StringRef kind, const Value &subsVal,
         if (nd == 1u) {
             const Value &idx = subCell.cellAt(0);
             if (!idx.isLogical() && !isColonStr(idx) && idx.isScalar()) {
-                const keel::usize i = Value::checkedScalarIndex(idx.toScalar());
+                const keel::usize i = checkedScalarIndex(idx.toScalar());
                 if (i >= cur.numel())
                     cur.growCellTo(&i, 1, mr);
                 cur.cellAt(i) = rhsVal.isCsl() ? rhsVal.cslAt(0u) : rhsVal;
@@ -305,7 +307,7 @@ Value builtinSubsasgnOne(Value cur, keel::StringRef kind, const Value &subsVal,
                 keel::usize maxLen = cur.numel();
                 keel::ArenaTemp scratch = keel::get_scratch(mr);
                 for (keel::f64 raw : idx.viewDouble(scratch)) {
-                    const keel::usize pos = Value::checkedScalarIndex(raw);
+                    const keel::usize pos = checkedScalarIndex(raw);
                     if (pos + 1u > maxLen)
                         maxLen = pos + 1u;
                 }
@@ -314,7 +316,7 @@ Value builtinSubsasgnOne(Value cur, keel::StringRef kind, const Value &subsVal,
                     cur.growCellTo(&last, 1, mr);
                 }
             }
-            auto ids = Value::resolveIndices(idx, cur.numel());
+            auto ids = resolveIndices(idx, cur.numel());
             if (rhsVal.isCsl()) {
                 if (rhsVal.cslCount() != ids.size())
                     throw numkit::Error("Number of items on left and right sides differ.");
@@ -327,8 +329,8 @@ Value builtinSubsasgnOne(Value cur, keel::StringRef kind, const Value &subsVal,
             return cur;
         }
         if (nd == 2u) {
-            const keel::usize r = Value::checkedScalarIndex(subCell.cellAt(0).toScalar());
-            const keel::usize c = Value::checkedScalarIndex(subCell.cellAt(1).toScalar());
+            const keel::usize r = checkedScalarIndex(subCell.cellAt(0).toScalar());
+            const keel::usize c = checkedScalarIndex(subCell.cellAt(1).toScalar());
             const keel::usize nr = cur.dims().rows(), nc = cur.dims().cols();
             if (r + 1u > nr || c + 1u > nc) {
                 const keel::usize newR = keel::max(nr, r + 1u), newC = keel::max(nc, c + 1u);
@@ -343,7 +345,7 @@ Value builtinSubsasgnOne(Value cur, keel::StringRef kind, const Value &subsVal,
         }
         keel::Array<keel::usize> coords(nd);
         for (keel::usize i = 0; i < nd; ++i)
-            coords[i] = Value::checkedScalarIndex(subCell.cellAt(i).toScalar());
+            coords[i] = checkedScalarIndex(subCell.cellAt(i).toScalar());
         const keel::usize lin = cur.growCellTo(coords.data(), keel::as<keel::i32>(nd), mr);
         cur.cellAt(lin) = rhsVal.isCsl() ? rhsVal.cslAt(0u) : rhsVal;
         return cur;
@@ -367,16 +369,16 @@ Value builtinSubsasgnOne(Value cur, keel::StringRef kind, const Value &subsVal,
         if (nd == 1u) {
             if (isColonStr(subCell.cellAt(0))) {
                 const keel::usize n = cur.numel();
-                cur.indexSet(nullptr, n, rhsVal);
+                indexSet(cur, nullptr, n, rhsVal);
             } else {
-                cur.indexSet1D(subCell.cellAt(0), rhsVal, mr);
+                indexSet1D(cur, subCell.cellAt(0), rhsVal, mr);
             }
             return cur;
         }
         if (nd == 2u) {
             auto rids = resolveSubsForDim(subCell.cellAt(0), cur.dims().rows(), true);
             auto cids = resolveSubsForDim(subCell.cellAt(1), cur.dims().cols(), true);
-            cur.indexSet2D(rids.data(), rids.size(), cids.data(), cids.size(), rhsVal);
+            indexSet2D(cur, rids.data(), rids.size(), cids.data(), cids.size(), rhsVal);
             return cur;
         }
         keel::Array<keel::Array<keel::usize>> lists(nd);
@@ -390,7 +392,7 @@ Value builtinSubsasgnOne(Value cur, keel::StringRef kind, const Value &subsVal,
             ptrs[i] = lists[i].data();
             counts[i] = lists[i].size();
         }
-        cur.indexSetND(ptrs.data(), counts.data(), keel::as<keel::i32>(nd), rhsVal);
+        indexSetND(cur, ptrs.data(), counts.data(), keel::as<keel::i32>(nd), rhsVal);
         return cur;
     }
 

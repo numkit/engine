@@ -16,6 +16,7 @@
 #include <numkit/value/error.hpp>
 #include <numkit/value/fn_handle.hpp>
 #include <numkit/value/value.hpp>
+#include <numkit/value/subscripts.hpp>
 #include "engine/callback_builtin.hpp"
 #include "engine/engine_internal.hpp"
 #include "lang/handlefn_helpers.hpp"
@@ -434,7 +435,7 @@ void rt_arrayfun(keel::ArrayRef<Value> args, keel::usize nargout,
     keel::Array<Value> callArgs(inputs.size());
     auto applyElem = [&](keel::usize i, keel::MutArrayRef<Value> ou) {
         for (keel::usize k = 0u; k < inputs.size(); ++k)
-            callArgs[k] = inputs[k]->elemAt(i, mr);
+            callArgs[k] = elemAt(*inputs[k], i, mr);
         auto r = hf::evalHandleWithErrorHandler(coreEngine(ctx), handle, errorHandler,
                                                 callArgs.as_ref(), i, nout, mr);
         for (keel::usize j = 0u; j < ou.size() && j < r.size(); ++j)

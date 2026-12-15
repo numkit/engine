@@ -11,6 +11,7 @@
 #include <numkit/value/error.hpp>
 #include <numkit/core/engine.hpp>
 #include <numkit/value/index.hpp>
+#include <numkit/value/subscripts.hpp>
 #include "vm/vm_internal.hpp"
 
 namespace numkit {
@@ -22,7 +23,7 @@ keel::usize parseStructCoords(const Value *regs, keel::i32 nargs, keel::usize *c
     if (nargs <= 0 || nargs > Dims::kMaxRank)
         throw numkit::Error("Struct index rank exceeds maximum supported rank");
     for (keel::i32 k = 0; k < nargs; ++k)
-        coords[k] = Value::checkedScalarIndex(regs[k].toScalar());
+        coords[k] = checkedScalarIndex(regs[k].toScalar());
     return 0;
 }
 
@@ -66,7 +67,7 @@ void VM::execStructAndUpvalOp(const Instruction &I, Value *R,
     case OpCode::STRUCT_ELEM_FIELD_SET: {
         // a=obj (struct or object array, in/out), b=idxReg, c=valReg, d=nameIdx
         const keel::String &fname = chunk.strings[I.d];
-        keel::usize idx = Value::checkedScalarIndex(R[I.b].toScalar());
+        keel::usize idx = checkedScalarIndex(R[I.b].toScalar());
         Value &obj = R[I.a];
         if (obj.isObject()) {
             engine_.objectElemPropSet(obj, idx, fname, R[I.c], currentCallEnv());
@@ -89,7 +90,7 @@ void VM::execStructAndUpvalOp(const Instruction &I, Value *R,
             break;
         }
         keel::usize linear = ensureStructLinearIndex(obj, coords, nargs, engine_.allocator());
-        R[I.a] = obj.elemAt(linear, engine_.mr_);  // 1x1 struct (empty if vacant)
+        R[I.a] = elemAt(obj, linear, engine_.mr_);  // 1x1 struct (empty if vacant)
         break;
     }
     case OpCode::STRUCT_ELEM_SET: {
@@ -135,12 +136,12 @@ void VM::execStructAndUpvalOp(const Instruction &I, Value *R,
             if (nargs > 0 && nargs <= Dims::kMaxRank) {
                 keel::usize linear = 0;
                 if (nargs == 1) {
-                    linear = Value::checkedScalarIndex(R[I.c].toScalar());
+                    linear = checkedScalarIndex(R[I.c].toScalar());
                 } else {
                     const auto &d = cell.dims();
                     keel::usize stride = 1;
                     for (keel::i32 k = 0; k < nargs; ++k) {
-                        keel::usize ck = Value::checkedScalarIndex(R[I.c + k].toScalar());
+                        keel::usize ck = checkedScalarIndex(R[I.c + k].toScalar());
                         linear += ck * stride;
                         stride *= d.dim(k);
                     }

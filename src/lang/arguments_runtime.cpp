@@ -10,6 +10,7 @@
 #include <numkit/value/argcheck.hpp>
 #include <numkit/value/error.hpp>
 #include <numkit/value/value.hpp>
+#include <numkit/value/tensor_ops.hpp>
 
 namespace numkit::lang {
 namespace {
@@ -118,7 +119,7 @@ Value checkAndReshapeSize(const Value &val, const Value &dimsCell,
             }
             if (d.rows() == 1u && d.ndims() == 2)
                 return val;
-            return val.reshape(1u, d.numel(), mr);
+            return reshape2D(val, 1u, d.numel(), mr);
         }
         if (c0 && !c1 && readFixedDim(dimsCell.cellAt(1u)) == 1u) {
             if (d.ndims() > 2 || (d.rows() > 1u && d.cols() > 1u)) {
@@ -128,7 +129,7 @@ Value checkAndReshapeSize(const Value &val, const Value &dimsCell,
             }
             if (d.cols() == 1u && d.ndims() == 2)
                 return val;
-            return val.reshape(d.numel(), 1u, mr);
+            return reshape2D(val, d.numel(), 1u, mr);
         }
     }
 

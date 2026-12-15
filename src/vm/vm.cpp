@@ -18,6 +18,7 @@
 #include <numkit/value/error.hpp>
 #include <numkit/core/engine.hpp>
 #include <numkit/value/index.hpp>
+#include <numkit/value/subscripts.hpp>
 
 #include "vm/vm_internal.hpp"
 
@@ -505,8 +506,8 @@ enter_frame:
                 if (vm::isDoubleScalar(R[I.c]) && vm::isDoubleScalar(R[I.e])
                     && vm::isHeapDouble(mv) && vm::heapDims(mv).ndim() <= 2) {
                     const auto &hd = vm::heapDims(mv);
-                    keel::usize r = Value::checkedScalarIndex(vm::scalarVal(R[I.c]));
-                    keel::usize c = Value::checkedScalarIndex(vm::scalarVal(R[I.e]));
+                    keel::usize r = checkedScalarIndex(vm::scalarVal(R[I.c]));
+                    keel::usize c = checkedScalarIndex(vm::scalarVal(R[I.e]));
                     if (r >= hd.rows() || c >= hd.cols())
                         throw numkit::Error("Index exceeds array dimensions");
                     vm::setScalarFast(R[I.a], vm::doubleDataFast(mv)[hd.sub2ind(r, c)]);

@@ -11,6 +11,7 @@
 #include <numkit/core/engine.hpp>
 #include <numkit/value/index.hpp>
 #include <numkit/value/shape_ops.hpp>
+#include <numkit/value/subscripts.hpp>
 #include "engine/engine_internal.hpp"
 #include "vm/vm_internal.hpp"
 
@@ -29,7 +30,7 @@ keel::Array<keel::usize> resolveStoreSubscript(const Value &s, keel::usize curDi
         keel::iota(out.begin(), out.end(), keel::usize{0});
         return out;
     }
-    return Value::resolveIndicesUnchecked(s);
+    return resolveIndicesUnchecked(s);
 }
 
 } // namespace
@@ -68,7 +69,7 @@ bool VM::execIndexSet1DSlow(const Instruction &I, Value *R,
                 .c_str());
 
     if (vm::isDoubleScalar(ix)) {
-        keel::usize i = Value::checkedScalarIndex(vm::scalarVal(ix));
+        keel::usize i = checkedScalarIndex(vm::scalarVal(ix));
         Value &dst = R[I.a];
         const Value &rhs = R[I.c];
         if (rhs.isStruct() && (dst.isUnset() || dst.isEmpty() || dst.isStruct())) {
@@ -83,14 +84,14 @@ bool VM::execIndexSet1DSlow(const Instruction &I, Value *R,
             && i == dst.numel()
             && vm::heapRefCount(dst) == 1
             && (dst.isEmpty() || (vm::isHeapDouble(dst) && dst.dims().rows() == 1))) {
-            dst.appendScalar(rhs.toScalar(), engine_.mr_);
+            appendScalar(dst, rhs.toScalar(), engine_.mr_);
             return false;
         }
         if ((dst.isUnset() || dst.isDeleted()) && rhs.isCell())
             dst = Value::cell(0, 0, engine_.mr_);
         if (rhs.isScalar() && (dst.isEmpty() || dst.isScalar() || i >= dst.numel()))
-            dst.ensureSize(i, engine_.mr_);
-        dst.elemSet(i, rhs);
+            ensureSize(dst, i, engine_.mr_);
+        elemSet(dst, i, rhs);
         return false;
     }
 
@@ -115,11 +116,11 @@ bool VM::execIndexSet1DSlow(const Instruction &I, Value *R,
             vm::swapHeapBufferUnchecked(dst, rhs);
             return false;
         }
-        dst.indexSet(nullptr, n, rhs);
+        indexSet(dst, nullptr, n, rhs);
         return false;
     }
 
-    R[I.a].indexSet1D(ix, R[I.c], engine_.mr_);
+    indexSet1D(R[I.a], ix, R[I.c], engine_.mr_);
     return false;
 }
 
@@ -199,7 +200,7 @@ bool VM::execIndexSet2DValues(keel::u16 dstReg, const Value &ri, const Value &ci
         if (val.isScalar() || val.numel() == targetCnt) {
             if ((R[dstReg].isUnset() || R[dstReg].isDeleted()) && val.isCell())
                 R[dstReg] = Value::cell(0, 0, engine_.mr_);
-            R[dstReg].resize(maxR, maxC, engine_.mr_);
+            resize2D(R[dstReg], maxR, maxC, engine_.mr_);
         }
     }
 
@@ -208,7 +209,7 @@ bool VM::execIndexSet2DValues(keel::u16 dstReg, const Value &ri, const Value &ci
         ? (finalRows > 0 ? R[dstReg].dims().numel() / finalRows : R[dstReg].dims().cols())
         : R[dstReg].dims().cols();
 
-    R[dstReg].indexSet2D(rowIds.data(),
+    indexSet2D(R[dstReg], rowIds.data(),
                          riIsColon ? finalRows : rowIds.count,
                          colIds.data(),
                          ciIsColon ? finalColDim : colIds.count, val);
@@ -291,10 +292,10 @@ bool VM::execIndexSetND(const Instruction &I, Value *R,
             || need3[2] > R[I.a].dims().pages()) {
             if ((R[I.a].isUnset() || R[I.a].isDeleted()) && val.isCell())
                 R[I.a] = Value::cell(0, 0, engine_.mr_);
-            R[I.a].resize3d(need3[0], need3[1], need3[2], engine_.mr_);
+            resize3D(R[I.a], need3[0], need3[1], need3[2], engine_.mr_);
         }
 
-        R[I.a].indexSet3D(rowIds.data(),
+        indexSet3D(R[I.a], rowIds.data(),
                           riColon ? R[I.a].dims().rows() : rowIds.count,
                           colIds.data(),
                           ciColon ? R[I.a].dims().cols() : colIds.count,
@@ -345,7 +346,7 @@ bool VM::execIndexSetND(const Instruction &I, Value *R,
     if (grow) {
         if ((R[I.a].isUnset() || R[I.a].isDeleted()) && val.isCell())
             R[I.a] = Value::cell(0, 0, engine_.mr_);
-        R[I.a].resizeND(need.data(), newNd, engine_.mr_);
+        resizeND(R[I.a], need.data(), newNd, engine_.mr_);
     }
 
     keel::SmallArray<const keel::usize *, 8> idxPtrs(ndu, engine_.mr_);
@@ -357,7 +358,7 @@ bool VM::execIndexSetND(const Instruction &I, Value *R,
         idxPtrs[keel::as<keel::usize>(i)] = s.data();
         idxCounts[keel::as<keel::usize>(i)] = s.isColon ? lim : s.count;
     }
-    R[I.a].indexSetND(idxPtrs.data(), idxCounts.data(), nd, val, engine_.mr_);
+    indexSetND(R[I.a], idxPtrs.data(), idxCounts.data(), nd, val, engine_.mr_);
     return false;
 }
 

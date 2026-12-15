@@ -19,6 +19,7 @@
 #include <numkit/value/error.hpp>
 #include <numkit/core/engine.hpp>
 #include <numkit/value/index.hpp>
+#include <numkit/value/subscripts.hpp>
 
 #include "engine/engine_internal.hpp"
 #include "vm/vm_internal.hpp"
@@ -92,10 +93,10 @@ bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Inst
                     return v.isUnset() ? Value::matrix(0, 0, ValueType::DOUBLE, engine_.mr_) : v;
                 };
                 if (vm::isDoubleScalar(sub)) {
-                    R[I.a] = readSlot(Value::checkedScalarIndex(vm::scalarVal(sub)));
+                    R[I.a] = readSlot(checkedScalarIndex(vm::scalarVal(sub)));
                     break;
                 }
-                auto ids = Value::resolveIndices(sub, cell.numel());
+                auto ids = resolveIndices(sub, cell.numel());
                 if (ids.size() == 1) {
                     R[I.a] = readSlot(ids[0]);
                 } else {
@@ -111,7 +112,7 @@ bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Inst
                 const keel::i32 nargs = I.e;
                 keel::usize coords[Dims::kMaxRank];
                 for (keel::i32 k = 0; k < nargs; ++k)
-                    coords[k] = Value::checkedScalarIndex(R[I.c + k].toScalar());
+                    coords[k] = checkedScalarIndex(R[I.c + k].toScalar());
                 keel::usize linear = cell.growCellTo(coords, nargs, engine_.allocator());
                 R[I.a] = cell.cellAt(linear);
                 break;
@@ -150,13 +151,13 @@ bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Inst
                     return v.isUnset() ? Value::matrix(0, 0, ValueType::DOUBLE, engine_.mr_) : v;
                 };
                 if (vm::isDoubleScalar(rsub) && vm::isDoubleScalar(csub)) {
-                    keel::usize r = Value::checkedScalarIndex(vm::scalarVal(rsub));
-                    keel::usize c = Value::checkedScalarIndex(vm::scalarVal(csub));
+                    keel::usize r = checkedScalarIndex(vm::scalarVal(rsub));
+                    keel::usize c = checkedScalarIndex(vm::scalarVal(csub));
                     R[I.a] = readSlot2D(cell.dims().sub2ind(r, c));
                     break;
                 }
-                auto rows = Value::resolveIndices(rsub, cell.dims().rows());
-                auto cols = Value::resolveIndices(csub, cell.dims().cols());
+                auto rows = resolveIndices(rsub, cell.dims().rows());
+                auto cols = resolveIndices(csub, cell.dims().cols());
                 if (rows.size() * cols.size() == 1) {
                     R[I.a] = readSlot2D(cell.dims().sub2ind(rows[0], cols[0]));
                 } else {
@@ -172,7 +173,7 @@ bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Inst
             case OpCode::CELL_GET_MULTI: {
                 if (!R[I.b].isCell())
                     throw numkit::Error("Cell indexing requires a cell array");
-                auto indices = Value::resolveIndices(R[I.c], R[I.b].numel());
+                auto indices = resolveIndices(R[I.c], R[I.b].numel());
                 keel::u16 outBase = I.a, nout = I.e;
                 for (keel::u16 i = 0; i < nout && i < indices.size(); ++i) {
                     const Value &v = R[I.b].cellAt(indices[i]);
@@ -184,8 +185,8 @@ bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Inst
                 if (!R[I.b].isCell())
                     throw numkit::Error("Cell indexing requires a cell array");
                 const Value &cell   = R[I.b];
-                auto         rowIdx = Value::resolveIndices(R[I.c], cell.dims().rows());
-                auto         colIdx = Value::resolveIndices(R[I.d], cell.dims().cols());
+                auto         rowIdx = resolveIndices(R[I.c], cell.dims().rows());
+                auto         colIdx = resolveIndices(R[I.d], cell.dims().cols());
                 keel::u16      outBase = I.a, nout = I.e;
                 keel::usize       k = 0;
                 for (keel::usize c : colIdx) {
@@ -230,7 +231,7 @@ bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Inst
                         keel::ArenaTemp scratch = keel::get_scratch(engine_.mr_);
                         const auto idxVals = R[I.b].viewDouble(scratch);
                         for (keel::f64 raw : idxVals) {
-                            keel::usize idx = Value::checkedScalarIndex(raw);
+                            keel::usize idx = checkedScalarIndex(raw);
                             if (idx + 1 > maxLen)
                                 maxLen = idx + 1;
                         }
@@ -239,7 +240,7 @@ bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Inst
                             R[I.a].growCellTo(&lastCoord, 1, engine_.mr_);
                         }
                     }
-                    auto indices = Value::resolveIndices(R[I.b], R[I.a].numel());
+                    auto indices = resolveIndices(R[I.b], R[I.a].numel());
                     if (R[I.c].isCsl()) {
                         if (R[I.c].cslCount() != indices.size())
                             throw numkit::Error("Unable to perform assignment because the number of items on the left and right sides differ");
@@ -251,7 +252,7 @@ bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Inst
                     }
                     break;
                 }
-                keel::usize i = Value::checkedScalarIndex(R[I.b].toScalar());
+                keel::usize i = checkedScalarIndex(R[I.b].toScalar());
                 if (i >= R[I.a].numel())
                     R[I.a].growCellTo(&i, 1, engine_.mr_);
                 const Value &rhs = R[I.c];
@@ -300,7 +301,7 @@ bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Inst
                     R[I.a] = Value::cell(0, 0);
                 if (!R[I.a].isCell())
                     throw numkit::Error("Cell indexing requires a cell array");
-                keel::usize r = Value::checkedScalarIndex(R[I.b].toScalar()), c = Value::checkedScalarIndex(R[I.c].toScalar());
+                keel::usize r = checkedScalarIndex(R[I.b].toScalar()), c = checkedScalarIndex(R[I.c].toScalar());
                 // Auto-grow if needed
                 keel::usize nr = R[I.a].dims().rows(), nc = R[I.a].dims().cols();
                 if (r + 1 > nr || c + 1 > nc) {
@@ -330,9 +331,9 @@ bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Inst
                     throw numkit::Error("Cell indexing requires a cell array");
                 keel::u16 base = I.c, ndims = I.e;
                 if (ndims == 3) {
-                    keel::usize r = Value::checkedScalarIndex(R[base].toScalar());
-                    keel::usize c = Value::checkedScalarIndex(R[base + 1].toScalar());
-                    keel::usize p = Value::checkedScalarIndex(R[base + 2].toScalar());
+                    keel::usize r = checkedScalarIndex(R[base].toScalar());
+                    keel::usize c = checkedScalarIndex(R[base + 1].toScalar());
+                    keel::usize p = checkedScalarIndex(R[base + 2].toScalar());
                     keel::usize idx = R[I.b].dims().sub2ind(r, c, p);
                     const Value &v = R[I.b].cellAt(idx);
                     R[I.a] = v.isUnset() ? Value::matrix(0, 0, ValueType::DOUBLE, engine_.mr_) : v;
@@ -342,7 +343,7 @@ bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Inst
                     const auto &d = R[I.b].dims();
                     keel::usize idx = 0, stride = 1;
                     for (keel::u16 i = 0; i < ndims; ++i) {
-                        keel::usize si = Value::checkedScalarIndex(R[base + i].toScalar());
+                        keel::usize si = checkedScalarIndex(R[base + i].toScalar());
                         idx += si * stride;
                         stride *= d.dim(i);
                     }
@@ -359,9 +360,9 @@ bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Inst
                     throw numkit::Error("Cell indexing requires a cell array");
                 keel::u16 base = I.b, ndims = I.c;
                 if (ndims == 3) {
-                    keel::usize r = Value::checkedScalarIndex(R[base].toScalar());
-                    keel::usize c = Value::checkedScalarIndex(R[base + 1].toScalar());
-                    keel::usize p = Value::checkedScalarIndex(R[base + 2].toScalar());
+                    keel::usize r = checkedScalarIndex(R[base].toScalar());
+                    keel::usize c = checkedScalarIndex(R[base + 1].toScalar());
+                    keel::usize p = checkedScalarIndex(R[base + 2].toScalar());
                     // Auto-grow if needed
                     keel::usize nr = R[I.a].dims().rows(), nc = R[I.a].dims().cols(), np = R[I.a].dims().pages();
                     if (r + 1 > nr || c + 1 > nc || p + 1 > np) {
@@ -396,7 +397,7 @@ bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Inst
                     // then column-major linear-index assign.
                     keel::Array<keel::usize> coords(ndims);
                     for (keel::u16 i = 0; i < ndims; ++i)
-                        coords[i] = Value::checkedScalarIndex(R[base + i].toScalar());
+                        coords[i] = checkedScalarIndex(R[base + i].toScalar());
                     const keel::i32 curNd = R[I.a].dims().ndim();
                     const keel::i32 newNd = keel::max(keel::as<keel::i32>(ndims), curNd);
                     keel::Array<keel::usize> need(newNd, keel::as<keel::usize>(1));
@@ -410,7 +411,7 @@ bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Inst
                         }
                     }
                     if (grow)
-                        R[I.a].resizeND(need.data(), newNd, engine_.mr_);
+                        resizeND(R[I.a], need.data(), newNd, engine_.mr_);
                     const auto &d = R[I.a].dims();
                     keel::usize idx = 0, stride = 1;
                     for (keel::u16 i = 0; i < ndims; ++i) {

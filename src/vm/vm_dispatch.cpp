@@ -10,6 +10,7 @@
 #include <numkit/value/error.hpp>
 #include <numkit/core/engine.hpp>
 #include <numkit/value/index.hpp>
+#include <numkit/value/subscripts.hpp>
 #include "vm/vm_internal.hpp"
 
 namespace numkit {
@@ -172,7 +173,7 @@ bool VM::execRowGet(const Instruction &I, Value *R, CallFrame &frame, const Inst
         const auto &hd = vm::heapDims(mv);
         const keel::usize rows = hd.rows();
         const keel::usize cols = hd.cols();
-        const keel::usize r = Value::checkedScalarIndex(vm::scalarVal(R[I.c]));
+        const keel::usize r = checkedScalarIndex(vm::scalarVal(R[I.c]));
         if (r >= rows)
             throw numkit::Error("Index exceeds array dimensions");
         if (cols == 1) {
@@ -212,7 +213,7 @@ bool VM::execColGet(const Instruction &I, Value *R, CallFrame &frame, const Inst
         const auto &hd = vm::heapDims(mv);
         const keel::usize rows = hd.rows();
         const keel::usize cols = hd.cols();
-        const keel::usize col = Value::checkedScalarIndex(vm::scalarVal(R[I.c]));
+        const keel::usize col = checkedScalarIndex(vm::scalarVal(R[I.c]));
         if (col >= cols)
             throw numkit::Error("Index exceeds array dimensions");
         if (rows == 1) {
@@ -234,7 +235,7 @@ bool VM::execColGet(const Instruction &I, Value *R, CallFrame &frame, const Inst
                            rows * sizeof(keel::f64));
             return false;
         }
-        R[I.a] = mv.makeSliceView(Dims(rows, 1u), col * rows, engine_.mr_);
+        R[I.a] = makeSliceView(mv, Dims(rows, 1u), col * rows, engine_.mr_);
         return false;
     }
     return execColGetSlow(I, R, frame, ip);
@@ -248,8 +249,8 @@ bool VM::execIndexSet2D(const Instruction &I, Value *R, CallFrame &frame, const 
     if (vm::isDoubleScalar(ri) && vm::isDoubleScalar(ci)
         && vm::isDoubleScalar(val) && vm::isHeapDouble(R[I.a])
         && vm::heapDims(R[I.a]).ndim() <= 2) {
-        keel::usize r = Value::checkedScalarIndex(vm::scalarVal(ri));
-        keel::usize c = Value::checkedScalarIndex(vm::scalarVal(ci));
+        keel::usize r = checkedScalarIndex(vm::scalarVal(ri));
+        keel::usize c = checkedScalarIndex(vm::scalarVal(ci));
         const auto &d = vm::heapDims(R[I.a]);
         if (r < d.rows() && c < d.cols()) {
             vm::doubleDataMutFast(R[I.a])[d.sub2ind(r, c)] = vm::scalarVal(val);
@@ -257,7 +258,7 @@ bool VM::execIndexSet2D(const Instruction &I, Value *R, CallFrame &frame, const 
         }
         keel::usize newR = keel::max(d.rows(), r + 1);
         keel::usize newC = keel::max(d.cols(), c + 1);
-        R[I.a].resize(newR, newC, engine_.mr_);
+        resize2D(R[I.a], newR, newC, engine_.mr_);
         vm::doubleDataMutFast(R[I.a])[vm::heapDims(R[I.a]).sub2ind(r, c)] = vm::scalarVal(val);
         return false;
     }
@@ -268,7 +269,7 @@ bool VM::execRowSet(const Instruction &I, Value *R, CallFrame &frame, const Inst
 {
     if (vm::isHeapDouble(R[I.a]) && vm::heapDims(R[I.a]).ndim() <= 2
         && vm::isDoubleScalar(R[I.b])) {
-        const keel::usize r = Value::checkedScalarIndex(vm::scalarVal(R[I.b]));
+        const keel::usize r = checkedScalarIndex(vm::scalarVal(R[I.b]));
         const auto &d = vm::heapDims(R[I.a]);
         const keel::usize rows = d.rows();
         const keel::usize cols = d.cols();
@@ -297,7 +298,7 @@ bool VM::execColSet(const Instruction &I, Value *R, CallFrame &frame, const Inst
 {
     if (vm::isHeapDouble(R[I.a]) && vm::heapDims(R[I.a]).ndim() <= 2
         && vm::isDoubleScalar(R[I.b])) {
-        const keel::usize col = Value::checkedScalarIndex(vm::scalarVal(R[I.b]));
+        const keel::usize col = checkedScalarIndex(vm::scalarVal(R[I.b]));
         const auto &d = vm::heapDims(R[I.a]);
         const keel::usize rows = d.rows();
         const keel::usize cols = d.cols();

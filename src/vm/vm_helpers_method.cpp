@@ -8,6 +8,7 @@
 #include <numkit/value/error.hpp>
 #include <numkit/core/engine.hpp>
 #include <numkit/value/index.hpp>
+#include <numkit/value/subscripts.hpp>
 #include "engine/engine_internal.hpp"
 #include "vm/vm_internal.hpp"
 
@@ -249,12 +250,12 @@ bool VM::execCallIndirectSpan(const Value &target, keel::u16 dstReg, const Value
         // N-D), routed through the OBJECT-aware Value index methods.
         const Value &mv = target;
         if (na == 1) {
-            auto idxs = Value::resolveIndices(AB[0], mv.objectCount());
+            auto idxs = resolveIndices(AB[0], mv.objectCount());
             R[dstReg] = mv.objectSubArray(idxs, engine_.mr_);
         } else if (na == 2) {
-            auto rids = Value::resolveIndices(AB[0], mv.dims().rows());
-            auto cids = Value::resolveIndices(AB[1], mv.dims().cols());
-            R[dstReg] = mv.indexGet2D(rids.data(), rids.size(), cids.data(), cids.size(),
+            auto rids = resolveIndices(AB[0], mv.dims().rows());
+            auto cids = resolveIndices(AB[1], mv.dims().cols());
+            R[dstReg] = indexGet2D(mv, rids.data(), rids.size(), cids.data(), cids.size(),
                                    engine_.mr_);
         } else {
             const keel::i32 nd = keel::as<keel::i32>(na);
@@ -266,11 +267,11 @@ bool VM::execCallIndirectSpan(const Value &target, keel::u16 dstReg, const Value
             counts.resize(nd);
             for (keel::i32 i = 0; i < nd; ++i) {
                 const keel::usize lim = (i < mv.dims().ndim()) ? mv.dims().dim(i) : 1;
-                lists[i] = Value::resolveIndices(AB[i], lim);
+                lists[i] = resolveIndices(AB[i], lim);
                 ptrs[i] = lists[i].data();
                 counts[i] = lists[i].size();
             }
-            R[dstReg] = mv.indexGetND(ptrs.data(), counts.data(), nd, engine_.mr_);
+            R[dstReg] = indexGetND(mv, ptrs.data(), counts.data(), nd, engine_.mr_);
         }
         return false;
     } else {

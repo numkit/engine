@@ -16,6 +16,8 @@
 #include <numkit/value/error.hpp>
 #include <numkit/core/engine.hpp>
 #include <numkit/value/index.hpp>
+#include <numkit/value/subscripts.hpp>
+#include <numkit/value/tensor_ops.hpp>
 #include "vm/vm_internal.hpp"
 
 namespace numkit {
@@ -72,8 +74,8 @@ Value evalColonRangeValue(Engine &engine, Environment *env,
             throw numkit::Error("Colon operands must be real scalars");
     }
     if (nops == 2)
-        return Value::colonRangeTyped(colonScalar(ops[0], mr), colonScalar(ops[1], mr), t, mr);
-    return Value::colonRangeTyped(colonScalar(ops[0], mr), colonScalar(ops[1], mr),
+        return colonRangeTyped(colonScalar(ops[0], mr), colonScalar(ops[1], mr), t, mr);
+    return colonRangeTyped(colonScalar(ops[0], mr), colonScalar(ops[1], mr),
                                   colonScalar(ops[2], mr), t, mr);
 }
 
@@ -203,7 +205,7 @@ bool VM::execForInitRange(const Instruction &I, Value *R, const BytecodeChunk &c
     const keel::f64 stop  = colonScalar(R[I.c], engine_.mr_);
     const keel::f64 step  = (I.e == kInvalidReg) ? 1.0
                                               : colonScalar(R[I.e], engine_.mr_);
-    const keel::usize count = Value::colonCount(start, step, stop);
+    const keel::usize count = colonCount(start, step, stop);
     if (count == 0) {
         R[I.a] = Value::matrix(0, 0, ValueType::DOUBLE, engine_.mr_);
         return true;
@@ -259,7 +261,7 @@ bool VM::execIndexGetSlow(const Instruction &I, Value *R,
             return false;
         }
         // No custom subsref -> builtin object-array indexing.
-        auto idxs = Value::resolveIndices(ix, mv.objectCount());
+        auto idxs = resolveIndices(ix, mv.objectCount());
         R[I.a] = mv.objectSubArray(idxs, engine_.mr_);
         return false;
     }
@@ -271,8 +273,8 @@ bool VM::execIndexGetSlow(const Instruction &I, Value *R,
             R[I.a] = keel::move(col);
         } else {
             // Cell () indexing always returns sub-cell
-            auto indices = Value::resolveIndices(ix, mv.numel(), engine_.mr_);
-            R[I.a] = mv.indexGet(indices.data(), indices.size(),
+            auto indices = resolveIndices(ix, mv.numel(), engine_.mr_);
+            R[I.a] = indexGet(mv, indices.data(), indices.size(),
                                  engine_.mr_);
         }
     } else if (ix.isChar() && ix.numel() == 1 && ix.charData()[0] == ':') {
@@ -281,25 +283,25 @@ bool VM::execIndexGetSlow(const Instruction &I, Value *R,
         } else if (mv.numel() == 0) {
             R[I.a] = Value::matrix(0, 1, mv.type(), engine_.mr_);
         } else {
-            R[I.a] = numkit::narrowComplex(mv.reshape(mv.numel(), 1, engine_.mr_), engine_.mr_);
+            R[I.a] = numkit::narrowComplex(reshape2D(mv, mv.numel(), 1, engine_.mr_), engine_.mr_);
         }
     } else if (mv.isScalar() && vm::isDoubleScalar(ix)) {
         checkedIndex(vm::scalarVal(ix), 1); // validate bounds
         R[I.a] = mv;
     } else if (vm::isDoubleScalar(ix)) {
         keel::usize i = checkedIndex(vm::scalarVal(ix), mv.numel());
-        R[I.a] = mv.elemAt(i, engine_.mr_);
+        R[I.a] = elemAt(mv, i, engine_.mr_);
     } else if (ix.isLogical()) {
-        R[I.a] = mv.logicalIndex(ix.logicalData(), ix.numel(),
+        R[I.a] = logicalIndex(mv, ix.logicalData(), ix.numel(),
                                  engine_.mr_);
     } else if (ix.type() == ValueType::DOUBLE && ix.numel() > 1
                && (mv.type() == ValueType::DOUBLE || mv.type() == ValueType::COMPLEX
                    || mv.type() == ValueType::COMPLEX_SINGLE
                    || mv.type() == ValueType::SINGLE || mv.type() == ValueType::LOGICAL)) {
-        R[I.a] = mv.indexGetByDouble(ix, engine_.mr_);
+        R[I.a] = indexGetByDouble(mv, ix, engine_.mr_);
     } else {
-        auto indices = Value::resolveIndices(ix, mv.numel(), engine_.mr_);
-        Value res = mv.indexGet(indices.data(), indices.size(), engine_.mr_);
+        auto indices = resolveIndices(ix, mv.numel(), engine_.mr_);
+        Value res = indexGet(mv, indices.data(), indices.size(), engine_.mr_);
         const bool mvIsNonScalarVec = !mv.dims().is3D() && mv.dims().ndim() == 2
             && ((mv.dims().rows() == 1 && mv.dims().cols() > 1)
                 || (mv.dims().cols() == 1 && mv.dims().rows() > 1));
@@ -307,7 +309,7 @@ bool VM::execIndexGetSlow(const Instruction &I, Value *R,
             && (ix.dims().rows() == 1 || ix.dims().cols() == 1);
         if (indices.size() > 1 && (!mvIsNonScalarVec || !ixIsVec)) {
             if (res.dims().rows() != ix.dims().rows() || res.dims().cols() != ix.dims().cols())
-                res = res.reshape(ix.dims().rows(), ix.dims().cols(), engine_.mr_);
+                res = reshape2D(res, ix.dims().rows(), ix.dims().cols(), engine_.mr_);
         }
         R[I.a] = keel::move(res);
     }
@@ -342,7 +344,7 @@ bool VM::execIndexGet2DSlow(const Instruction &I, Value *R,
         ? (mv.dims().rows() > 0 ? mv.dims().numel() / mv.dims().rows() : mv.dims().cols())
         : mv.dims().cols();
     auto colIds = ResolvedSubscript::resolve(R[I.e], colDim, engine_.mr_);
-    R[I.a] = mv.indexGet2D(rowIds.data(), rowIds.count,
+    R[I.a] = indexGet2D(mv, rowIds.data(), rowIds.count,
                             colIds.data(), colIds.count,
                             engine_.mr_);
     return false;
@@ -372,7 +374,7 @@ bool VM::execRowGetSlow(const Instruction &I, Value *R,
     keel::usize colDim = mv.dims().ndim() > 2
         ? (mv.dims().rows() > 0 ? mv.dims().numel() / mv.dims().rows() : mv.dims().cols())
         : mv.dims().cols();
-    R[I.a] = mv.indexGet2D(rowIds.data(), rowIds.count, nullptr, colDim, engine_.mr_);
+    R[I.a] = indexGet2D(mv, rowIds.data(), rowIds.count, nullptr, colDim, engine_.mr_);
     return false;
 }
 
@@ -386,10 +388,10 @@ bool VM::execColGetSlow(const Instruction &I, Value *R,
         const auto &hd = vm::heapDims(mv);
         const keel::usize rows = hd.rows();
         const keel::usize cols = hd.cols();
-        const keel::usize col  = Value::checkedScalarIndex(vm::scalarVal(R[I.c]));
+        const keel::usize col  = checkedScalarIndex(vm::scalarVal(R[I.c]));
         if (col >= cols)
             throw numkit::Error("Index exceeds array dimensions");
-        R[I.a] = mv.makeSliceView(Dims(rows, 1u), col * rows, engine_.mr_);
+        R[I.a] = makeSliceView(mv, Dims(rows, 1u), col * rows, engine_.mr_);
         return false;
     }
     if (mv.isFuncHandle()) {
@@ -412,7 +414,7 @@ bool VM::execColGetSlow(const Instruction &I, Value *R,
         ? (mv.dims().rows() > 0 ? mv.dims().numel() / mv.dims().rows() : mv.dims().cols())
         : mv.dims().cols();
     auto colIds = ResolvedSubscript::resolve(R[I.c], colDim, engine_.mr_);
-    R[I.a] = mv.indexGet2D(nullptr, mv.dims().rows(), colIds.data(), colIds.count, engine_.mr_);
+    R[I.a] = indexGet2D(mv, nullptr, mv.dims().rows(), colIds.data(), colIds.count, engine_.mr_);
     return false;
 }
 
@@ -450,25 +452,25 @@ bool VM::execIndexGetND(const Instruction &I, Value *R,
             const keel::usize rows  = hd.rows();
             const keel::usize cols  = hd.cols();
             const keel::usize pages = hd.pages();
-            const keel::usize page  = Value::checkedScalarIndex(vm::scalarVal(R[base + 2]));
+            const keel::usize page  = checkedScalarIndex(vm::scalarVal(R[base + 2]));
             if (page >= pages)
                 throw numkit::Error("Index exceeds array dimensions");
             if (vm::isDoubleScalar(R[base + 1])) {
-                const keel::usize col = Value::checkedScalarIndex(vm::scalarVal(R[base + 1]));
+                const keel::usize col = checkedScalarIndex(vm::scalarVal(R[base + 1]));
                 if (col >= cols)
                     throw numkit::Error("Index exceeds array dimensions");
-                R[I.a] = mv.makeSliceView(Dims(rows, 1u), hd.sub2ind(0u, col, page), engine_.mr_);
+                R[I.a] = makeSliceView(mv, Dims(rows, 1u), hd.sub2ind(0u, col, page), engine_.mr_);
                 return false;
             }
             if (isColonSub(R[base + 1])) {
-                R[I.a] = mv.makeSliceView(Dims(rows, cols), hd.sub2ind(0u, 0u, page), engine_.mr_);
+                R[I.a] = makeSliceView(mv, Dims(rows, cols), hd.sub2ind(0u, 0u, page), engine_.mr_);
                 return false;
             }
         }
         auto rowIds = ResolvedSubscript::resolve(R[base], mv.dims().rows(), engine_.mr_);
         auto colIds = ResolvedSubscript::resolve(R[base + 1], mv.dims().cols(), engine_.mr_);
         auto pageIds = ResolvedSubscript::resolve(R[base + 2], mv.dims().pages(), engine_.mr_);
-        R[I.a] = mv.indexGet3D(rowIds.data(), rowIds.count,
+        R[I.a] = indexGet3D(mv, rowIds.data(), rowIds.count,
                                colIds.data(), colIds.count,
                                pageIds.data(), pageIds.count,
                                engine_.mr_);
@@ -485,7 +487,7 @@ bool VM::execIndexGetND(const Instruction &I, Value *R,
             idxPtrs[keel::as<keel::usize>(i)] = subs[keel::as<keel::usize>(i)].data();
             idxCounts[keel::as<keel::usize>(i)] = subs[keel::as<keel::usize>(i)].count;
         }
-        R[I.a] = mv.indexGetND(idxPtrs.data(), idxCounts.data(), nd,
+        R[I.a] = indexGetND(mv, idxPtrs.data(), idxCounts.data(), nd,
                                engine_.mr_);
     }
     return false;
@@ -496,16 +498,16 @@ void VM::execIndexDeleteOp(const Instruction &I, Value *R)
     switch (I.op) {
     case OpCode::INDEX_DELETE: {
         // a=arr, b=idx
-        auto indices = Value::resolveIndicesUnchecked(R[I.b]);
-        R[I.a].indexDelete(indices.data(), indices.size(), engine_.mr_);
+        auto indices = resolveIndicesUnchecked(R[I.b]);
+        indexDelete(R[I.a], indices.data(), indices.size(), engine_.mr_);
         break;
     }
     case OpCode::INDEX_DELETE_2D: {
         // a=arr, b=row, c=col
         keel::usize Rows = R[I.a].dims().rows(), Cols = R[I.a].dims().cols();
-        auto rowIdx = Value::resolveIndices(R[I.b], Rows);
-        auto colIdx = Value::resolveIndices(R[I.c], Cols);
-        R[I.a].indexDelete2D(rowIdx.data(), rowIdx.size(),
+        auto rowIdx = resolveIndices(R[I.b], Rows);
+        auto colIdx = resolveIndices(R[I.c], Cols);
+        indexDelete2D(R[I.a], rowIdx.data(), rowIdx.size(),
                              colIdx.data(), colIdx.size(),
                              engine_.mr_);
         break;
@@ -520,11 +522,11 @@ void VM::execIndexDeleteOp(const Instruction &I, Value *R)
         const keel::i32 srcNd = srcDims.ndim();
         for (keel::u16 i = 0; i < ndims; ++i) {
             const keel::usize lim = (i < srcNd) ? srcDims.dim(i) : 1;
-            perDim[i] = Value::resolveIndices(R[base + i], lim);
+            perDim[i] = resolveIndices(R[base + i], lim);
             perDimPtrs[i]  = perDim[i].data();
             perDimCount[i] = perDim[i].size();
         }
-        R[I.a].indexDeleteND(perDimPtrs.data(), perDimCount.data(),
+        indexDeleteND(R[I.a], perDimPtrs.data(), perDimCount.data(),
                              ndims, engine_.mr_);
         break;
     }
