@@ -12,6 +12,7 @@
 #include "vm/vm.hpp"
 #include <numkit/value/error.hpp>
 #include <numkit/value/object.hpp>
+#include <numkit/value/struct_ops.hpp>
 
 namespace numkit {
 
@@ -123,7 +124,7 @@ bool VM::dispatchTryCatch(const char *msg, const char *identifier)
         if (auto *st = objects::stateMut(exObj))
             st->props.put(keel::String("cause", keel::default_allocator()), cause);
         Value le = engine_.lastError();
-        le.field("cause") = keel::move(cause);
+        structs::fieldMut(le, "cause") = keel::move(cause);
         engine_.setLastError(le);
     }
     frame.R[th.exReg] = keel::move(exObj);

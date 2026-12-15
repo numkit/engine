@@ -23,6 +23,7 @@
 #include <numkit/value/shape_ops.hpp>
 #include <numkit/value/object.hpp>
 #include <numkit/value/cell_ops.hpp>
+#include <numkit/value/struct_ops.hpp>
 #include "engine/engine_internal.hpp"
 #include "vm/vm_internal.hpp"
 
@@ -211,10 +212,10 @@ VM::DispatchStep VM::execObjChainSubs(const Instruction &I, Value *R,
 {
     const keel::usize nlinks = keel::as<keel::usize>(I.d);
     const bool isAssign = (I.e != 0u);
-    Value S = Value::structArray(1u, nlinks, engine_.mr_);
+    Value S = structs::createArray(1u, nlinks, engine_.mr_);
     for (keel::usize k = 0; k < nlinks; ++k) {
-        S.setField(k, "type", R[I.c + 2u * k]);
-        S.setField(k, "subs", R[I.c + 2u * k + 1u]);
+        structs::setField(S, k, "type", R[I.c + 2u * k]);
+        structs::setField(S, k, "subs", R[I.c + 2u * k + 1u]);
     }
     const Value rhsVal = isAssign ? R[I.c + 2u * nlinks] : Value();
     const keel::u16 nout = isAssign ? keel::u16{1} : keel::max<keel::u16>(I.f, keel::u16{1});
@@ -274,14 +275,14 @@ bool VM::execFieldGet(keel::u16 dstReg, keel::u16 objReg, keel::StringRef fname,
     }
     if (!R[objReg].isStruct())
         throw numkit::Error("Dot indexing requires a struct");
-    if (R[objReg].isStructArray() || R[objReg].numel() == 0) {
+    if (structs::isArray(R[objReg]) || R[objReg].numel() == 0) {
         keel::usize n = R[objReg].numel();
-        if (n == 0 && !R[objReg].hasField(fname))
+        if (n == 0 && !structs::hasField(R[objReg], fname))
             throw numkit::Error(
                 keel::format("Reference to non-existent field '{}'", fname).c_str());
         Value csl = cells::createCsl(n, engine_.mr_);
         for (keel::usize i = 0; i < n; ++i) {
-            const auto &m = R[objReg].structArrayElem(i);
+            const auto &m = structs::arrayElem(R[objReg], i);
             const Value *vp = m.get(fname);
             if (!vp)
                 throw numkit::Error(
@@ -291,10 +292,10 @@ bool VM::execFieldGet(keel::u16 dstReg, keel::u16 objReg, keel::StringRef fname,
         R[dstReg] = keel::move(csl);
         return false;
     }
-    if (!R[objReg].hasField(fname))
+    if (!structs::hasField(R[objReg], fname))
         throw numkit::Error(
             keel::format("Reference to non-existent field '{}'", fname).c_str());
-    R[dstReg] = R[objReg].field(fname);
+    R[dstReg] = structs::field(R[objReg], fname);
     return false;
 }
 
@@ -317,10 +318,10 @@ void VM::execFieldGetOrCreate(keel::u16 dstReg, keel::u16 objReg, keel::StringRe
                 .c_str());
     }
     if (R[objReg].isEmpty())
-        R[objReg] = Value::structure();
+        R[objReg] = structs::create();
     if (!R[objReg].isStruct())
         throw numkit::Error("Dot indexing requires a struct");
-    R[dstReg] = R[objReg].field(fname);
+    R[dstReg] = structs::fieldMut(R[objReg], fname);
 }
 
 bool VM::execFieldSet(keel::u16 objReg, keel::u16 valReg, keel::StringRef fname,
@@ -355,32 +356,32 @@ bool VM::execFieldSet(keel::u16 objReg, keel::u16 valReg, keel::StringRef fname,
         return false;
     }
     if (R[objReg].isEmpty())
-        R[objReg] = Value::structure();
+        R[objReg] = structs::create();
     if (!R[objReg].isStruct())
         throw numkit::Error("Dot indexing requires a struct");
-    if (R[objReg].isStructArray()) {
+    if (structs::isArray(R[objReg])) {
         if (R[valReg].isCsl()) {
             const keel::usize n = R[objReg].numel();
             if (cells::cslCount(R[valReg]) != n)
                 throw numkit::Error("Unable to perform assignment because the number of items on the left and right sides differ");
             for (keel::usize k = 0; k < n; ++k)
-                R[objReg].setField(k, fname, cells::cslAt(R[valReg], k));
+                structs::setField(R[objReg], k, fname, cells::cslAt(R[valReg], k));
         } else {
-            R[objReg].setFieldAll(fname, R[valReg]);
+            structs::setFieldAll(R[objReg], fname, R[valReg]);
         }
     } else if (R[valReg].isCsl()) {
         if (cells::cslCount(R[valReg]) != 1u)
             throw numkit::Error("Unable to perform assignment because the number of items on the left and right sides differ");
-        R[objReg].field(fname) = cells::cslAt(R[valReg], 0u);
+        structs::fieldMut(R[objReg], fname) = cells::cslAt(R[valReg], 0u);
     } else if (!lvalDetaches_.empty()
                && lvalDetaches_.back().kind == LvalDetach::Kind::Field
                && lvalDetaches_.back().containerRegAbs == frame.regBase + objReg
                && lvalDetaches_.back().valRegAbs == frame.regBase + valReg
                && lvalDetaches_.back().fieldName == fname) {
         lvalDetaches_.pop_back();
-        R[objReg].field(fname) = keel::move(R[valReg]);
+        structs::fieldMut(R[objReg], fname) = keel::move(R[valReg]);
     } else {
-        R[objReg].field(fname) = R[valReg];
+        structs::fieldMut(R[objReg], fname) = R[valReg];
     }
     return false;
 }

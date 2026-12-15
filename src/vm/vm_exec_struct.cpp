@@ -15,6 +15,7 @@
 #include <numkit/value/fn_handle.hpp>
 #include <numkit/value/object.hpp>
 #include <numkit/value/cell_ops.hpp>
+#include <numkit/value/struct_ops.hpp>
 #include "vm/vm_internal.hpp"
 
 namespace numkit {
@@ -51,14 +52,14 @@ keel::usize ensureStructLinearIndex(Value &obj, const keel::usize *coords, keel:
                                     keel::Allocator *alloc)
 {
     if (obj.isUnset() || obj.isEmpty())
-        obj = Value::structArray(0, 0, alloc);
+        obj = structs::createArray(0, 0, alloc);
     if (!obj.isStruct())
         throw numkit::Error("Indexed assignment on a non-struct value");
     if (nargs == 1) {
-        obj.growStructArrayTo(coords[0], alloc);
+        structs::growArrayTo(obj, coords[0], alloc);
         return coords[0];
     }
-    return obj.growStructArrayND(coords, nargs, alloc);
+    return structs::growArrayND(obj, coords, nargs, alloc);
 }
 
 } // namespace
@@ -76,8 +77,8 @@ void VM::execStructAndUpvalOp(const Instruction &I, Value *R,
             engine_.objectElemPropSet(obj, idx, fname, R[I.c], currentCallEnv());
             break;
         }
-        obj.growStructArrayTo(idx, engine_.allocator());
-        obj.setField(idx, fname, R[I.c]);  // BUG #15
+        structs::growArrayTo(obj, idx, engine_.allocator());
+        structs::setField(obj, idx, fname, R[I.c]);  // BUG #15
         break;
     }
     case OpCode::STRUCT_ELEM_GET_OR_CREATE: {
@@ -113,18 +114,18 @@ void VM::execStructAndUpvalOp(const Instruction &I, Value *R,
         const Value &val = R[I.e];
         if (!val.isStruct())
             throw numkit::Error("Cannot assign a non-struct to a struct-array element");
-        for (const auto &name : val.fieldNamesInOrder())
-            obj.setField(linear, name, val.field(name));  // BUG #15 order
+        for (const auto &name : structs::fieldNamesInOrder(val))
+            structs::setField(obj, linear, name, structs::field(val, name));  // BUG #15 order
         break;
     }
     case OpCode::LVAL_UNSHARE_FIELD: {
         // a=childReg, b=objReg, c=isDyn(0/1), d=nameIdx, e=nameReg
         Value &obj = R[I.b];
-        if (obj.isStruct() && !obj.isStructArray() && vm::heapRefCount(obj) == 1
+        if (obj.isStruct() && !structs::isArray(obj) && vm::heapRefCount(obj) == 1
             && !R[I.a].isObject()) {
             keel::String fname = (I.c == 0) ? chunk.strings[I.d].clone() : R[I.e].toString();
-            if (obj.hasField(fname)) {
-                obj.field(fname) = Value();
+            if (structs::hasField(obj, fname)) {
+                structs::fieldMut(obj, fname) = Value();
                 lvalDetaches_.push_back({frame.regBase + I.b, frame.regBase + I.a,
                                          LvalDetach::Kind::Field, keel::move(fname), 0});
             }
@@ -482,11 +483,11 @@ void VM::execExistVar(const Instruction &I, Value *R,
     if (R[I.a].isText())
         throw Error(R[I.a].asStringRef());
     if (R[I.a].isStruct()) {
-        const keel::StringRef msg = R[I.a].hasField("message")
-                                        ? R[I.a].field("message").asStringRef()
+        const keel::StringRef msg = structs::hasField(R[I.a], "message")
+                                        ? structs::field(R[I.a], "message").asStringRef()
                                         : keel::StringRef("User error");
-        const keel::StringRef id = R[I.a].hasField("identifier")
-                                       ? R[I.a].field("identifier").asStringRef()
+        const keel::StringRef id = structs::hasField(R[I.a], "identifier")
+                                       ? structs::field(R[I.a], "identifier").asStringRef()
                                        : keel::StringRef{};
         throw Error(msg, 0, 0, "", "", id);
     }

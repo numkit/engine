@@ -19,6 +19,7 @@
 #include <numkit/value/value.hpp>
 #include <numkit/value/object.hpp>
 #include <numkit/value/cell_ops.hpp>
+#include <numkit/value/struct_ops.hpp>
 
 namespace numkit::lang {
 
@@ -183,12 +184,12 @@ void rt_what(keel::ArrayRef<Value> args, keel::usize nargout,
             return true;
         }));
         if (nargout > 0u) {
-            Value st = Value::structure(mr);
-            st.field("path") = Value::fromString(resolvedDir.as_ref(), mr);
-            st.field("m") = toCellCol(mFiles);
-            st.field("mat") = toCellCol(matFiles);
-            st.field("classes") = toCellCol(clsDirs);
-            st.field("packages") = toCellCol(pkgDirs);
+            Value st = structs::create(mr);
+            structs::fieldMut(st, "path") = Value::fromString(resolvedDir.as_ref(), mr);
+            structs::fieldMut(st, "m") = toCellCol(mFiles);
+            structs::fieldMut(st, "mat") = toCellCol(matFiles);
+            structs::fieldMut(st, "classes") = toCellCol(clsDirs);
+            structs::fieldMut(st, "packages") = toCellCol(pkgDirs);
             outs[0] = keel::move(st);
         } else {
             keel::String out(mr);
@@ -210,12 +211,12 @@ void rt_what(keel::ArrayRef<Value> args, keel::usize nargout,
             funcs.push_back(it.name.clone(mr));
     }
     if (nargout > 0) {
-        Value st = Value::structure(mr);
-        st.field("path") = Value::fromString(t ? t->category.as_ref() : topic.as_ref(), mr);
-        st.field("m") = toCellCol(funcs);
-        st.field("mat") = cells::create(0, 1u, mr);
-        st.field("classes") = cells::create(0, 1u, mr);
-        st.field("packages") = cells::create(0, 1u, mr);
+        Value st = structs::create(mr);
+        structs::fieldMut(st, "path") = Value::fromString(t ? t->category.as_ref() : topic.as_ref(), mr);
+        structs::fieldMut(st, "m") = toCellCol(funcs);
+        structs::fieldMut(st, "mat") = cells::create(0, 1u, mr);
+        structs::fieldMut(st, "classes") = cells::create(0, 1u, mr);
+        structs::fieldMut(st, "packages") = cells::create(0, 1u, mr);
         outs[0] = keel::move(st);
         return;
     }

@@ -7,6 +7,7 @@
 #include <numkit/core/engine.hpp>
 #include <numkit/core/reactive_session.hpp>
 #include <numkit/value/cell_ops.hpp>
+#include <numkit/value/struct_ops.hpp>
 
 using namespace numkit;
 
@@ -130,7 +131,7 @@ TEST_F(EngineRuntimeTest, HelpTopicsCategoriesBuiltinsAndInmem)
 
     Value w = engine.eval("w_ = what('lang'); w_");
     EXPECT_TRUE(w.isStruct());
-    EXPECT_TRUE(w.hasField("m"));
+    EXPECT_TRUE(structs::hasField(w, "m"));
 
     engine.eval("function y = helper_add1(x); y = x + 1; end");
     Value im = engine.eval("im_ = inmem(); im_");
@@ -201,7 +202,7 @@ TEST_F(EngineRuntimeTest, WhoAndWhosGlobAndRegexpPatterns)
     Value re = engine.eval("r_ = whos('-regexp', '^out_b.*'); r_");
     ASSERT_TRUE(re.isStruct());
     ASSERT_EQ(re.numel(), 1u);
-    EXPECT_EQ(re.field("name").toString(), "out_beta");
+    EXPECT_EQ(structs::field(re, "name").toString(), "out_beta");
 }
 
 TEST_F(EngineRuntimeTest, FevalNamedSubfunctionDoesNotSkipFrameUnderTieredJitHook)

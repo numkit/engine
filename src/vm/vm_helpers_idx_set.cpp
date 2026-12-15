@@ -14,6 +14,7 @@
 #include <numkit/value/subscripts.hpp>
 #include <numkit/value/object.hpp>
 #include <numkit/value/cell_ops.hpp>
+#include <numkit/value/struct_ops.hpp>
 #include "engine/engine_internal.hpp"
 #include "vm/vm_internal.hpp"
 
@@ -76,10 +77,10 @@ bool VM::execIndexSet1DSlow(const Instruction &I, Value *R,
         const Value &rhs = R[I.c];
         if (rhs.isStruct() && (dst.isUnset() || dst.isEmpty() || dst.isStruct())) {
             if (dst.isUnset() || dst.isEmpty())
-                dst = Value::structArray(0, 0, engine_.mr_);
-            dst.growStructArrayTo(i, engine_.mr_);
-            for (const auto &name : rhs.fieldNamesInOrder())
-                dst.setField(i, name, rhs.field(name));
+                dst = structs::createArray(0, 0, engine_.mr_);
+            structs::growArrayTo(dst, i, engine_.mr_);
+            for (const auto &name : structs::fieldNamesInOrder(rhs))
+                structs::setField(dst, i, name, structs::field(rhs, name));
             return false;
         }
         if ((vm::isDoubleScalar(rhs) || (rhs.isScalar() && rhs.isNumeric() && !rhs.isComplex()))

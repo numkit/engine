@@ -22,6 +22,7 @@
 #include <numkit/value/value.hpp>
 #include <numkit/value/value_type.hpp>
 #include <numkit/value/cell_ops.hpp>
+#include <numkit/value/struct_ops.hpp>
 
 namespace numkit::lang {
 
@@ -184,7 +185,7 @@ keel::Array<sys::MatVarInfo> inspectFilteredMatVars(keel::ArrayRef<Value> args,
 
 Value buildWhosStructArray(keel::ArrayRef<WhosEntryView> entries, keel::Allocator *mr)
 {
-    Value sa = Value::structArray(entries.size(), 1, mr);
+    Value sa = structs::createArray(entries.size(), 1, mr);
     for (keel::usize idx = 0; idx < entries.size(); ++idx) {
         const auto &e = entries[idx];
         const keel::usize nd = e.dims.size() >= 2 ? e.dims.size() : 2u;
@@ -199,18 +200,18 @@ Value buildWhosStructArray(keel::ArrayRef<WhosEntryView> entries, keel::Allocato
             for (keel::usize k = 0; k < e.dims.size(); ++k)
                 sz.doubleDataMut()[k] = keel::as<keel::f64>(e.dims[k]);
         }
-        Value nest = Value::structure(mr);
-        nest.field("function") = Value::fromString("", mr);
-        nest.field("level") = Value::scalar(0.0, mr);
-        sa.setField(idx, "name", Value::fromString(e.name.as_ref(), mr));
-        sa.setField(idx, "size", keel::move(sz));
-        sa.setField(idx, "bytes", Value::scalar(keel::as<keel::f64>(e.bytes), mr));
-        sa.setField(idx, "class", Value::fromString(e.className.as_ref(), mr));
-        sa.setField(idx, "global", Value::logicalScalar(e.isGlobal, mr));
-        sa.setField(idx, "sparse", Value::logicalScalar(e.isSparse, mr));
-        sa.setField(idx, "complex", Value::logicalScalar(e.isComplex, mr));
-        sa.setField(idx, "nesting", keel::move(nest));
-        sa.setField(idx, "persistent", Value::logicalScalar(e.isPersistent, mr));
+        Value nest = structs::create(mr);
+        structs::fieldMut(nest, "function") = Value::fromString("", mr);
+        structs::fieldMut(nest, "level") = Value::scalar(0.0, mr);
+        structs::setField(sa, idx, "name", Value::fromString(e.name.as_ref(), mr));
+        structs::setField(sa, idx, "size", keel::move(sz));
+        structs::setField(sa, idx, "bytes", Value::scalar(keel::as<keel::f64>(e.bytes), mr));
+        structs::setField(sa, idx, "class", Value::fromString(e.className.as_ref(), mr));
+        structs::setField(sa, idx, "global", Value::logicalScalar(e.isGlobal, mr));
+        structs::setField(sa, idx, "sparse", Value::logicalScalar(e.isSparse, mr));
+        structs::setField(sa, idx, "complex", Value::logicalScalar(e.isComplex, mr));
+        structs::setField(sa, idx, "nesting", keel::move(nest));
+        structs::setField(sa, idx, "persistent", Value::logicalScalar(e.isPersistent, mr));
     }
     return sa;
 }

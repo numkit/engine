@@ -15,6 +15,7 @@
 #include <numkit/value/object.hpp>
 #include <numkit/value/value.hpp>
 #include <numkit/value/cell_ops.hpp>
+#include <numkit/value/struct_ops.hpp>
 
 namespace numkit {
 
@@ -448,15 +449,15 @@ inline const PropInfo *findProp(const ClassDefDesc &d, keel::StringRef name)
 inline Value buildSubsStruct(const char *type, keel::ArrayRef<Value> subscripts,
                              keel::Allocator *mr)
 {
-    Value s = Value::structure(mr);
-    s.setField(0, "type", Value::fromString(type, mr));
+    Value s = structs::create(mr);
+    structs::setField(s, 0, "type", Value::fromString(type, mr));
     if (keel::StringRef(type) == ".") {
-        s.setField(0, "subs", subscripts.empty() ? Value::fromString("", mr) : subscripts[0]);
+        structs::setField(s, 0, "subs", subscripts.empty() ? Value::fromString("", mr) : subscripts[0]);
     } else {
         Value subs = cells::create(1, subscripts.size(), mr);
         for (keel::usize i = 0; i < subscripts.size(); ++i)
             cells::atMut(subs, i) = subscripts[i];
-        s.setField(0, "subs", subs);
+        structs::setField(s, 0, "subs", subs);
     }
     return s;
 }

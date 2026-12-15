@@ -11,6 +11,7 @@
 #include <numkit/core/engine.hpp>
 #include <numkit/value/error.hpp>
 #include <numkit/value/object.hpp>
+#include <numkit/value/struct_ops.hpp>
 #include "engine/engine_internal.hpp"
 
 namespace numkit {
@@ -352,12 +353,12 @@ Value Engine::constructLegacyObject_(const Value &s, keel::StringRef className)
         return st;
     };
 
-    if (!s.isStructArray() && s.numel() == 1u) {
+    if (!structs::isArray(s) && s.numel() == 1u) {
         auto st = keel::make_arc_in<ObjectState>(mr_, mr_);
         st->className = keel::String::from(className, mr_);
-        const auto names = s.fieldNamesInOrder(mr_);
+        const auto names = structs::fieldNamesInOrder(s, mr_);
         for (const auto &fn : names)
-            st->props.put(fn.clone(mr_), s.field(fn));
+            st->props.put(fn.clone(mr_), structs::field(s, fn));
         return objects::create(className, keel::move(st), /*isHandle=*/false, mr_);
     }
 
@@ -365,7 +366,7 @@ Value Engine::constructLegacyObject_(const Value &s, keel::StringRef className)
     keel::Array<keel::Arc<ObjectState>> states;
     states.reserve(total);
     for (keel::usize i = 0u; i < total; ++i)
-        states.push_back(makeOne(s.structArrayElem(i)));
+        states.push_back(makeOne(structs::arrayElem(s, i)));
     return objects::createArray(className, s.dims(), keel::move(states), /*isHandle=*/false, mr_);
 }
 

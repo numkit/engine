@@ -18,6 +18,7 @@
 #include <numkit/value/error.hpp>
 #include <numkit/value/fn_handle.hpp>
 #include <numkit/value/cell_ops.hpp>
+#include <numkit/value/struct_ops.hpp>
 #include "engine/engine_internal.hpp"
 #include "lang/lang_internal.hpp"
 
@@ -113,13 +114,13 @@ void rt_functions(keel::ArrayRef<Value> args, keel::usize, keel::MutArrayRef<Val
     if (args.empty() || !args[0].isFuncHandle())
         throw numkit::Error("functions: argument must be a function handle");
     auto *mr = ctx.engine->allocator();
-    auto s = Value::structure(mr);
+    auto s = structs::create(mr);
     const keel::StringRef name = fn_handle::nameRef(args[0]);
     const keel::StringRef src  = fn_handle::sourceRef(args[0]);
     const bool isAnon = !src.empty() || name.starts_with("__anon_");
-    s.field("function") = Value::fromString(isAnon && !src.empty() ? src : name, mr);
-    s.field("type")     = Value::fromString(isAnon ? "anonymous" : "simple", mr);
-    s.field("file")     = Value::matrix(0u, 0u, ValueType::CHAR, mr);
+    structs::fieldMut(s, "function") = Value::fromString(isAnon && !src.empty() ? src : name, mr);
+    structs::fieldMut(s, "type")     = Value::fromString(isAnon ? "anonymous" : "simple", mr);
+    structs::fieldMut(s, "file")     = Value::matrix(0u, 0u, ValueType::CHAR, mr);
     outs[0] = keel::move(s);
 }
 
@@ -178,8 +179,8 @@ void rt_isa(keel::ArrayRef<Value> args, keel::usize nargout, keel::MutArrayRef<V
         else if (target == "integer")
             result = isInt;
         else if (target == "MException")
-            result = x.isStruct() && x.hasField("identifier")
-                     && x.hasField("message") && x.hasField("stack");
+            result = x.isStruct() && structs::hasField(x, "identifier")
+                     && structs::hasField(x, "message") && structs::hasField(x, "stack");
     }
     outs[0] = Value::logicalScalar(result, ctx.engine->allocator());
 }
@@ -191,8 +192,8 @@ void rt_isobject(keel::ArrayRef<Value> args, keel::usize nargout, keel::MutArray
     argcheck::checkNargout(nargout, 1u, "isobject");
     const Value &x = args[0];
     const bool isMcos = x.isObject() || x.isString()
-                        || (x.isStruct() && x.hasField("identifier")
-                            && x.hasField("message") && x.hasField("stack"));
+                        || (x.isStruct() && structs::hasField(x, "identifier")
+                            && structs::hasField(x, "message") && structs::hasField(x, "stack"));
     outs[0] = Value::logicalScalar(isMcos, ctx.engine->allocator());
 }
 

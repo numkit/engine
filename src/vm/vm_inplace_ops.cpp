@@ -20,6 +20,7 @@
 #include <numkit/core/engine.hpp>
 #include <numkit/value/index.hpp>
 #include <numkit/value/cell_ops.hpp>
+#include <numkit/value/struct_ops.hpp>
 #include <keel/vmath.h>
 #include <keel/vmath_fused.h>
 
@@ -513,8 +514,8 @@ void VM::rollbackLvalDetaches()
             Value &cont = regStack_[d.containerRegAbs];
             Value &val = regStack_[d.valRegAbs];
             if (d.kind == LvalDetach::Kind::Field) {
-                if (cont.isStruct() && !cont.isStructArray())
-                    cont.field(d.fieldName) = keel::move(val);
+                if (cont.isStruct() && !structs::isArray(cont))
+                    structs::fieldMut(cont, d.fieldName) = keel::move(val);
             } else {
                 if (cont.isCell() && d.cellLinearIdx < cont.numel())
                     cells::atMut(cont, d.cellLinearIdx) = keel::move(val);

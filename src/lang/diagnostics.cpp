@@ -17,6 +17,7 @@
 #include <numkit/value/error.hpp>
 #include <numkit/value/object.hpp>
 #include <numkit/value/cell_ops.hpp>
+#include <numkit/value/struct_ops.hpp>
 
 namespace numkit::lang {
 using numkit::formatOnce;
@@ -36,7 +37,7 @@ bool isMExceptionLike(const Value &v) noexcept
 const Value *getExField(const Value &v, keel::StringRef name)
 {
     if (v.isStruct())
-        return v.hasField(name) ? &v.field(name) : nullptr;
+        return structs::hasField(v, name) ? &structs::field(v, name) : nullptr;
     if (isMExceptionObj(v)) {
         const ObjectState *st = objects::stateAt(v, 0u);
         return st ? st->props.get(name) : nullptr;
@@ -182,7 +183,7 @@ Value addCauseStruct(const Value &baseMe, const Value &causeMe, keel::Allocator 
     cells::atMut(next, n) = causeMe;
     Value out = baseMe;
     if (out.isStruct()) {
-        out.field("cause") = keel::move(next);
+        structs::fieldMut(out, "cause") = keel::move(next);
     } else if (ObjectState *st = objects::stateMut(out)) {
         st->props.put(keel::String::from("cause", mr), keel::move(next));
     }
@@ -255,9 +256,9 @@ void restoreExceptionStack(const Value &me, CallContext &ctx)
     const Value &st = *stPtr;
     keel::Array<CallStackFrame> frames;
     frames.reserve(st.numel());
-    const bool isArr = st.isStructArray();
+    const bool isArr = structs::isArray(st);
     for (keel::usize i = 0; i < st.numel(); ++i) {
-        const auto &fields = isArr ? st.structArrayElem(i) : st.structFields();
+        const auto &fields = isArr ? structs::arrayElem(st, i) : structs::fields(st);
         CallStackFrame fr;
         if (const Value *fv = fields.get("file"))
             fr.file = fv->toString();
@@ -284,9 +285,9 @@ void rt_warning(keel::ArrayRef<Value> args, keel::usize nargout, keel::MutArrayR
     auto *mr = eng.allocator();
     auto *ss = EngineAccess::sessionStateMut(eng);
     auto makeStateStruct = [&](keel::StringRef id, bool isOn) {
-        Value s = Value::structure(mr);
-        s.field("identifier") = Value::fromString(id, mr);
-        s.field("state") = Value::fromString(isOn ? "on" : "off", mr);
+        Value s = structs::create(mr);
+        structs::fieldMut(s, "identifier") = Value::fromString(id, mr);
+        structs::fieldMut(s, "state") = Value::fromString(isOn ? "on" : "off", mr);
         return s;
     };
     auto queryOneState = [&](keel::StringRef id) -> bool {
@@ -306,10 +307,10 @@ void rt_warning(keel::ArrayRef<Value> args, keel::usize nargout, keel::MutArrayR
             for (const auto &[k, _] : ss->warnStates)
                 if (!k.equals_ignore_ascii_case("all")) ids.push_back(k.clone());
         }
-        Value sa = Value::structArray(ids.size(), 1u, mr);
+        Value sa = structs::createArray(ids.size(), 1u, mr);
         for (keel::usize i = 0u; i < ids.size(); ++i) {
-            sa.setField(i, "identifier", Value::fromString(ids[i].as_ref(), mr));
-            sa.setField(i, "state", Value::fromString(queryOneState(ids[i].as_ref()) ? "on" : "off", mr));
+            structs::setField(sa, i, "identifier", Value::fromString(ids[i].as_ref(), mr));
+            structs::setField(sa, i, "state", Value::fromString(queryOneState(ids[i].as_ref()) ? "on" : "off", mr));
         }
         return sa;
     };
@@ -324,7 +325,7 @@ void rt_warning(keel::ArrayRef<Value> args, keel::usize nargout, keel::MutArrayR
         const Value &sv = args[0];
         Value prev = snapshotAllStates();
         for (keel::usize i = 0u; i < sv.numel(); ++i) {
-            const auto &fields = sv.isStructArray() ? sv.structArrayElem(i) : sv.structFields();
+            const auto &fields = structs::isArray(sv) ? structs::arrayElem(sv, i) : structs::fields(sv);
             const Value *idVal = fields.get("identifier");
             const Value *stVal = fields.get("state");
             const keel::String id = idVal ? idVal->toString() : keel::String::from("all");
@@ -507,12 +508,12 @@ void rt_dbstack(keel::ArrayRef<Value> args, keel::usize nargout, keel::MutArrayR
         return;
     }
 
-    Value st = Value::structArray(count, 1, mr);
+    Value st = structs::createArray(count, 1, mr);
     for (keel::usize i = 0; i < count; ++i) {
         const auto &fr = fullStack[startIdx + i];
-        st.setField(i, "file", Value::fromString(fr.file, mr));
-        st.setField(i, "name", Value::fromString(displayName(fr.name), mr));
-        st.setField(i, "line", Value::scalar(keel::as<keel::f64>(fr.line), mr));
+        structs::setField(st, i, "file", Value::fromString(fr.file, mr));
+        structs::setField(st, i, "name", Value::fromString(displayName(fr.name), mr));
+        structs::setField(st, i, "line", Value::scalar(keel::as<keel::f64>(fr.line), mr));
     }
     outs[0] = keel::move(st);
     if (nargout >= 2)

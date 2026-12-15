@@ -12,6 +12,7 @@
 #include <numkit/value/tensor_ops.hpp>
 #include <numkit/value/object.hpp>
 #include <numkit/value/cell_ops.hpp>
+#include <numkit/value/struct_ops.hpp>
 #include "engine/engine_internal.hpp"
 #include "vm/vm.hpp"
 
@@ -38,14 +39,14 @@ keel::Array<keel::usize> resolveSubsForDim(const Value &sub, keel::usize dimLen,
 
 Value getStructSubField(const Value &S, keel::usize k, keel::StringRef fname)
 {
-    if (S.isStructArray() || S.dims().numel() > 1u) {
-        const auto &elem = S.structArrayElem(k);
+    if (structs::isArray(S) || S.dims().numel() > 1u) {
+        const auto &elem = structs::arrayElem(S, k);
         const Value *vp = elem.get(fname);
         if (!vp)
             throw numkit::Error(keel::format("Subscript struct missing field '{}'", fname).c_str());
         return *vp;
     }
-    return S.field(fname);
+    return structs::field(S, fname);
 }
 
 Value extractSubsCell(const Value &subsField, keel::Allocator *mr)
@@ -91,11 +92,11 @@ Value builtinSubsrefOne(const Value &cur, keel::StringRef kind, const Value &sub
             return EngineAccess::objectPropGet(eng, cur, fname, env);
         }
         if (cur.isStruct()) {
-            if (cur.isStructArray() || cur.numel() == 0u) {
+            if (structs::isArray(cur) || cur.numel() == 0u) {
                 const keel::usize n = cur.numel();
                 Value csl = cells::createCsl(n, mr);
                 for (keel::usize i = 0; i < n; ++i) {
-                    const Value *vp = cur.structArrayElem(i).get(fname);
+                    const Value *vp = structs::arrayElem(cur, i).get(fname);
                     if (!vp)
                         throw numkit::Error(keel::format("Reference to non-existent field '{}'", fname).c_str());
                     cells::cslAtMut(csl, i) = *vp;
@@ -103,7 +104,7 @@ Value builtinSubsrefOne(const Value &cur, keel::StringRef kind, const Value &sub
                 multiOutCsl = true;
                 return csl;
             }
-            return cur.field(fname);
+            return structs::field(cur, fname);
         }
         throw numkit::Error("Dot indexing is not supported for variables of this type.");
     }
@@ -253,20 +254,20 @@ Value builtinSubsasgnOne(Value cur, keel::StringRef kind, const Value &subsVal,
             return cur;
         }
         if (cur.isEmpty() || cur.isUnset())
-            cur = Value::structure(mr);
+            cur = structs::create(mr);
         if (!cur.isStruct())
             throw numkit::Error("Dot assignment requires a struct or object.");
-        if (cur.isStructArray()) {
+        if (structs::isArray(cur)) {
             if (rhsVal.isCsl()) {
                 if (cells::cslCount(rhsVal) != cur.numel())
                     throw numkit::Error("Number of items on left and right sides differ.");
                 for (keel::usize i = 0; i < cur.numel(); ++i)
-                    cur.setField(i, fname, cells::cslAt(rhsVal, i));
+                    structs::setField(cur, i, fname, cells::cslAt(rhsVal, i));
             } else {
-                cur.setFieldAll(fname, rhsVal);
+                structs::setFieldAll(cur, fname, rhsVal);
             }
         } else {
-            cur.field(fname) = rhsVal.isCsl() ? cells::cslAt(rhsVal, 0u) : rhsVal;
+            structs::fieldMut(cur, fname) = rhsVal.isCsl() ? cells::cslAt(rhsVal, 0u) : rhsVal;
         }
         return cur;
     }
@@ -478,10 +479,10 @@ keel::Array<Value> Engine::evalSubsrefChain(const Value &obj, const Value &S, ke
                 cls->subsref(self, margs.as_ref(), callNout, outs.as_mut_ref(), ctx);
                 if (K == 1u)
                     return outs;
-                Value tail = Value::structArray(1u, K - 1u, mr);
+                Value tail = structs::createArray(1u, K - 1u, mr);
                 for (keel::usize r = 0; r < K - 1u; ++r) {
-                    tail.setField(r, "type", getStructSubField(S, 1u + r, "type"));
-                    tail.setField(r, "subs", getStructSubField(S, 1u + r, "subs"));
+                    structs::setField(tail, r, "type", getStructSubField(S, 1u + r, "type"));
+                    structs::setField(tail, r, "subs", getStructSubField(S, 1u + r, "subs"));
                 }
                 return evalSubsrefChain(outs[0], tail, callNout, /*bypassCustom=*/false, env);
             }
@@ -499,10 +500,10 @@ keel::Array<Value> Engine::evalSubsrefChain(const Value &obj, const Value &S, ke
         // Check custom subsref for nested object encountered mid-chain (when not bypassed).
         if (idx > 0u && !bypassCustom && cur.isObject() && !shouldBypassCustomSubs(objects::classNameRef(cur))) {
             if (const BuiltinClass *cls = findClass(objects::classNameRef(cur)); cls && cls->subsref) {
-                Value rem = Value::structArray(1, K - idx, mr);
+                Value rem = structs::createArray(1, K - idx, mr);
                 for (keel::usize r = 0; r < K - idx; ++r) {
-                    rem.setField(r, "type", getStructSubField(S, idx + r, "type"));
-                    rem.setField(r, "subs", getStructSubField(S, idx + r, "subs"));
+                    structs::setField(rem, r, "type", getStructSubField(S, idx + r, "type"));
+                    structs::setField(rem, r, "subs", getStructSubField(S, idx + r, "subs"));
                 }
                 const keel::usize callNout = keel::max<keel::usize>(nout, 1u);
                 if (const auto *mfp = cls->methodFns.get("subsref")) {
@@ -587,10 +588,10 @@ Value Engine::evalSubsasgnChain(Value obj, const Value &S, const Value &rhsVal,
         if (!bypassThis && cur.isObject() && !shouldBypassCustomSubs(objects::classNameRef(cur))) {
             if (const BuiltinClass *cls = findClass(objects::classNameRef(cur)); cls && cls->subsasgn) {
                 keel::Allocator *mr = allocator();
-                Value rem = Value::structArray(1, K - sIdx, mr);
+                Value rem = structs::createArray(1, K - sIdx, mr);
                 for (keel::usize r = 0; r < K - sIdx; ++r) {
-                    rem.setField(r, "type", getStructSubField(S, sIdx + r, "type"));
-                    rem.setField(r, "subs", getStructSubField(S, sIdx + r, "subs"));
+                    structs::setField(rem, r, "type", getStructSubField(S, sIdx + r, "type"));
+                    structs::setField(rem, r, "subs", getStructSubField(S, sIdx + r, "subs"));
                 }
                 if (const auto *mfp = cls->methodFns.get("subsasgn")) {
                     Value callArgs[3] = {cur, rem, rhsVal};

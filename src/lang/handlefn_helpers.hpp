@@ -20,6 +20,7 @@
 #include <numkit/value/value.hpp>
 #include <numkit/value/fn_handle.hpp>
 #include <numkit/value/object.hpp>
+#include <numkit/value/struct_ops.hpp>
 
 namespace numkit::lang::detail::handlefn {
 
@@ -183,10 +184,10 @@ inline keel::Array<Value> evalHandleWithErrorHandler(Engine &eng,
     try {
         return eng.callFunctionHandleMulti(handle, callArgs, nout);
     } catch (const Error &e) {
-        Value errS = Value::structure(mr);
-        errS.field("identifier") = Value::fromString(e.identifier(), mr);
-        errS.field("message") = Value::fromString(e.what(), mr);
-        errS.field("index") = Value::scalar(keel::as<keel::f64>(elemIdx + 1u), mr);
+        Value errS = numkit::structs::create(mr);
+        numkit::structs::fieldMut(errS, "identifier") = Value::fromString(e.identifier(), mr);
+        numkit::structs::fieldMut(errS, "message") = Value::fromString(e.what(), mr);
+        numkit::structs::fieldMut(errS, "index") = Value::scalar(keel::as<keel::f64>(elemIdx + 1u), mr);
         keel::Array<Value> ehArgs(1u + callArgs.size());
         ehArgs[0] = keel::move(errS);
         for (keel::usize k = 0u; k < callArgs.size(); ++k)

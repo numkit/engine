@@ -12,6 +12,7 @@
 #include <numkit/value/fn_handle.hpp>
 #include <numkit/value/object.hpp>
 #include <numkit/value/cell_ops.hpp>
+#include <numkit/value/struct_ops.hpp>
 #include "engine/engine_internal.hpp"
 #include "vm/vm_internal.hpp"
 
@@ -517,10 +518,10 @@ bool VM::execCallMethod(const Instruction &I, Value *R,
     }
     if (!obj.isStruct())
         throw numkit::Error("Dot indexing requires a struct");
-    if (!obj.hasField(mname))
+    if (!structs::hasField(obj, mname))
         throw numkit::Error(
             keel::format("Reference to non-existent field '{}'", mname).c_str());
-    Value fv = obj.field(mname);
+    Value fv = structs::field(obj, mname);
     return execCallIndirectSpan(fv, I.a, argPtr, argN, R, frame, ip);
 }
 

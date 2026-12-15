@@ -15,6 +15,7 @@
 #include <numkit/value/object.hpp>
 #include <numkit/value/cell_ops.hpp>
 #include <numkit/value/string_ops.hpp>
+#include <numkit/value/struct_ops.hpp>
 
 namespace numkit::lang {
 namespace {
@@ -259,7 +260,7 @@ void rt_apply_nv_args(keel::ArrayRef<Value> args, keel::usize,
     const Value &extra = args[0];
     const Value &schemas = args[1];
 
-    Value s = Value::structure(mr);
+    Value s = structs::create(mr);
     keel::HashMap<keel::String, keel::usize> lowerIndex(mr);
 
     for (keel::usize i = 0u; i < schemas.numel(); ++i) {
@@ -271,7 +272,7 @@ void rt_apply_nv_args(keel::ArrayRef<Value> args, keel::usize,
             Value v = validateSingleArg(cells::at(sch, 4u), cells::at(sch, 1u).asStringRef(),
                                         cells::at(sch, 2u), cells::at(sch, 3u),
                                         fname, eng);
-            s.field(fname) = keel::move(v);
+            structs::fieldMut(s, fname) = keel::move(v);
         }
     }
 
@@ -287,13 +288,13 @@ void rt_apply_nv_args(keel::ArrayRef<Value> args, keel::usize,
         Value v = validateSingleArg(val, cells::at(sch, 1u).asStringRef(),
                                     cells::at(sch, 2u), cells::at(sch, 3u),
                                     canonical, eng);
-        s.field(canonical) = keel::move(v);
+        structs::fieldMut(s, canonical) = keel::move(v);
     };
 
     const keel::usize nRaw = extra.numel();
     if (nRaw == 1u && cells::at(extra, 0u).isStruct()) {
         const Value &inSt = cells::at(extra, 0u);
-        for (auto entry : inSt.structFields())
+        for (auto entry : structs::fields(inSt))
             applyPair(entry.key, entry.value);
     } else {
         if (nRaw % 2u != 0u) {

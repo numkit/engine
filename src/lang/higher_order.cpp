@@ -20,6 +20,7 @@
 #include <numkit/value/object.hpp>
 #include <numkit/value/cell_ops.hpp>
 #include <numkit/value/string_ops.hpp>
+#include <numkit/value/struct_ops.hpp>
 #include "engine/callback_builtin.hpp"
 #include "engine/engine_internal.hpp"
 #include "lang/handlefn_helpers.hpp"
@@ -454,9 +455,9 @@ Value packStructfunOutput(const keel::Array<Value> &results,
     if (uniform) {
         return packHigherOrderOutput(results, Dims(results.size(), 1u), true, "structfun", mr);
     }
-    Value out = Value::structure(mr);
+    Value out = structs::create(mr);
     for (keel::usize k = 0u; k < ordered.size() && k < results.size(); ++k) {
-        out.field(ordered[k].as_ref()) = results[k];
+        structs::fieldMut(out, ordered[k].as_ref()) = results[k];
     }
     return out;
 }
@@ -470,15 +471,15 @@ struct StructfunCallbackBuiltin : CallbackBuiltin
             return nullptr;
         if (!eng.isUserCodeHandle(args[0]))
             return nullptr;
-        if (!args[1].isStruct() || args[1].isStructArray())
+        if (!args[1].isStruct() || structs::isArray(args[1]))
             return nullptr;
         const hf::HigherOrderOpts opts = hf::parseHigherOrderOpts(args, 2u, "structfun");
         if (!opts.errorHandler.isUnset())
             return nullptr;
         const bool uniform = opts.uniform;
         auto *mr = eng.allocator();
-        const auto &fields = args[1].structFields();
-        const auto ordered = args[1].fieldNamesInOrder();
+        const auto &fields = structs::fields(args[1]);
+        const auto ordered = structs::fieldNamesInOrder(args[1]);
         auto orderedArc = keel::make_arc<keel::Array<keel::String>>();
         orderedArc->reserve(ordered.size());
         auto fieldVals = keel::make_arc<keel::Array<Value>>();
@@ -511,7 +512,7 @@ void rt_structfun(keel::ArrayRef<Value> args, keel::usize nargout, keel::MutArra
     if (args.size() < 2u)
         throw Error("structfun: requires at least 2 arguments (fn, S)",
                     0, 0, "structfun", "", "numkit:structfun:nargin");
-    if (!args[1].isStruct() || args[1].isStructArray())
+    if (!args[1].isStruct() || structs::isArray(args[1]))
         throw Error("structfun: second argument must be a scalar struct",
                     0, 0, "structfun", "", "numkit:structfun:notStruct");
     const hf::HigherOrderOpts opts = hf::parseHigherOrderOpts(args, 2u, "structfun");
@@ -524,8 +525,8 @@ void rt_structfun(keel::ArrayRef<Value> args, keel::usize nargout, keel::MutArra
         throw Error("structfun: @class output must use UniformOutput=false",
                     0, 0, "structfun", "", "numkit:structfun:nonUniform");
 
-    const auto &fields = args[1].structFields();
-    const auto ordered = args[1].fieldNamesInOrder(mr);
+    const auto &fields = structs::fields(args[1]);
+    const auto ordered = structs::fieldNamesInOrder(args[1], mr);
     const keel::usize n = ordered.size();
     auto applyElem = [&](keel::usize i, keel::MutArrayRef<Value> ou) {
         const auto *valPtr = fields.get(ordered[i]);

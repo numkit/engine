@@ -17,6 +17,7 @@
 #include <numkit/value/error.hpp>
 #include <numkit/value/object.hpp>
 #include <numkit/value/cell_ops.hpp>
+#include <numkit/value/struct_ops.hpp>
 #include "engine/script_batcher.hpp"
 #include "compiler/compiler.hpp"
 #include "debug/debugger.hpp"
@@ -299,19 +300,19 @@ Value makeExceptionStruct(keel::StringRef message,
                           keel::ArrayRef<CallStackFrame> stack,
                           keel::Allocator *mr)
 {
-    Value err = Value::structure(mr);
-    err.field("identifier") = identifier.empty() ? Value::matrix(0u, 0u, ValueType::CHAR, mr)
+    Value err = structs::create(mr);
+    structs::fieldMut(err, "identifier") = identifier.empty() ? Value::matrix(0u, 0u, ValueType::CHAR, mr)
                                                  : Value::fromString(identifier, mr);
-    err.field("message") = message.empty() ? Value::matrix(0u, 0u, ValueType::CHAR, mr)
+    structs::fieldMut(err, "message") = message.empty() ? Value::matrix(0u, 0u, ValueType::CHAR, mr)
                                            : Value::fromString(message, mr);
-    Value st = Value::structArray(stack.size(), 1, mr);
+    Value st = structs::createArray(stack.size(), 1, mr);
     for (keel::usize i = 0; i < stack.size(); ++i) {
-        st.setField(i, "file", Value::fromString(stack[i].file, mr));
-        st.setField(i, "name", Value::fromString(stack[i].name, mr));
-        st.setField(i, "line", Value::scalar(keel::as<keel::f64>(stack[i].line), mr));
+        structs::setField(st, i, "file", Value::fromString(stack[i].file, mr));
+        structs::setField(st, i, "name", Value::fromString(stack[i].name, mr));
+        structs::setField(st, i, "line", Value::scalar(keel::as<keel::f64>(stack[i].line), mr));
     }
-    err.field("stack") = keel::move(st);
-    err.field("cause") = cells::create(0, 1, mr);
+    structs::fieldMut(err, "stack") = keel::move(st);
+    structs::fieldMut(err, "cause") = cells::create(0, 1, mr);
     return err;
 }
 
@@ -328,11 +329,11 @@ Value makeMExceptionObject(keel::StringRef message,
     st->props.put(keel::String::from("message", alloc),
                   message.empty() ? Value::matrix(0u, 0u, ValueType::CHAR, alloc)
                                   : Value::fromString(message, alloc));
-    Value stk = Value::structArray(stack.size(), 1, alloc);
+    Value stk = structs::createArray(stack.size(), 1, alloc);
     for (keel::usize i = 0; i < stack.size(); ++i) {
-        stk.setField(i, "file", Value::fromString(stack[i].file, alloc));
-        stk.setField(i, "name", Value::fromString(stack[i].name, alloc));
-        stk.setField(i, "line", Value::scalar(keel::as<keel::f64>(stack[i].line), alloc));
+        structs::setField(stk, i, "file", Value::fromString(stack[i].file, alloc));
+        structs::setField(stk, i, "name", Value::fromString(stack[i].name, alloc));
+        structs::setField(stk, i, "line", Value::scalar(keel::as<keel::f64>(stack[i].line), alloc));
     }
     st->props.put(keel::String::from("stack", alloc), keel::move(stk));
     st->props.put(keel::String::from("cause", alloc), cells::create(0, 1, alloc));

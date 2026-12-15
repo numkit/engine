@@ -29,6 +29,7 @@
 #include <numkit/value/value.hpp>
 #include <numkit/value/object.hpp>
 #include <numkit/value/cell_ops.hpp>
+#include <numkit/value/struct_ops.hpp>
 
 #include "lang/lang_internal.hpp"
 
@@ -292,9 +293,9 @@ void builtin_nargchk(keel::ArrayRef<Value> args, keel::usize nargout,
     auto *mr = ctx.engine->allocator();
     const keel::f64 lo = args[0].toScalar(), hi = args[1].toScalar(), n = args[2].toScalar();
     auto makeErrStruct = [&](const char *msg, const char *id) {
-        Value s = Value::structure(mr);
-        s.field("message") = Value::fromString(msg, mr);
-        s.field("identifier") = Value::fromString(id, mr);
+        Value s = structs::create(mr);
+        structs::fieldMut(s, "message") = Value::fromString(msg, mr);
+        structs::fieldMut(s, "identifier") = Value::fromString(id, mr);
         return s;
     };
     if (n < lo) {
@@ -304,7 +305,7 @@ void builtin_nargchk(keel::ArrayRef<Value> args, keel::usize nargout,
         outs[0] = structMode ? makeErrStruct("Too many input arguments.", "MATLAB:nargchk:tooManyInputs")
                              : Value::fromString("Too many input arguments.", mr);
     } else {
-        outs[0] = structMode ? Value::structArray(0u, 0u, mr)
+        outs[0] = structMode ? structs::createArray(0u, 0u, mr)
                              : Value::matrix(0u, 0u, ValueType::DOUBLE, mr);
     }
 }

@@ -14,6 +14,7 @@
 #include <numkit/core/engine.hpp>
 #include <numkit/value/error.hpp>
 #include <numkit/value/value.hpp>
+#include <numkit/value/struct_ops.hpp>
 
 namespace numkit::lang {
 
@@ -175,25 +176,25 @@ void rt_dbstatus(keel::ArrayRef<Value>, keel::usize nargout,
                 active.push_back(BreakpointManager::Breakpoint{bp.id, bp.line, bp.enabled, bp.condition.clone(mr)});
         }
         const keel::usize nRows = active.size() + (stopErr ? 1u : 0u);
-        Value sa = Value::structArray(nRows, 1u, mr);
+        Value sa = structs::createArray(nRows, 1u, mr);
         keel::usize row = 0;
         for (const auto &bp : active) {
-            sa.setField(row, "name", Value::fromString("", mr));
-            sa.setField(row, "file", Value::fromString("", mr));
+            structs::setField(sa, row, "name", Value::fromString("", mr));
+            structs::setField(sa, row, "file", Value::fromString("", mr));
             Value lineArr = Value::scalar(keel::as<keel::f64>(bp.line), mr);
-            sa.setField(row, "line", keel::move(lineArr));
-            sa.setField(row, "anonymous", Value::scalar(0.0, mr));
-            sa.setField(row, "expression", Value::fromString(bp.condition.as_ref(), mr));
-            sa.setField(row, "cond", Value::fromString(bp.condition.empty() ? "" : "if", mr));
+            structs::setField(sa, row, "line", keel::move(lineArr));
+            structs::setField(sa, row, "anonymous", Value::scalar(0.0, mr));
+            structs::setField(sa, row, "expression", Value::fromString(bp.condition.as_ref(), mr));
+            structs::setField(sa, row, "cond", Value::fromString(bp.condition.empty() ? "" : "if", mr));
             ++row;
         }
         if (stopErr) {
-            sa.setField(row, "name", Value::fromString("error", mr));
-            sa.setField(row, "file", Value::fromString("", mr));
-            sa.setField(row, "line", Value::Empty);
-            sa.setField(row, "anonymous", Value::scalar(0.0, mr));
-            sa.setField(row, "expression", Value::fromString("", mr));
-            sa.setField(row, "cond", Value::fromString("error", mr));
+            structs::setField(sa, row, "name", Value::fromString("error", mr));
+            structs::setField(sa, row, "file", Value::fromString("", mr));
+            structs::setField(sa, row, "line", Value::Empty);
+            structs::setField(sa, row, "anonymous", Value::scalar(0.0, mr));
+            structs::setField(sa, row, "expression", Value::fromString("", mr));
+            structs::setField(sa, row, "cond", Value::fromString("error", mr));
         }
         outs[0] = keel::move(sa);
         return;

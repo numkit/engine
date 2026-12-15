@@ -23,6 +23,7 @@
 #include <numkit/value/tensor_ops.hpp>
 #include <numkit/value/object.hpp>
 #include <numkit/value/cell_ops.hpp>
+#include <numkit/value/struct_ops.hpp>
 #include <keel/vmath.h>
 
 #include "vm/vm_internal.hpp"
@@ -165,12 +166,12 @@ void VM::execCatOp(const Instruction &I, Value *R, const BytecodeChunk &chunk)
                     elems.push_back(dst);
                 if (src.isStruct()) {
                     keel::usize n = src.numel();
-                    if (n == 0 && !src.hasField(fname))
+                    if (n == 0 && !structs::hasField(src, fname))
                         throw numkit::Error(
                             keel::format("Reference to non-existent field '{}'", fname).c_str());
                     elems.reserve(n + 1);
                     for (keel::usize i = 0; i < n; ++i) {
-                        const auto &m = src.structArrayElem(i);
+                        const auto &m = structs::arrayElem(src, i);
                         const Value *vp = m.get(fname);
                         if (!vp)
                             throw numkit::Error(

@@ -21,6 +21,7 @@
 #include <numkit/value/index.hpp>
 #include <numkit/value/shape_ops.hpp>
 #include <numkit/value/object.hpp>
+#include <numkit/value/struct_ops.hpp>
 #include "engine/engine_internal.hpp"
 #include "vm/vm_internal.hpp"
 
@@ -461,10 +462,10 @@ bool VM::execCallNamedSingleSpan(keel::u16 dstReg, keel::i32 funcIdx, keel::u16 
                                           : funcName.substr(pos, nextDot - pos);
                 if (!cur.isStruct())
                     throw numkit::Error("Dot indexing requires a struct");
-                if (!cur.hasField(seg))
+                if (!structs::hasField(cur, seg))
                     throw numkit::Error(
                         keel::format("Reference to non-existent field '{}'", seg).c_str());
-                Value nextVal = cur.field(seg);
+                Value nextVal = structs::field(cur, seg);
                 cur = keel::move(nextVal);
                 if (nextDot == keel::kInvalidIndex)
                     break;
