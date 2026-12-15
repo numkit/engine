@@ -10,6 +10,7 @@
 #include "vm/vm.hpp"
 #include <numkit/core/engine.hpp>
 #include <numkit/value/error.hpp>
+#include <numkit/value/fn_handle.hpp>
 
 namespace numkit {
 
@@ -89,10 +90,10 @@ keel::u16 Compiler::compileAnonFunc(const ASTNode *node)
             return emitNestedFuncHandle(*ninfo);
         keel::u16 dst = tempReg();
         keel::StringRef sub = resolveFileSubfunc(node->strValue);
-        Value fh = Value::funcHandle(sub.empty() ? node->strValue.as_ref() : sub,
+        Value fh = fn_handle::create(sub.empty() ? node->strValue.as_ref() : sub,
                                      engine_.allocator());
         if (!sub.empty())
-            fh.setFuncHandleSource(node->strValue);
+            fn_handle::setSource(fh, node->strValue);
         keel::i32 constIdx = appendConstant(keel::move(fh));
         emitAD(OpCode::LOAD_CONST, dst, constIdx);
         return dst;
@@ -294,8 +295,8 @@ keel::u16 Compiler::compileAnonFunc(const ASTNode *node)
     if (capturedOuterRegs.empty()) {
         // No captures — simple func handle
         keel::u16 dst = tempReg();
-        Value fh = Value::funcHandle(anonName, engine_.allocator());
-        fh.setFuncHandleSource(node->strValue);   // reconstructed "@(...)..." for func2str
+        Value fh = fn_handle::create(anonName, engine_.allocator());
+        fn_handle::setSource(fh, node->strValue);   // reconstructed "@(...)..." for func2str
         keel::i32 constIdx = appendConstant(keel::move(fh));
         emitAD(OpCode::LOAD_CONST, dst, constIdx);
         return dst;
@@ -308,8 +309,8 @@ keel::u16 Compiler::compileAnonFunc(const ASTNode *node)
     keel::Array<keel::u16> elemRegs;
     // funcHandle constant
     keel::u16 fhReg = tempReg();
-    Value fh = Value::funcHandle(anonName, engine_.allocator());
-    fh.setFuncHandleSource(node->strValue);   // reconstructed "@(...)..." for func2str
+    Value fh = fn_handle::create(anonName, engine_.allocator());
+    fn_handle::setSource(fh, node->strValue);   // reconstructed "@(...)..." for func2str
     keel::i32 constIdx = appendConstant(keel::move(fh));
     emitAD(OpCode::LOAD_CONST, fhReg, constIdx);
     elemRegs.push_back(fhReg);

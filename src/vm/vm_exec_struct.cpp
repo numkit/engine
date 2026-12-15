@@ -12,6 +12,8 @@
 #include <numkit/core/engine.hpp>
 #include <numkit/value/index.hpp>
 #include <numkit/value/subscripts.hpp>
+#include <numkit/value/fn_handle.hpp>
+#include <numkit/value/object.hpp>
 #include "vm/vm_internal.hpp"
 
 namespace numkit {
@@ -39,7 +41,7 @@ keel::usize resolveObjectLinearIndex(const Value &obj, const keel::usize *coords
             stride *= obj.dims().dim(k);
         }
     }
-    if (linear >= obj.objectCount())
+    if (linear >= objects::count(obj))
         throw numkit::Error("Index exceeds object array bounds");
     return linear;
 }
@@ -86,7 +88,7 @@ void VM::execStructAndUpvalOp(const Instruction &I, Value *R,
         parseStructCoords(&R[I.c], nargs, coords);
         if (obj.isObject()) {
             keel::usize linear = resolveObjectLinearIndex(obj, coords, nargs);
-            R[I.a] = obj.objectSubArray(keel::ArrayRef<keel::usize>(&linear, 1), engine_.mr_);
+            R[I.a] = objects::subArray(obj, keel::ArrayRef<keel::usize>(&linear, 1), engine_.mr_);
             break;
         }
         keel::usize linear = ensureStructLinearIndex(obj, coords, nargs, engine_.allocator());
@@ -101,8 +103,8 @@ void VM::execStructAndUpvalOp(const Instruction &I, Value *R,
         parseStructCoords(&R[I.b], nargs, coords);
         if (obj.isObject()) {
             keel::usize linear = resolveObjectLinearIndex(obj, coords, nargs);
-            if (!obj.objectIsHandle())
-                obj.objectAssignLinear(keel::ArrayRef<keel::usize>(&linear, 1),
+            if (!objects::isHandle(obj))
+                objects::assignLinear(obj, keel::ArrayRef<keel::usize>(&linear, 1),
                                        R[I.e], R[I.e], engine_.mr_);
             break;
         }
@@ -159,7 +161,7 @@ void VM::execStructAndUpvalOp(const Instruction &I, Value *R,
         keel::u16 base = I.b, count = I.c;
         Value fh = R[base];
         if (count > 1)
-            fh.setFuncHandleCaptures(&R[base + 1], count - 1);
+            fn_handle::setCaptures(fh, &R[base + 1], count - 1);
         R[I.a] = keel::move(fh);
         break;
     }

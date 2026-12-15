@@ -20,6 +20,7 @@
 #include <numkit/core/engine.hpp>
 #include <numkit/value/index.hpp>
 #include <numkit/value/subscripts.hpp>
+#include <numkit/value/object.hpp>
 
 #include "engine/engine_internal.hpp"
 #include "vm/vm_internal.hpp"
@@ -62,7 +63,7 @@ bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Inst
             }
             case OpCode::CELL_GET: {
                 if (R[I.b].isObject()) {
-                    const BuiltinClass *cls = engine_.findClass(R[I.b].objectClassNameRef());
+                    const BuiltinClass *cls = engine_.findClass(objects::classNameRef(R[I.b]));
                     if (cls) {
                         if (const auto *bgFn = cls->methods.get("__brace_get")) {
                             Value self = R[I.b];
@@ -74,7 +75,7 @@ bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Inst
                             R[I.a] = keel::move(out[0]);
                             break;
                         }
-                        if (cls->subsref && !engine_.shouldBypassCustomSubs(R[I.b].objectClassNameRef())) {
+                        if (cls->subsref && !engine_.shouldBypassCustomSubs(objects::classNameRef(R[I.b]))) {
                             Value s = buildSubsStruct("{}", {R[I.c]}, engine_.mr_);
                             if (tryObjectSubsStructFrame(R[I.b], I.a, s, false, Value(), 1, frame, ip))
                                 return true;
@@ -119,7 +120,7 @@ bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Inst
             }
             case OpCode::CELL_GET_2D: {
                 if (R[I.b].isObject()) {
-                    const BuiltinClass *cls = engine_.findClass(R[I.b].objectClassNameRef());
+                    const BuiltinClass *cls = engine_.findClass(objects::classNameRef(R[I.b]));
                     if (cls) {
                         if (const auto *bgFn = cls->methods.get("__brace_get")) {
                             Value self = R[I.b];
@@ -131,7 +132,7 @@ bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Inst
                             R[I.a] = keel::move(out[0]);
                             break;
                         }
-                        if (cls->subsref && !engine_.shouldBypassCustomSubs(R[I.b].objectClassNameRef())) {
+                        if (cls->subsref && !engine_.shouldBypassCustomSubs(objects::classNameRef(R[I.b]))) {
                             Value s = buildSubsStruct("{}", {R[I.c], R[I.e]}, engine_.mr_);
                             if (tryObjectSubsStructFrame(R[I.b], I.a, s, false, Value(), 1, frame, ip))
                                 return true;
@@ -201,7 +202,7 @@ bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Inst
             }
             case OpCode::CELL_SET: {
                 if (R[I.a].isObject()) {
-                    const BuiltinClass *cls = engine_.findClass(R[I.a].objectClassNameRef());
+                    const BuiltinClass *cls = engine_.findClass(objects::classNameRef(R[I.a]));
                     if (cls) {
                         if (const auto *bsFn = cls->methods.get("__brace_set")) {
                             Value args[2] = {R[I.b], R[I.c]};
@@ -211,7 +212,7 @@ bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Inst
                                     keel::MutArrayRef<Value>(out, 1), ctx);
                             break;
                         }
-                        if (cls->subsasgn && !engine_.shouldBypassCustomSubs(R[I.a].objectClassNameRef())) {
+                        if (cls->subsasgn && !engine_.shouldBypassCustomSubs(objects::classNameRef(R[I.a]))) {
                             Value s = buildSubsStruct("{}", {R[I.b]}, engine_.mr_);
                             if (tryObjectSubsStructFrame(R[I.a], I.a, s, true, R[I.c], 1, frame, ip))
                                 return true;
@@ -278,7 +279,7 @@ bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Inst
             }
             case OpCode::CELL_SET_2D: {
                 if (R[I.a].isObject()) {
-                    const BuiltinClass *cls = engine_.findClass(R[I.a].objectClassNameRef());
+                    const BuiltinClass *cls = engine_.findClass(objects::classNameRef(R[I.a]));
                     if (cls) {
                         if (const auto *bsFn = cls->methods.get("__brace_set")) {
                             Value args[3] = {R[I.b], R[I.c], R[I.e]};
@@ -288,7 +289,7 @@ bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Inst
                                     keel::MutArrayRef<Value>(out, 1), ctx);
                             break;
                         }
-                        if (cls->subsasgn && !engine_.shouldBypassCustomSubs(R[I.a].objectClassNameRef())) {
+                        if (cls->subsasgn && !engine_.shouldBypassCustomSubs(objects::classNameRef(R[I.a]))) {
                             Value s = buildSubsStruct("{}", {R[I.b], R[I.c]}, engine_.mr_);
                             if (tryObjectSubsStructFrame(R[I.a], I.a, s, true, R[I.e], 1, frame, ip))
                                 return true;

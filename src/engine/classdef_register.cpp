@@ -12,6 +12,7 @@
 #include <keel/string.h>
 #include <numkit/core/engine.hpp>
 #include <numkit/value/error.hpp>
+#include <numkit/value/object.hpp>
 #include "compiler/compiler.hpp"
 #include "engine/engine_internal.hpp"
 
@@ -472,7 +473,7 @@ void Engine::registerClassDefImpl_(const ASTNode *cd, keel::StringRef qualifiedN
                 CallContext ctx{this, workspaceEnv_.get()};
                 Value inst = ecls->construct(keel::ArrayRef<Value>(args.data(), args.size()), ctx);
                 if (inst.isObject())
-                    inst.objectStateMut()->enumName = child->strValue.clone();
+                    objects::stateMut(inst)->enumName = child->strValue.clone();
                 auto instPtr = keel::make_arc<Value>(keel::move(inst));
                 registerDynamicFunction(desc->name, child->strValue,
                                         [instPtr](keel::ArrayRef<Value>, keel::usize,

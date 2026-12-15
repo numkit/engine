@@ -17,6 +17,7 @@
 #include <numkit/value/fn_handle.hpp>
 #include <numkit/value/value.hpp>
 #include <numkit/value/subscripts.hpp>
+#include <numkit/value/object.hpp>
 #include "engine/callback_builtin.hpp"
 #include "engine/engine_internal.hpp"
 #include "lang/handlefn_helpers.hpp"
@@ -69,7 +70,7 @@ static Value packHigherOrderOutput(const keel::Array<Value> &results, const Dims
                         0, 0, fn, "", keel::format_small<96>("numkit:{}:notScalar", fn).c_str());
     }
     if (results[0].isObject())
-        return Value::objectConcatN(results.data(), n, outDims, mr);
+        return objects::concatN(results.data(), n, outDims, mr);
     if (results[0].isLogical()) {
         Value out = allocMatrixShape(outDims, ValueType::LOGICAL, mr);
         for (keel::usize k = 0u; k < n; ++k)

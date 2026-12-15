@@ -19,6 +19,7 @@
 
 #include <numkit/core/engine.hpp>
 #include <numkit/value/value.hpp>
+#include <numkit/value/fn_handle.hpp>
 
 
 namespace numkit::lang {
@@ -116,13 +117,13 @@ void rt_str2func(keel::ArrayRef<Value> args, keel::usize /*nargout*/,
         if (s[j] == '(') {
             outs[0] = coreEngine(ctx).eval(s.as_ref(), true);
         } else {
-            outs[0] = Value::funcHandle(s.substr(j), ctx.engine->allocator());
+            outs[0] = fn_handle::create(s.substr(j), ctx.engine->allocator());
         }
     } else {
         if (s.empty())
             throw numkit::Error("str2func: function name must not be empty",
                                 0, 0, "str2func", "", "numkit:str2func:emptyName");
-        outs[0] = Value::funcHandle(s.as_ref(), ctx.engine->allocator());
+        outs[0] = fn_handle::create(s.as_ref(), ctx.engine->allocator());
     }
 }
 
@@ -135,8 +136,8 @@ void rt_func2str(keel::ArrayRef<Value> args, keel::usize /*nargout*/,
     const Value *h = &args[0];
     if (!h->isFuncHandle())
         throw numkit::Error("func2str: argument must be a function handle");
-    const keel::StringRef name = h->funcHandleNameRef();
-    const keel::StringRef src = h->funcHandleSourceRef();
+    const keel::StringRef name = fn_handle::nameRef(*h);
+    const keel::StringRef src = fn_handle::sourceRef(*h);
     const bool isAnon = name.starts_with("__anon_");
     if (!src.empty()) {
         outs[0] = Value::fromString(src, ctx.engine->allocator());

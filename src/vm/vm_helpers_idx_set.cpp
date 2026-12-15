@@ -12,6 +12,7 @@
 #include <numkit/value/index.hpp>
 #include <numkit/value/shape_ops.hpp>
 #include <numkit/value/subscripts.hpp>
+#include <numkit/value/object.hpp>
 #include "engine/engine_internal.hpp"
 #include "vm/vm_internal.hpp"
 
@@ -56,7 +57,7 @@ bool VM::execIndexSet1DSlow(const Instruction &I, Value *R,
     }
     if (engine_.prepareObjectArrayStore(R[I.a], R[I.c])) {
         Value &dst = R[I.a];
-        keel::Array<keel::usize> pos = resolveStoreSubscript(ix, dst.objectCount());
+        keel::Array<keel::usize> pos = resolveStoreSubscript(ix, objects::count(dst));
         engine_.objectStoreSlice(
             dst, keel::ArrayRef<keel::Array<keel::usize>>(&pos, 1),
             R[I.c], currentCallEnv());
@@ -65,7 +66,7 @@ bool VM::execIndexSet1DSlow(const Instruction &I, Value *R,
     if (R[I.a].isObject())
         throw numkit::Error(
             keel::format("'()' assignment is not defined for class '{}'",
-                         R[I.a].objectClassNameRef())
+                         objects::classNameRef(R[I.a]))
                 .c_str());
 
     if (vm::isDoubleScalar(ix)) {
@@ -152,9 +153,9 @@ bool VM::execIndexSet2DValues(keel::u16 dstReg, const Value &ri, const Value &ci
     }
     if (engine_.prepareObjectArrayStore(R[dstReg], val)) {
         Value &dst = R[dstReg];
-        const keel::usize rDim = (dst.isObject() && dst.objectCount() > 0)
+        const keel::usize rDim = (dst.isObject() && objects::count(dst) > 0)
                                 ? dst.dims().rows() : val.dims().rows();
-        const keel::usize cDim = (dst.isObject() && dst.objectCount() > 0)
+        const keel::usize cDim = (dst.isObject() && objects::count(dst) > 0)
                                 ? dst.dims().cols() : val.numel();
         keel::Array<keel::usize> perDim[2] = {
             resolveStoreSubscript(ri, rDim),
@@ -167,7 +168,7 @@ bool VM::execIndexSet2DValues(keel::u16 dstReg, const Value &ri, const Value &ci
     if (R[dstReg].isObject())
         throw numkit::Error(
             keel::format("'()' assignment is not defined for class '{}'",
-                         R[dstReg].objectClassNameRef())
+                         objects::classNameRef(R[dstReg]))
                 .c_str());
 
     auto rowIds = ResolvedSubscript::resolveUnchecked(ri, engine_.mr_);
@@ -266,7 +267,7 @@ bool VM::execIndexSetND(const Instruction &I, Value *R,
     if (R[I.a].isObject())
         throw numkit::Error(
             keel::format("'()' assignment is not defined for class '{}'",
-                         R[I.a].objectClassNameRef())
+                         objects::classNameRef(R[I.a]))
                 .c_str());
 
     if (ndims == 3) {

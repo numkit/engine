@@ -11,6 +11,7 @@
 #include <numkit/core/engine.hpp>
 #include <numkit/value/index.hpp>
 #include <numkit/value/subscripts.hpp>
+#include <numkit/value/object.hpp>
 #include "vm/vm_internal.hpp"
 
 namespace numkit {
@@ -442,7 +443,7 @@ VM::DispatchStep VM::execColdOpcode(const Instruction &I, const Instruction *&ip
     case OpCode::JMP_IF_NOT_CUSTOM_SUBS: {
         bool match = false;
         if (R[I.a].isObject()) {
-            const keel::StringRef cn = R[I.a].objectClassNameRef();
+            const keel::StringRef cn = objects::classNameRef(R[I.a]);
             if (!engine_.shouldBypassCustomSubs(cn)) {
                 const BuiltinClass *cls = engine_.findClass(cn);
                 if (cls && ((I.b != 0u) ? (cls->subsasgn ? true : false) : (cls->subsref ? true : false)))
@@ -511,7 +512,7 @@ VM::DispatchStep VM::execColdOpcode(const Instruction &I, const Instruction *&ip
     case OpCode::CSL_FIELD_COUNT: {
         const Value &obj = R[I.b];
         const keel::usize cnt = obj.isStruct() ? obj.numel()
-                                               : (obj.isObject() ? obj.objectCount() : 1u);
+                                               : (obj.isObject() ? objects::count(obj) : 1u);
         R[I.a] = Value::scalar(keel::as<keel::f64>(cnt), engine_.mr_);
         return DispatchStep::Next;
     }
@@ -548,7 +549,7 @@ VM::DispatchStep VM::execColdOpcode(const Instruction &I, const Instruction *&ip
             return DispatchStep::Next;
         return execAssertDef(I, R, frame, ip, chunk) ? DispatchStep::EnterFrame : DispatchStep::Next;
     case OpCode::CLEAR_VAR: {
-        const bool wasHandle = R[I.a].isObject() && R[I.a].objectIsHandle();
+        const bool wasHandle = R[I.a].isObject() && objects::isHandle(R[I.a]);
         R[I.a] = Value::deleted();
         if (wasHandle && engine_.hasPendingFinalizers()) {
             frame.ip = ip + 1;

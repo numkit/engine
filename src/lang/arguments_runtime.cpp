@@ -11,6 +11,8 @@
 #include <numkit/value/error.hpp>
 #include <numkit/value/value.hpp>
 #include <numkit/value/tensor_ops.hpp>
+#include <numkit/value/fn_handle.hpp>
+#include <numkit/value/object.hpp>
 
 namespace numkit::lang {
 namespace {
@@ -45,13 +47,13 @@ Value coerceToClass(const Value &val, keel::StringRef cls, Engine &eng)
     keel::Allocator *mr = eng.allocator();
 
     keel::StringRef actualCls = val.isObject()
-                                    ? val.objectClassNameRef()
+                                    ? objects::classNameRef(val)
                                     : keel::StringRef(mtypeName(val.type()));
     if (actualCls == cls)
         return val;
 
     if (val.isObject()) {
-        const BuiltinClass *desc = eng.findClass(val.objectClassNameRef());
+        const BuiltinClass *desc = eng.findClass(objects::classNameRef(val));
         if (desc) {
             for (const auto &s : desc->superclasses)
                 if (s == cls)
@@ -67,7 +69,7 @@ Value coerceToClass(const Value &val, keel::StringRef cls, Engine &eng)
                                      actualCls, cls).c_str(),
                         0, 0, "arguments", "", "numkit:validation:UnableToConvert");
         }
-        auto res = eng.callFunctionHandleMulti(Value::funcHandle(cls, mr),
+        auto res = eng.callFunctionHandleMulti(fn_handle::create(cls, mr),
                                                keel::ArrayRef<Value>(&val, 1), 1);
         return res.empty() ? val : res[0];
     }
@@ -78,7 +80,7 @@ Value coerceToClass(const Value &val, keel::StringRef cls, Engine &eng)
                                      actualCls, cls).c_str(),
                         0, 0, "arguments", "", "numkit:validation:UnableToConvert");
         }
-        auto res = eng.callFunctionHandleMulti(Value::funcHandle(cls, mr),
+        auto res = eng.callFunctionHandleMulti(fn_handle::create(cls, mr),
                                                keel::ArrayRef<Value>(&val, 1), 1);
         return res.empty() ? val : res[0];
     }

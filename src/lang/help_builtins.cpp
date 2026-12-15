@@ -17,6 +17,7 @@
 #include <numkit/core/engine.hpp>
 #include <numkit/value/error.hpp>
 #include <numkit/value/value.hpp>
+#include <numkit/value/object.hpp>
 
 namespace numkit::lang {
 
@@ -262,7 +263,7 @@ void rt_categories(keel::ArrayRef<Value> args, keel::usize nargout,
 {
     Engine &eng = coreEngine(ctx);
     if (!args.empty()) {
-        if (args[0].isObject() && args[0].objectClassNameRef() == "categorical") {
+        if (args[0].isObject() && objects::classNameRef(args[0]) == "categorical") {
             if (const BuiltinClass *cls = eng.findClass("categorical")) {
                 if (const ObjectMethod *m = cls->methods.get(keel::StringRef("categories"))) {
                     Value selfCopy = args[0];

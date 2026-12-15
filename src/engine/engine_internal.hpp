@@ -468,11 +468,11 @@ inline bool isDeletedHandleAllowedMethod(keel::StringRef name) noexcept
 
 inline void ensureValidHandleObject(const Value &obj)
 {
-    if (!obj.isObject() || !obj.objectIsHandle())
+    if (!obj.isObject() || !objects::isHandle(obj))
         return;
-    const keel::usize n = obj.objectCount();
+    const keel::usize n = objects::count(obj);
     for (keel::usize i = 0; i < n; ++i) {
-        const ObjectState *st = obj.objectStateAt(i);
+        const ObjectState *st = objects::stateAt(obj, i);
         if (st && st->deleted) {
             throw numkit::Error("Invalid or deleted object.", 0, 0, "", "",
                                 "numkit:class:InvalidHandle");

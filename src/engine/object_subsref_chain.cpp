@@ -10,6 +10,7 @@
 #include <numkit/value/index.hpp>
 #include <numkit/value/subscripts.hpp>
 #include <numkit/value/tensor_ops.hpp>
+#include <numkit/value/object.hpp>
 #include "engine/engine_internal.hpp"
 #include "vm/vm.hpp"
 
@@ -72,7 +73,7 @@ Value builtinSubsrefOne(const Value &cur, keel::StringRef kind, const Value &sub
     if (kind == ".") {
         const keel::StringRef fname = subsVal.asStringRef();
         if (cur.isObject()) {
-            const keel::usize n = cur.objectCount();
+            const keel::usize n = objects::count(cur);
             if (n != 1u) {
                 if (n == 0u) {
                     multiOutCsl = true;
@@ -80,7 +81,7 @@ Value builtinSubsrefOne(const Value &cur, keel::StringRef kind, const Value &sub
                 }
                 Value csl = Value::csl(n, mr);
                 for (keel::usize i = 0; i < n; ++i) {
-                    Value el = cur.objectSubArray(keel::ArrayRef<keel::usize>(&i, 1), mr);
+                    Value el = objects::subArray(cur, keel::ArrayRef<keel::usize>(&i, 1), mr);
                     csl.cslAt(i) = EngineAccess::objectPropGet(eng, el, fname, env);
                 }
                 multiOutCsl = true;
@@ -110,7 +111,7 @@ Value builtinSubsrefOne(const Value &cur, keel::StringRef kind, const Value &sub
     const keel::usize nd = subCell.numel();
     if (kind == "{}") {
         if (cur.isObject()) {
-            const BuiltinClass *cls = eng.findClass(cur.objectClassNameRef());
+            const BuiltinClass *cls = eng.findClass(objects::classNameRef(cur));
             if (cls) {
                 if (const auto *bg = cls->methods.get("__brace_get")) {
                     keel::Array<Value> args(nd);
@@ -125,7 +126,7 @@ Value builtinSubsrefOne(const Value &cur, keel::StringRef kind, const Value &sub
             }
             throw numkit::Error(
                 keel::format("Brace indexing is not supported for class '{}'",
-                             cur.objectClassNameRef()).c_str());
+                             objects::classNameRef(cur)).c_str());
         }
         if (!cur.isCell())
             throw numkit::Error("Brace indexing requires a cell array.");
@@ -176,9 +177,9 @@ Value builtinSubsrefOne(const Value &cur, keel::StringRef kind, const Value &sub
         if (nd == 1u) {
             if (isColonStr(subCell.cellAt(0))) {
                 if (cur.isObject()) {
-                    keel::Array<keel::usize> all(cur.objectCount());
+                    keel::Array<keel::usize> all(objects::count(cur));
                     keel::iota(all.begin(), all.end(), keel::usize{0});
-                    return cur.objectSubArray(all.as_ref(), mr);
+                    return objects::subArray(cur, all.as_ref(), mr);
                 }
                 if (cur.isCell()) {
                     Value col = Value::cell(cur.numel(), 1, mr);
@@ -189,8 +190,8 @@ Value builtinSubsrefOne(const Value &cur, keel::StringRef kind, const Value &sub
                 return reshapeDims(cur, Dims(cur.numel(), 1u), mr);
             }
             if (cur.isObject()) {
-                auto idxs = resolveIndices(subCell.cellAt(0), cur.objectCount());
-                return cur.objectSubArray(idxs.as_ref(), mr);
+                auto idxs = resolveIndices(subCell.cellAt(0), objects::count(cur));
+                return objects::subArray(cur, idxs.as_ref(), mr);
             }
             if (cur.isCell()) {
                 auto idxs = resolveIndices(subCell.cellAt(0), cur.numel());
@@ -237,7 +238,7 @@ Value builtinSubsasgnOne(Value cur, keel::StringRef kind, const Value &subsVal,
     if (kind == ".") {
         const keel::StringRef fname = subsVal.asStringRef();
         if (cur.isObject()) {
-            const keel::String cn = keel::String::from(cur.objectClassNameRef());
+            const keel::String cn = keel::String::from(objects::classNameRef(cur));
             if (const UserFunction *s = EngineAccess::classSetter(eng, cn, fname)) {
                 EngineAccess::enforcePropSetAccess(eng, cn, fname);
                 Value callArgs[2] = {cur, rhsVal};
@@ -273,7 +274,7 @@ Value builtinSubsasgnOne(Value cur, keel::StringRef kind, const Value &subsVal,
     const keel::usize nd = subCell.numel();
     if (kind == "{}") {
         if (cur.isObject()) {
-            const BuiltinClass *cls = eng.findClass(cur.objectClassNameRef());
+            const BuiltinClass *cls = eng.findClass(objects::classNameRef(cur));
             if (cls) {
                 if (const auto *bs = cls->methods.get("__brace_set")) {
                     keel::Array<Value> args(nd + 1u);
@@ -288,7 +289,7 @@ Value builtinSubsasgnOne(Value cur, keel::StringRef kind, const Value &subsVal,
             }
             throw numkit::Error(
                 keel::format("Brace assignment is not supported for class '{}'",
-                             cur.objectClassNameRef()).c_str());
+                             objects::classNameRef(cur)).c_str());
         }
         if (cur.isEmpty() || cur.isUnset())
             cur = Value::cell(0, 0, mr);
@@ -355,8 +356,8 @@ Value builtinSubsasgnOne(Value cur, keel::StringRef kind, const Value &subsVal,
         if (EngineAccess::prepareObjectArrayStore(eng, cur, rhsVal)) {
             keel::Array<keel::Array<keel::usize>> perDim(nd);
             for (keel::usize i = 0; i < nd; ++i) {
-                const keel::usize dLen = (cur.isObject() && cur.objectCount() > 0u)
-                    ? (nd == 1u ? cur.objectCount()
+                const keel::usize dLen = (cur.isObject() && objects::count(cur) > 0u)
+                    ? (nd == 1u ? objects::count(cur)
                                 : (keel::as<keel::i32>(i) < cur.dims().ndim()
                                        ? cur.dims().dim(keel::as<keel::i32>(i))
                                        : 1u))
@@ -419,7 +420,7 @@ const BytecodeChunk *Engine::resolveSubsStructChunk(const Value &self, const Val
 {
     if (!self.isObject())
         return nullptr;
-    const keel::StringRef cn = self.objectClassNameRef();
+    const keel::StringRef cn = objects::classNameRef(self);
     if (shouldBypassCustomSubs(cn))
         return nullptr;
     const BuiltinClass *cls = findClass(cn);
@@ -453,9 +454,9 @@ keel::Array<Value> Engine::evalSubsrefChain(const Value &obj, const Value &S, ke
     }
     const keel::usize K = S.numel();
     const bool bypassFirst = bypassCustom || shouldBypassCustomSubs(
-        obj.isObject() ? obj.objectClassNameRef() : keel::StringRef{});
+        obj.isObject() ? objects::classNameRef(obj) : keel::StringRef{});
     if (!bypassFirst && obj.isObject()) {
-        if (const BuiltinClass *cls = findClass(obj.objectClassNameRef()); cls && cls->subsref) {
+        if (const BuiltinClass *cls = findClass(objects::classNameRef(obj)); cls && cls->subsref) {
             const keel::usize callNout = keel::max<keel::usize>(nout, 1u);
             if (const auto *mfp = cls->methodFns.get("subsref")) {
                 Value callArgs[2] = {obj, S};
@@ -495,8 +496,8 @@ keel::Array<Value> Engine::evalSubsrefChain(const Value &obj, const Value &S, ke
         const keel::StringRef kind = typeV.asStringRef();
 
         // Check custom subsref for nested object encountered mid-chain (when not bypassed).
-        if (idx > 0u && !bypassCustom && cur.isObject() && !shouldBypassCustomSubs(cur.objectClassNameRef())) {
-            if (const BuiltinClass *cls = findClass(cur.objectClassNameRef()); cls && cls->subsref) {
+        if (idx > 0u && !bypassCustom && cur.isObject() && !shouldBypassCustomSubs(objects::classNameRef(cur))) {
+            if (const BuiltinClass *cls = findClass(objects::classNameRef(cur)); cls && cls->subsref) {
                 Value rem = Value::structArray(1, K - idx, mr);
                 for (keel::usize r = 0; r < K - idx; ++r) {
                     rem.setField(r, "type", getStructSubField(S, idx + r, "type"));
@@ -533,7 +534,7 @@ keel::Array<Value> Engine::evalSubsrefChain(const Value &obj, const Value &S, ke
         if (kind == "." && cur.isObject() && idx + 1u < K
             && getStructSubField(S, idx + 1u, "type").asStringRef() == "()") {
             const keel::StringRef mname = subsV.asStringRef();
-            const BuiltinClass *cls = findClass(cur.objectClassNameRef());
+            const BuiltinClass *cls = findClass(objects::classNameRef(cur));
             const bool isProp = cls && hasClassProp(*cls, mname);
             if (cls && !isProp && cls->methods.contains(mname)) {
                 Value callSubs = extractSubsCell(getStructSubField(S, idx + 1u, "subs"), mr);
@@ -582,8 +583,8 @@ Value Engine::evalSubsasgnChain(Value obj, const Value &S, const Value &rhsVal,
     const keel::usize K = S.numel();
 
     auto recurseAt = [&](auto &selfRef, Value cur, keel::usize sIdx, bool bypassThis) -> Value {
-        if (!bypassThis && cur.isObject() && !shouldBypassCustomSubs(cur.objectClassNameRef())) {
-            if (const BuiltinClass *cls = findClass(cur.objectClassNameRef()); cls && cls->subsasgn) {
+        if (!bypassThis && cur.isObject() && !shouldBypassCustomSubs(objects::classNameRef(cur))) {
+            if (const BuiltinClass *cls = findClass(objects::classNameRef(cur)); cls && cls->subsasgn) {
                 keel::Allocator *mr = allocator();
                 Value rem = Value::structArray(1, K - sIdx, mr);
                 for (keel::usize r = 0; r < K - sIdx; ++r) {
@@ -632,15 +633,15 @@ Value Engine::evalSubsasgnChain(Value obj, const Value &S, const Value &rhsVal,
     };
 
     const bool bypassFirst = bypassCustom || shouldBypassCustomSubs(
-        obj.isObject() ? obj.objectClassNameRef() : keel::StringRef{});
+        obj.isObject() ? objects::classNameRef(obj) : keel::StringRef{});
     return recurseAt(recurseAt, keel::move(obj), 0u, bypassFirst);
 }
 
 keel::usize Engine::evalNumArgsFromSubscript(const Value &obj, const Value &S, const Value &ctxArg,
                                              bool bypassCustom, Environment *env)
 {
-    if (!bypassCustom && obj.isObject() && !shouldBypassCustomSubs(obj.objectClassNameRef())) {
-        if (const BuiltinClass *cls = findClass(obj.objectClassNameRef())) {
+    if (!bypassCustom && obj.isObject() && !shouldBypassCustomSubs(objects::classNameRef(obj))) {
+        if (const BuiltinClass *cls = findClass(objects::classNameRef(obj))) {
             if (const auto *m = cls->methods.get("numArgumentsFromSubscript")) {
                 Value self = obj;
                 Value args[2] = {S, ctxArg};
@@ -676,7 +677,7 @@ keel::usize Engine::evalNumArgsFromSubscript(const Value &obj, const Value &S, c
         if (obj.isStruct())
             return obj.numel();
         if (obj.isObject())
-            return obj.objectCount();
+            return objects::count(obj);
         return 1u;
     }
     return 1u;

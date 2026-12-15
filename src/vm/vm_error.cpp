@@ -11,6 +11,7 @@
 #include <numkit/core/engine.hpp>
 #include "vm/vm.hpp"
 #include <numkit/value/error.hpp>
+#include <numkit/value/object.hpp>
 
 namespace numkit {
 
@@ -119,7 +120,7 @@ bool VM::dispatchTryCatch(const char *msg, const char *identifier)
     Value exObj = makeMExceptionObject(msg, identifier, stack.as_ref(), keel::default_allocator());
     Value cause = EngineAccess::takePendingThrowCause(engine_);
     if (!cause.isUnset() && cause.isCell()) {
-        if (auto *st = exObj.objectStateMut())
+        if (auto *st = objects::stateMut(exObj))
             st->props.put(keel::String("cause", keel::default_allocator()), cause);
         Value le = engine_.lastError();
         le.field("cause") = keel::move(cause);

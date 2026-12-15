@@ -12,6 +12,7 @@
 #include <numkit/sys/plugin.hpp>
 #include <numkit/value/error.hpp>
 #include <numkit/value/value.hpp>
+#include <numkit/value/object.hpp>
 
 namespace numkit {
 
@@ -156,14 +157,14 @@ inline Value makeUpvalueBox(Value init = Value(), keel::Allocator *mr = nullptr)
     auto *res = mr ? mr : keel::default_allocator();
     auto st = keel::make_arc_in<ObjectState>(res, res);
     st->native = keel::make_arc_in<UpvaluePayload>(res, keel::move(init));
-    return Value::object("__upvalue__", keel::move(st), /*isHandle=*/true, res);
+    return objects::create("__upvalue__", keel::move(st), /*isHandle=*/true, res);
 }
 
 inline UpvaluePayload *asUpvalueBox(const Value &v) noexcept
 {
-    if (!v.isObject() || v.objectClassNameRef() != "__upvalue__")
+    if (!v.isObject() || objects::classNameRef(v) != "__upvalue__")
         return nullptr;
-    const ObjectState *st = v.objectStateConst();
+    const ObjectState *st = objects::stateConst(v);
     return st ? static_cast<UpvaluePayload *>(st->native.get()) : nullptr;
 }
 

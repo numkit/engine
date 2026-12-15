@@ -12,6 +12,7 @@
 #include <keel/string.h>
 #include <numkit/core/engine.hpp>
 #include <numkit/value/error.hpp>
+#include <numkit/value/object.hpp>
 #include "compiler/compiler.hpp"
 #include "engine/engine_internal.hpp"
 #include "vm/vm.hpp"
@@ -48,10 +49,10 @@ const BuiltinClass *Engine::findClass(keel::StringRef name) const
 
 keel::String Engine::formatObjectDisplay(keel::StringRef name, const Value &obj) const
 {
-    const keel::StringRef clsName = obj.objectClassNameRef();
+    const keel::StringRef clsName = objects::classNameRef(obj);
     const BuiltinClass *cls = findClass(clsName);
     keel::String body;
-    const keel::usize n = obj.objectCount();
+    const keel::usize n = objects::count(obj);
     if (cls && cls->dispText) {
         body = cls->dispText(obj);
     }
@@ -79,9 +80,9 @@ keel::String Engine::formatObjectDisplay(keel::StringRef name, const Value &obj)
 
 void Engine::displayObject(keel::StringRef name, const Value &obj)
 {
-    const BuiltinClass *cls = findClass(obj.objectClassNameRef());
+    const BuiltinClass *cls = findClass(objects::classNameRef(obj));
     // Custom disp/display only for a scalar object; arrays use the default.
-    if (cls && obj.objectCount() == 1) {
+    if (cls && objects::count(obj) == 1) {
         auto call = [&](const ObjectMethod &m) {
             Value self = obj;
             Value outBuf[1];
@@ -115,7 +116,7 @@ bool Engine::tryObjectBinaryOp(keel::StringRef op, const Value &lhs, const Value
     // The dominant object decides the class (first object operand wins —
     // v1 dispatch fidelity, see object_model.md §3).
     const Value &dom = lhs.isObject() ? lhs : rhs;
-    const keel::StringRef clsName = dom.objectClassNameRef();
+    const keel::StringRef clsName = objects::classNameRef(dom);
     const BuiltinClass *cls = findClass(clsName);
     if (const char *mname = operatorMethodName(op); cls && mname) {
         if (const auto *m = cls->ops.get(mname)) {
@@ -137,7 +138,7 @@ bool Engine::tryObjectUnaryOp(keel::StringRef op, const Value &operand,
 {
     if (!operand.isObject())
         return false;
-    const keel::StringRef clsName = operand.objectClassNameRef();
+    const keel::StringRef clsName = objects::classNameRef(operand);
     const BuiltinClass *cls = findClass(clsName);
     if (const char *mname = unaryOperatorMethodName(op); cls && mname) {
         if (const auto *m = cls->ops.get(mname)) {
@@ -194,7 +195,7 @@ const BytecodeChunk *Engine::resolveBinaryOpChunk(keel::StringRef op, const Valu
     if (!lhs.isObject() && !rhs.isObject())
         return nullptr; // numeric fast path
     const Value &dom = lhs.isObject() ? lhs : rhs; // first object operand wins
-    const keel::StringRef cn = dom.objectClassNameRef();
+    const keel::StringRef cn = objects::classNameRef(dom);
     const BuiltinClass *cls = findClass(cn);
     const char *mname = operatorMethodName(op);
     if (!cls || !mname)
@@ -219,7 +220,7 @@ const BytecodeChunk *Engine::resolveUnaryOpChunk(keel::StringRef op, const Value
 {
     if (!operand.isObject())
         return nullptr;
-    const keel::StringRef cn = operand.objectClassNameRef();
+    const keel::StringRef cn = objects::classNameRef(operand);
     const BuiltinClass *cls = findClass(cn);
     const char *mname = unaryOperatorMethodName(op);
     if (!cls || !mname)
@@ -416,7 +417,7 @@ Value Engine::makeDefaultInstance(keel::StringRef className)
         if (desc->methods.contains("delete"))
             classReg_->registerFinalizer(st);
     }
-    return Value::object(desc->name, st, desc->isHandle, mr_);
+    return objects::create(desc->name, st, desc->isHandle, mr_);
 }
 
 const UserFunction *Engine::classCtor(keel::StringRef className) const

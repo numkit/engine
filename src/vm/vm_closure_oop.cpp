@@ -11,6 +11,7 @@
 #include "engine/engine_internal.hpp"
 #include "vm/vm.hpp"
 #include "vm/vm_internal.hpp"
+#include <numkit/value/fn_handle.hpp>
 
 namespace numkit {
 
@@ -554,16 +555,16 @@ bool VM::pushCallbackFrame(const Value &handle, keel::ArrayRef<Value> args, keel
     if (!handle.isFuncHandle())
         return false;
     keel::Array<Value> withCaptures;
-    if (handle.funcHandleCaptureCount() > 0) {
-        const keel::usize ncaps = handle.funcHandleCaptureCount();
+    if (fn_handle::captureCount(handle) > 0) {
+        const keel::usize ncaps = fn_handle::captureCount(handle);
         withCaptures.reserve(args.size() + ncaps);
         for (const auto &a : args)
             withCaptures.push_back(a);
         for (keel::usize i = 0; i < ncaps; ++i)
-            withCaptures.push_back(handle.funcHandleCapture(i));
+            withCaptures.push_back(fn_handle::capture(handle, i));
         args = keel::ArrayRef<Value>(withCaptures.data(), withCaptures.size());
     }
-    const keel::StringRef fhName = handle.funcHandleNameRef();
+    const keel::StringRef fhName = fn_handle::nameRef(handle);
     const UserFunction *uf = nullptr;
     if (!frames_.empty() && frames_.back().chunk && frames_.back().chunk->fileSubfuncs) {
         if (const keel::String *q = frames_.back().chunk->fileSubfuncs->get(fhName))

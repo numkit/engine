@@ -18,6 +18,7 @@
 #include <numkit/value/index.hpp>
 #include <numkit/value/subscripts.hpp>
 #include <numkit/value/tensor_ops.hpp>
+#include <numkit/value/object.hpp>
 #include "vm/vm_internal.hpp"
 
 namespace numkit {
@@ -41,7 +42,7 @@ Value evalColonRangeValue(Engine &engine, Environment *env,
 {
     for (keel::usize k = 0; k < nops; ++k) {
         if (ops[k].isObject()) {
-            const BuiltinClass *cls = engine.findClass(ops[k].objectClassNameRef());
+            const BuiltinClass *cls = engine.findClass(objects::classNameRef(ops[k]));
             if (cls) {
                 if (const auto *colonOp = cls->ops.get("colon")) {
                     Value self = ops[k];
@@ -87,7 +88,7 @@ void VM::execLoadEnd(const Instruction &I, Value *R)
     const Value &arr = R[I.b];
     keel::i32 ndims = I.d;
     if (arr.isObject()) {
-        const BuiltinClass *cls = engine_.findClass(arr.objectClassNameRef());
+        const BuiltinClass *cls = engine_.findClass(objects::classNameRef(arr));
         if (cls) {
             if (const auto *endFn = cls->methods.get("__end")) {
                 Value self = arr;
@@ -261,8 +262,8 @@ bool VM::execIndexGetSlow(const Instruction &I, Value *R,
             return false;
         }
         // No custom subsref -> builtin object-array indexing.
-        auto idxs = resolveIndices(ix, mv.objectCount());
-        R[I.a] = mv.objectSubArray(idxs, engine_.mr_);
+        auto idxs = resolveIndices(ix, objects::count(mv));
+        R[I.a] = objects::subArray(mv, idxs, engine_.mr_);
         return false;
     }
     if (mv.isCell()) {

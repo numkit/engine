@@ -6,6 +6,7 @@
 #include "compiler/compiler_internal.hpp"
 #include "vm/vm.hpp"
 #include <numkit/core/engine.hpp>
+#include <numkit/value/fn_handle.hpp>
 
 namespace numkit {
 
@@ -119,7 +120,7 @@ void Compiler::compileArgumentsPrologue(const ASTNode *bodyRoot)
                     fnHandles.push_back(emitNestedFuncHandle(*ninfo));
                 } else {
                     keel::StringRef sub = resolveFileSubfunc(v->strValue);
-                    Value fh = Value::funcHandle(
+                    Value fh = fn_handle::create(
                         sub.empty() ? v->strValue.as_ref() : sub,
                         engine_.allocator());
                     keel::i32 constIdx = appendConstant(keel::move(fh));

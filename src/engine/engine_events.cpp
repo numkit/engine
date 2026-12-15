@@ -35,11 +35,11 @@ public:
 
     bool deleteObjectHandles(const Value &obj) override
     {
-        if (!obj.isObject() || !obj.objectIsHandle())
+        if (!obj.isObject() || !objects::isHandle(obj))
             return false;
-        const keel::usize n = obj.objectCount();
+        const keel::usize n = objects::count(obj);
         for (keel::usize i = 0u; i < n; ++i) {
-            const ObjectState *st = obj.objectStateAt(i);
+            const ObjectState *st = objects::stateAt(obj, i);
             if (!st)
                 continue;
             for (keel::usize k = entries.size(); k > 0u; --k) {
@@ -73,7 +73,7 @@ EventListenerRegistry &ensureEventRegistry(Engine &eng)
 bool eventPropGet(const Value &self, keel::StringRef name, Value &out, CallContext &)
 {
     ensureValidHandleObject(self);
-    const ObjectState *st = self.objectStateConst();
+    const ObjectState *st = objects::stateConst(self);
     if (!st)
         return false;
     const Value *vp = st->props.get(name);
@@ -86,12 +86,12 @@ bool eventPropGet(const Value &self, keel::StringRef name, Value &out, CallConte
 bool eventPropSet(Value &self, keel::StringRef name, const Value &val, CallContext &)
 {
     ensureValidHandleObject(self);
-    ObjectState *st = self.objectStateMut();
+    ObjectState *st = objects::stateMut(self);
     if (!st)
         return false;
     if (name == "Source" || name == "EventName" || name == "Callback")
         throw Error(keel::format("Cannot set read-only property '{}' of '{}'.",
-                                 name, self.objectClassNameRef()).c_str());
+                                 name, objects::classNameRef(self)).c_str());
     st->props.put(keel::String::from(name, st->props.allocator()), val);
     return true;
 }
@@ -102,8 +102,8 @@ void eventHandleEq(Value &self, keel::ArrayRef<Value> args, keel::usize,
     const Value &lhs = (args.size() >= 2u) ? args[0] : self;
     const Value &rhs = (args.size() >= 2u) ? args[1] : (args.size() == 1u ? args[0] : Value::Empty);
     bool eq = false;
-    if (lhs.isObject() && rhs.isObject() && lhs.objectCount() == 1u && rhs.objectCount() == 1u)
-        eq = (lhs.objectStateConst() == rhs.objectStateConst());
+    if (lhs.isObject() && rhs.isObject() && objects::count(lhs) == 1u && objects::count(rhs) == 1u)
+        eq = (objects::stateConst(lhs) == objects::stateConst(rhs));
     if (!outs.empty())
         outs[0] = Value::logicalScalar(eq, ctx.engine->allocator());
 }
@@ -136,8 +136,8 @@ void listenerDeleteMethod(Value &self, keel::ArrayRef<Value>, keel::usize,
 {
     Engine &eng = coreEngine(ctx);
     EventListenerRegistry &reg = ensureEventRegistry(eng);
-    for (keel::usize i = 0u; i < self.objectCount(); ++i) {
-        keel::Arc<ObjectState> arc = self.objectStateArcAt(i);
+    for (keel::usize i = 0u; i < objects::count(self); ++i) {
+        keel::Arc<ObjectState> arc = objects::stateArcAt(self, i);
         if (ObjectState *st = arc.get()) {
             reg.removeListener(st);
             st->deleted = true;
@@ -156,14 +156,14 @@ Value makeHandleInstance(keel::StringRef clsName, keel::Allocator *mr)
         st->props.put(keel::String::from("Source", mr), Value::matrix(0u, 0u, ValueType::DOUBLE, mr));
         st->props.put(keel::String::from("EventName", mr), Value::fromString("", mr));
     }
-    return Value::object(clsName, keel::move(st), /*isHandle=*/true, mr);
+    return objects::create(clsName, keel::move(st), /*isHandle=*/true, mr);
 }
 
 bool isEventDataObject(const Engine &eng, const Value &v)
 {
     if (!v.isObject())
         return false;
-    const keel::StringRef cn = v.objectClassNameRef();
+    const keel::StringRef cn = objects::classNameRef(v);
     if (cn == "event.EventData")
         return true;
     if (const BuiltinClass *cls = eng.findClass(cn)) {
@@ -176,12 +176,12 @@ bool isEventDataObject(const Engine &eng, const Value &v)
 
 void validateEventDeclared(const Engine &eng, const Value &src, keel::StringRef evtName)
 {
-    const BuiltinClass *cls = eng.findClass(src.objectClassNameRef());
+    const BuiltinClass *cls = eng.findClass(objects::classNameRef(src));
     if (!cls)
         return;
     if (keel::find(cls->events.begin(), cls->events.end(), evtName) == cls->events.end()) {
         throw Error(keel::format("No public event named '{}' on class '{}'.",
-                                 evtName, src.objectClassNameRef()).c_str(),
+                                 evtName, objects::classNameRef(src)).c_str(),
                     0, 0, "notify", "", "numkit:event:UnknownEvent");
     }
 }
@@ -191,7 +191,7 @@ void builtinAddListener(keel::ArrayRef<Value> args, keel::usize,
 {
     argcheck::checkNargin(args.size(), 3u, 3u, "addlistener");
     const Value &src = args[0];
-    if (!src.isObject() || !src.objectIsHandle() || src.objectCount() != 1u)
+    if (!src.isObject() || !objects::isHandle(src) || objects::count(src) != 1u)
         throw Error("addlistener: first argument must be a scalar handle object.",
                     0, 0, "addlistener", "", "numkit:addlistener:InvalidSource");
     ensureValidHandleObject(src);
@@ -216,14 +216,14 @@ void builtinAddListener(keel::ArrayRef<Value> args, keel::usize,
 
     EventListenerRegistry &reg = ensureEventRegistry(eng);
     reg.entries.push_back(EventListenerEntry{
-        src.objectStateConst(),
+        objects::stateConst(src),
         keel::String::from(evtName),
         args[2],
         st,
     });
 
     if (!outs.empty())
-        outs[0] = Value::object("event.listener", keel::move(st), /*isHandle=*/true, mr);
+        outs[0] = objects::create("event.listener", keel::move(st), /*isHandle=*/true, mr);
 }
 
 void builtinNotify(keel::ArrayRef<Value> args, keel::usize,
@@ -231,7 +231,7 @@ void builtinNotify(keel::ArrayRef<Value> args, keel::usize,
 {
     argcheck::checkNargin(args.size(), 2u, 3u, "notify");
     const Value &src = args[0];
-    if (!src.isObject() || !src.objectIsHandle() || src.objectCount() != 1u)
+    if (!src.isObject() || !objects::isHandle(src) || objects::count(src) != 1u)
         throw Error("notify: first argument must be a scalar handle object.",
                     0, 0, "notify", "", "numkit:notify:InvalidSource");
     ensureValidHandleObject(src);
@@ -247,14 +247,14 @@ void builtinNotify(keel::ArrayRef<Value> args, keel::usize,
     Value evtData;
     if (args.size() >= 3u) {
         evtData = args[2];
-        if (!isEventDataObject(eng, evtData) || evtData.objectCount() != 1u)
+        if (!isEventDataObject(eng, evtData) || objects::count(evtData) != 1u)
             throw Error("notify: third argument must be an event.EventData subclass instance.",
                         0, 0, "notify", "", "numkit:notify:InvalidEventData");
         ensureValidHandleObject(evtData);
     } else {
         evtData = makeHandleInstance("event.EventData", mr);
     }
-    if (ObjectState *edSt = evtData.objectStateMut()) {
+    if (ObjectState *edSt = objects::stateMut(evtData)) {
         edSt->props.put(keel::String::from("Source", mr), src);
         edSt->props.put(keel::String::from("EventName", mr), Value::fromString(evtName, mr));
     }
@@ -265,7 +265,7 @@ void builtinNotify(keel::ArrayRef<Value> args, keel::usize,
         keel::Arc<ObjectState> listenerState;
     };
     EventListenerRegistry &reg = ensureEventRegistry(eng);
-    const ObjectState *srcPtr = src.objectStateConst();
+    const ObjectState *srcPtr = objects::stateConst(src);
     keel::Array<PendingCall> snapshot;
     for (keel::usize i = 0u; i < reg.entries.size(); ++i) {
         const auto &e = reg.entries[i];
@@ -344,7 +344,7 @@ void Engine::registerEventAndLegacyBuiltins()
             }
             if (!outs.empty())
                 outs[0] = Value::fromString(
-                    args[0].isObject() ? args[0].objectClassNameRef() : mtypeName(args[0].type()),
+                    args[0].isObject() ? objects::classNameRef(args[0]) : mtypeName(args[0].type()),
                     ctx.engine->allocator());
             return;
         }

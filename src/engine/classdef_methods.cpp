@@ -14,6 +14,7 @@
 #include <keel/string.h>
 #include <numkit/core/engine.hpp>
 #include <numkit/value/error.hpp>
+#include <numkit/value/object.hpp>
 #include "engine/engine_internal.hpp"
 
 namespace numkit {
@@ -86,7 +87,7 @@ bool classPropGet(const ClassDefDesc &desc, const Value &self, keel::StringRef n
         out = r.empty() ? Value() : keel::move(r[0]);
         return true;
     }
-    const auto *st = self.objectStateConst();
+    const auto *st = objects::stateConst(self);
     if (!st)
         return false;
     const Value *vp = st->props.get(nameRef);
@@ -124,7 +125,7 @@ bool classPropSet(const ClassDefDesc &desc, Value &self, keel::StringRef nameRef
             self = keel::move(r[0]);
         return true;
     }
-    self.objectStateMut()->props.put(keel::String::from(nameRef), val);
+    objects::stateMut(self)->props.put(keel::String::from(nameRef), val);
     return true;
 }
 
@@ -222,9 +223,9 @@ void classSubsasgn(const UserFunction &uf, Value &self, keel::ArrayRef<Value> ar
 
 keel::String classDispText(const ClassDefDesc &desc, const Value &self)
 {
-    if (self.objectCount() != 1)
+    if (objects::count(self) != 1)
         return keel::String{};
-    const auto *st = self.objectStateConst();
+    const auto *st = objects::stateConst(self);
     if (desc.isHandle && st && st->deleted)
         return keel::format("  handle to deleted {}\n", desc.name);
     keel::String body = keel::format("  {} with properties:\n\n", desc.name);
@@ -251,9 +252,9 @@ void enumEq(Value &, keel::ArrayRef<Value> args, keel::usize,
 {
     bool eq = false;
     if (args.size() == 2 && args[0].isObject() && args[1].isObject()
-        && args[0].objectClassNameRef() == args[1].objectClassNameRef()) {
-        const auto *a = args[0].objectStateConst();
-        const auto *b = args[1].objectStateConst();
+        && objects::classNameRef(args[0]) == objects::classNameRef(args[1])) {
+        const auto *a = objects::stateConst(args[0]);
+        const auto *b = objects::stateConst(args[1]);
         eq = a && b && !a->enumName.empty() && a->enumName == b->enumName;
     }
     outs[0] = Value::logicalScalar(eq, ctx.engine->allocator());
@@ -269,9 +270,9 @@ void enumNe(Value &self, keel::ArrayRef<Value> args, keel::usize no,
 
 keel::String enumDispText(const Value &self)
 {
-    if (self.objectCount() != 1)
+    if (objects::count(self) != 1)
         return keel::String{};
-    const auto *st = self.objectStateConst();
+    const auto *st = objects::stateConst(self);
     if (st && !st->enumName.empty())
         return keel::format("    {}\n", st->enumName);
     return keel::String{};
@@ -300,10 +301,10 @@ Value evalHandleCompare(const Value &self, keel::ArrayRef<Value> args, bool nega
     if (!lhs.isObject() || !rhs.isObject()) {
         return Value::logicalScalar(negate, mr);
     }
-    const keel::usize nl = lhs.objectCount();
-    const keel::usize nr = rhs.objectCount();
+    const keel::usize nl = objects::count(lhs);
+    const keel::usize nr = objects::count(rhs);
     if (nl == 1 && nr == 1) {
-        const bool same = (lhs.objectStateConst() == rhs.objectStateConst());
+        const bool same = (objects::stateConst(lhs) == objects::stateConst(rhs));
         return Value::logicalScalar(negate ? !same : same, mr);
     }
     if (nl == 0 || nr == 0) {
@@ -319,8 +320,8 @@ Value evalHandleCompare(const Value &self, keel::ArrayRef<Value> args, bool nega
     Value res = Value::forDims(outDims, ValueType::LOGICAL, mr);
     keel::u8 *out = res.logicalDataMut();
     for (keel::usize i = 0; i < total; ++i) {
-        const ObjectState *sa = lhs.objectStateAt(nl == 1 ? 0 : i);
-        const ObjectState *sb = rhs.objectStateAt(nr == 1 ? 0 : i);
+        const ObjectState *sa = objects::stateAt(lhs, nl == 1 ? 0 : i);
+        const ObjectState *sb = objects::stateAt(rhs, nr == 1 ? 0 : i);
         const bool same = (sa == sb);
         out[i] = (negate ? !same : same) ? 1u : 0u;
     }

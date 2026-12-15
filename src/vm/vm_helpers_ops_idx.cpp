@@ -21,6 +21,7 @@
 #include <numkit/core/engine.hpp>
 #include <numkit/value/index.hpp>
 #include <numkit/value/shape_ops.hpp>
+#include <numkit/value/object.hpp>
 #include "engine/engine_internal.hpp"
 #include "vm/vm_internal.hpp"
 
@@ -233,7 +234,7 @@ bool VM::execFieldGet(keel::u16 dstReg, keel::u16 objReg, keel::StringRef fname,
     if (R[objReg].isObject()) {
         if (!isDeletedHandleAllowedMethod(fname))
             ensureValidHandleObject(R[objReg]);
-        const keel::StringRef cn = R[objReg].objectClassNameRef();
+        const keel::StringRef cn = objects::classNameRef(R[objReg]);
         if (!engine_.shouldBypassCustomSubs(cn)) {
             if (const BuiltinClass *cls = engine_.findClass(cn); cls && cls->subsref) {
                 Value s = buildSubsStruct(".", {Value::fromString(fname, engine_.mr_)}, engine_.mr_);
@@ -244,7 +245,7 @@ bool VM::execFieldGet(keel::u16 dstReg, keel::u16 objReg, keel::StringRef fname,
                 return false;
             }
         }
-        const keel::usize n = R[objReg].objectCount();
+        const keel::usize n = objects::count(R[objReg]);
         if (n != 1) {
             if (n == 0) {
                 R[dstReg] = Value::csl(0, engine_.mr_);
@@ -252,7 +253,7 @@ bool VM::execFieldGet(keel::u16 dstReg, keel::u16 objReg, keel::StringRef fname,
             }
             Value csl = Value::csl(n, engine_.mr_);
             for (keel::usize i = 0; i < n; ++i) {
-                Value elem = R[objReg].objectSubArray(keel::ArrayRef<keel::usize>(&i, 1), engine_.mr_);
+                Value elem = objects::subArray(R[objReg], keel::ArrayRef<keel::usize>(&i, 1), engine_.mr_);
                 csl.cslAt(i) = engine_.objectPropGet(elem, fname, currentCallEnv());
             }
             R[dstReg] = keel::move(csl);
@@ -300,7 +301,7 @@ void VM::execFieldGetOrCreate(keel::u16 dstReg, keel::u16 objReg, keel::StringRe
                               Value *R)
 {
     if (R[objReg].isObject()) {
-        const BuiltinClass *cls = engine_.findClass(R[objReg].objectClassNameRef());
+        const BuiltinClass *cls = engine_.findClass(objects::classNameRef(R[objReg]));
         if (cls && cls->propGet) {
             CallContext ctx{&engine_, currentCallEnv()};
             Value out;
@@ -311,7 +312,7 @@ void VM::execFieldGetOrCreate(keel::u16 dstReg, keel::u16 objReg, keel::StringRe
         }
         throw numkit::Error(
             keel::format("No appropriate property '{}' for class '{}'",
-                         fname, R[objReg].objectClassNameRef())
+                         fname, objects::classNameRef(R[objReg]))
                 .c_str());
     }
     if (R[objReg].isEmpty())
@@ -326,7 +327,7 @@ bool VM::execFieldSet(keel::u16 objReg, keel::u16 valReg, keel::StringRef fname,
 {
     if (R[objReg].isObject()) {
         ensureValidHandleObject(R[objReg]);
-        const keel::StringRef cn = R[objReg].objectClassNameRef();
+        const keel::StringRef cn = objects::classNameRef(R[objReg]);
         if (!engine_.shouldBypassCustomSubs(cn)) {
             if (const BuiltinClass *cls = engine_.findClass(cn); cls && cls->subsasgn) {
                 Value s = buildSubsStruct(".", {Value::fromString(fname, engine_.mr_)}, engine_.mr_);

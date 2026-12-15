@@ -6,6 +6,7 @@
 #include <keel/utf8.h>
 #include "compiler/compiler.hpp"
 #include <numkit/value/error.hpp>
+#include <numkit/value/fn_handle.hpp>
 #include <numkit/core/engine.hpp>
 #include "engine/stack_guard.hpp"
 #include "vm/vm.hpp"
@@ -92,8 +93,8 @@ keel::u16 Compiler::emitNestedFuncHandle(const NestedFuncInfo &info)
 {
     if (info.upvalueNames.empty()) {
         keel::u16 dst = tempReg();
-        Value fh = Value::funcHandle(info.compiledName, engine_.allocator());
-        fh.setFuncHandleSource(info.displaySource);
+        Value fh = fn_handle::create(info.compiledName, engine_.allocator());
+        fn_handle::setSource(fh, info.displaySource);
         keel::i32 constIdx = appendConstant(keel::move(fh));
         emitAD(OpCode::LOAD_CONST, dst, constIdx);
         return dst;
@@ -101,8 +102,8 @@ keel::u16 Compiler::emitNestedFuncHandle(const NestedFuncInfo &info)
 
     keel::usize totalSlots = 1 + info.upvalueNames.size();
     keel::u16 fhReg = tempReg();
-    Value fh = Value::funcHandle(info.compiledName, engine_.allocator());
-    fh.setFuncHandleSource(info.displaySource);
+    Value fh = fn_handle::create(info.compiledName, engine_.allocator());
+    fn_handle::setSource(fh, info.displaySource);
     keel::i32 constIdx = appendConstant(keel::move(fh));
     emitAD(OpCode::LOAD_CONST, fhReg, constIdx);
 

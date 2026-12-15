@@ -16,6 +16,7 @@
 #include <numkit/value/value.hpp>
 #include <numkit/value/object.hpp>
 #include <numkit/value/error.hpp>
+#include <numkit/value/fn_handle.hpp>
 #include "engine/engine_internal.hpp"
 #include "lang/lang_internal.hpp"
 
@@ -27,7 +28,7 @@ Value metaConcat(keel::ArrayRef<Value> v, keel::Allocator *mr)
 {
     if (v.empty())
         return Value::Empty;
-    return Value::objectConcatN(v.data(), v.size(), Dims{v.size(), 1}, mr);
+    return objects::concatN(v.data(), v.size(), Dims{v.size(), 1}, mr);
 }
 
 Value buildMetaProperty(const PropMeta &p, keel::Allocator *mr)
@@ -39,7 +40,7 @@ Value buildMetaProperty(const PropMeta &p, keel::Allocator *mr)
     st->props.put(keel::String::from("SetAccess"), Value::fromString(p.setAccess, mr));
     st->props.put(keel::String::from("Constant"), Value::logicalScalar(p.isConstant, mr));
     st->props.put(keel::String::from("Dependent"), Value::logicalScalar(p.isDependent, mr));
-    return Value::object("meta.property", keel::move(st), /*isHandle=*/false, mr);
+    return objects::create("meta.property", keel::move(st), /*isHandle=*/false, mr);
 }
 
 Value buildMetaMethod(const MethodMeta &m, keel::Allocator *mr)
@@ -50,7 +51,7 @@ Value buildMetaMethod(const MethodMeta &m, keel::Allocator *mr)
     st->props.put(keel::String::from("Static"), Value::logicalScalar(m.isStatic, mr));
     st->props.put(keel::String::from("Access"), Value::fromString(m.access, mr));
     st->props.put(keel::String::from("Abstract"), Value::logicalScalar(m.isAbstract, mr));
-    return Value::object("meta.method", keel::move(st), /*isHandle=*/false, mr);
+    return objects::create("meta.method", keel::move(st), /*isHandle=*/false, mr);
 }
 
 Value buildMetaClass(keel::StringRef cn, Engine &eng, keel::Allocator *mr)
@@ -92,12 +93,12 @@ Value buildMetaClass(keel::StringRef cn, Engine &eng, keel::Allocator *mr)
     st->props.put(keel::String::from("MethodList"), metaConcat(methObjs, mr));
     st->props.put(keel::String::from("Sealed"), Value::logicalScalar(cls && cls->isSealed, mr));
     st->props.put(keel::String::from("Abstract"), Value::logicalScalar(cls && cls->isAbstract, mr));
-    return Value::object("meta.class", keel::move(st), /*isHandle=*/false, mr);
+    return objects::create("meta.class", keel::move(st), /*isHandle=*/false, mr);
 }
 
 bool metaPropGet(const Value &self, keel::StringRef name, Value &out, CallContext &)
 {
-    const ObjectState *st = self.objectStateConst();
+    const ObjectState *st = objects::stateConst(self);
     const Value *val = st->props.get(name);
     if (!val)
         return false;
@@ -112,8 +113,8 @@ void rt_functions(keel::ArrayRef<Value> args, keel::usize, keel::MutArrayRef<Val
         throw numkit::Error("functions: argument must be a function handle");
     auto *mr = ctx.engine->allocator();
     auto s = Value::structure(mr);
-    const keel::StringRef name = args[0].funcHandleNameRef();
-    const keel::StringRef src  = args[0].funcHandleSourceRef();
+    const keel::StringRef name = fn_handle::nameRef(args[0]);
+    const keel::StringRef src  = fn_handle::sourceRef(args[0]);
     const bool isAnon = !src.empty() || name.starts_with("__anon_");
     s.field("function") = Value::fromString(isAnon && !src.empty() ? src : name, mr);
     s.field("type")     = Value::fromString(isAnon ? "anonymous" : "simple", mr);
@@ -133,7 +134,7 @@ void rt_class(keel::ArrayRef<Value> args, keel::usize nargout, keel::MutArrayRef
     argcheck::checkNargin(args.size(), 1u, 1u, "class");
     argcheck::checkNargout(nargout, 1u, "class");
     outs[0] = Value::fromString(
-        args[0].isObject() ? args[0].objectClassNameRef()
+        args[0].isObject() ? objects::classNameRef(args[0])
                            : keel::StringRef(mtypeName(args[0].type())),
         ctx.engine->allocator());
 }
@@ -147,7 +148,7 @@ void rt_isa(keel::ArrayRef<Value> args, keel::usize nargout, keel::MutArrayRef<V
     const Value &x = args[0];
     bool result = false;
     if (x.isObject()) {
-        const keel::StringRef cn = x.objectClassNameRef();
+        const keel::StringRef cn = objects::classNameRef(x);
         result = (cn == target);
         const BuiltinClass *cls = ctx.engine->findClass(cn);
         if (!result && cls)
@@ -199,7 +200,7 @@ void rt_properties(keel::ArrayRef<Value> args, keel::usize, keel::MutArrayRef<Va
 {
     if (args.empty())
         throw numkit::Error("properties requires an argument");
-    const keel::StringRef cn = args[0].isObject() ? args[0].objectClassNameRef()
+    const keel::StringRef cn = args[0].isObject() ? objects::classNameRef(args[0])
                                                   : args[0].asStringRef();
     const BuiltinClass *cls = ctx.engine->findClass(cn);
     if (cls && !cls->propMeta.empty()) {
@@ -226,7 +227,7 @@ void rt_methods(keel::ArrayRef<Value> args, keel::usize, keel::MutArrayRef<Value
 {
     if (args.empty())
         throw numkit::Error("methods requires an argument");
-    const keel::StringRef cn = args[0].isObject() ? args[0].objectClassNameRef()
+    const keel::StringRef cn = args[0].isObject() ? objects::classNameRef(args[0])
                                                   : args[0].asStringRef();
     const BuiltinClass *cls = ctx.engine->findClass(cn);
     keel::Array<keel::String> names;
@@ -254,7 +255,7 @@ void rt_isprop(keel::ArrayRef<Value> args, keel::usize, keel::MutArrayRef<Value>
         throw Error("isprop: requires (obj, name)", 0, 0, "isprop", "",
                     "numkit:isprop:nargin");
     const BuiltinClass *cls =
-        args[0].isObject() ? ctx.engine->findClass(args[0].objectClassNameRef()) : nullptr;
+        args[0].isObject() ? ctx.engine->findClass(objects::classNameRef(args[0])) : nullptr;
     auto has = [&](keel::StringRef n) {
         if (args[0].isObject()) {
             bool attHandled = false;
@@ -284,7 +285,7 @@ void rt_ismethod(keel::ArrayRef<Value> args, keel::usize, keel::MutArrayRef<Valu
     if (args.size() < 2)
         throw Error("ismethod: requires (obj, name)", 0, 0, "ismethod", "",
                     "numkit:ismethod:nargin");
-    const keel::StringRef cn = args[0].isObject() ? args[0].objectClassNameRef()
+    const keel::StringRef cn = args[0].isObject() ? objects::classNameRef(args[0])
                                                   : args[0].asStringRef();
     const BuiltinClass *cls = ctx.engine->findClass(cn);
     auto has = [&](keel::StringRef n) {
@@ -308,7 +309,7 @@ void rt_superclasses(keel::ArrayRef<Value> args, keel::usize, keel::MutArrayRef<
     if (args.empty())
         throw Error("superclasses: requires (obj or 'ClassName')", 0, 0,
                     "superclasses", "", "numkit:superclasses:nargin");
-    const keel::StringRef cn = args[0].isObject() ? args[0].objectClassNameRef()
+    const keel::StringRef cn = args[0].isObject() ? objects::classNameRef(args[0])
                                                   : args[0].asStringRef();
     const BuiltinClass *cls = ctx.engine->findClass(cn);
     keel::Array<keel::String> names;
@@ -338,7 +339,7 @@ void rt_metaclass(keel::ArrayRef<Value> args, keel::usize, keel::MutArrayRef<Val
     auto *mr = ctx.engine->allocator();
     keel::StringRef cn;
     if (args[0].isObject()) {
-        cn = args[0].objectClassNameRef();
+        cn = objects::classNameRef(args[0]);
     } else if (args[0].isText()) {
         keel::StringRef cand = args[0].asStringRef();
         if (!ctx.engine->findClass(cand))
@@ -363,7 +364,7 @@ void rt_metaClassFromName(keel::ArrayRef<Value> args, keel::usize,
     if (!ctx.engine->findClass(cand))
         keel::discard(EngineAccess::lookupUserFunction(coreEngine(ctx), cand, ctx.env));
     if (!ctx.engine->findClass(cand)) {
-        outs[0] = Value::objectConcatN(nullptr, 0, Dims{0, 0}, ctx.engine->allocator());
+        outs[0] = objects::concatN(nullptr, 0, Dims{0, 0}, ctx.engine->allocator());
         return;
     }
     outs[0] = buildMetaClass(cand, coreEngine(ctx), ctx.engine->allocator());
@@ -469,16 +470,16 @@ void registerReflectionRuntime(Engine &engine)
         mc.propGet = &metaPropGet;
         auto metaEqImpl = [](const Value &lhs, const Value &rhs, bool negate, keel::Allocator *mr) -> Value {
             if (!lhs.isObject() || !rhs.isObject()
-                || lhs.objectClassNameRef() != "meta.class"
-                || rhs.objectClassNameRef() != "meta.class")
+                || objects::classNameRef(lhs) != "meta.class"
+                || objects::classNameRef(rhs) != "meta.class")
                 return Value::logicalScalar(negate, mr);
             auto metaName = [](const Value &v, keel::usize i) -> keel::StringRef {
-                const ObjectState *st = v.objectStateAt(i);
+                const ObjectState *st = objects::stateAt(v, i);
                 const Value *np = st ? st->props.get("Name") : nullptr;
                 return (np && np->isText()) ? np->asStringRef() : keel::StringRef{};
             };
-            const keel::usize nl = lhs.objectCount();
-            const keel::usize nr = rhs.objectCount();
+            const keel::usize nl = objects::count(lhs);
+            const keel::usize nr = objects::count(rhs);
             if (nl == 1u && nr == 1u) {
                 const bool same = metaName(lhs, 0u) == metaName(rhs, 0u);
                 return Value::logicalScalar(negate ? !same : same, mr);
@@ -525,7 +526,7 @@ void registerReflectionRuntime(Engine &engine)
         oc.methods.put(keel::String::from("delete"),
                        [](Value &self, keel::ArrayRef<Value>, keel::usize,
                           keel::MutArrayRef<Value>, CallContext &ctx) {
-                           const ObjectState *st = self.objectStateConst();
+                           const ObjectState *st = objects::stateConst(self);
                            if (!st) return;
                            if (const Value *task = st->props.get("task");
                                task && task->isFuncHandle()) {

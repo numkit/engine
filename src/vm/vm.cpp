@@ -19,6 +19,7 @@
 #include <numkit/core/engine.hpp>
 #include <numkit/value/index.hpp>
 #include <numkit/value/subscripts.hpp>
+#include <numkit/value/object.hpp>
 
 #include "vm/vm_internal.hpp"
 
@@ -73,7 +74,7 @@ enter_frame:
             switch (I.op) {
             // ── Data movement ────────────────────────────────────
             case OpCode::LOAD_CONST: {
-                const bool wasHandle = R[I.a].isObject() && R[I.a].objectIsHandle();
+                const bool wasHandle = R[I.a].isObject() && objects::isHandle(R[I.a]);
                 const Value &cv = chunk.constants[I.d];
                 if (vm::isDoubleScalar(cv)) {
                     if (vm::isDoubleScalar(R[I.a]))
@@ -91,7 +92,7 @@ enter_frame:
                 break;
             }
             case OpCode::LOAD_EMPTY: {
-                const bool wasHandle = R[I.a].isObject() && R[I.a].objectIsHandle();
+                const bool wasHandle = R[I.a].isObject() && objects::isHandle(R[I.a]);
                 R[I.a] = (I.b != 0) ? Value() : Value::matrix(0, 0, ValueType::DOUBLE, engine_.mr_);
                 if (wasHandle && engine_.hasPendingFinalizers()) {
                     frames_.back().ip = ip + 1;
@@ -101,7 +102,7 @@ enter_frame:
                 break;
             }
             case OpCode::LOAD_STRING: {
-                const bool wasHandle = R[I.a].isObject() && R[I.a].objectIsHandle();
+                const bool wasHandle = R[I.a].isObject() && objects::isHandle(R[I.a]);
                 R[I.a] = Value::fromString(chunk.strings[I.d], engine_.mr_);
                 if (wasHandle && engine_.hasPendingFinalizers()) {
                     frames_.back().ip = ip + 1;
@@ -111,7 +112,7 @@ enter_frame:
                 break;
             }
             case OpCode::MOVE: {
-                const bool wasHandle = R[I.a].isObject() && R[I.a].objectIsHandle();
+                const bool wasHandle = R[I.a].isObject() && objects::isHandle(R[I.a]);
                 if (vm::isDoubleScalar(R[I.b])) {
                     if (vm::isDoubleScalar(R[I.a]))
                         vm::setScalarFast(R[I.a], vm::scalarVal(R[I.b]));

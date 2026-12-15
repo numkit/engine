@@ -54,7 +54,7 @@ void Engine::deleteSingleHandleState_(const keel::Arc<ObjectState> &st)
             if (const auto *mp = (*dp)->methods.get("delete"); mp && *mp) {
                 keel::Arc<UserFunction> delFn = *mp;
                 try {
-                    Value selfVal = Value::object(st->className, st, /*isHandle=*/true, mr_);
+                    Value selfVal = objects::create(st->className, st, /*isHandle=*/true, mr_);
                     invokeClassMethod(*delFn, keel::ArrayRef<Value>(&selfVal, 1), 0);
                 } catch (const Error &e) {
                     // Never allow a user destructor to swallow cooperative
@@ -72,7 +72,7 @@ void Engine::deleteSingleHandleState_(const keel::Arc<ObjectState> &st)
         } else if (const auto *cp = classReg_->classes.get(st->className); cp && *cp) {
             if (const auto *mp = (*cp)->methods.get("delete"); mp && *mp) {
                 try {
-                    Value selfVal = Value::object(st->className, st, /*isHandle=*/true, mr_);
+                    Value selfVal = objects::create(st->className, st, /*isHandle=*/true, mr_);
                     Value outBuf[1];
                     CallContext ctx{this, workspaceEnv_.get()};
                     (*mp)(selfVal, keel::ArrayRef<Value>(), 0,
@@ -100,16 +100,16 @@ Value Engine::makeOnCleanup(const Value &task)
         st->linkToRegistry(classReg_->liveHandleHead);
         classReg_->registerFinalizer(st);
     }
-    return Value::object("onCleanup", keel::move(st), /*isHandle=*/true, mr_);
+    return objects::create("onCleanup", keel::move(st), /*isHandle=*/true, mr_);
 }
 
 void Engine::deleteHandleObject(const Value &obj)
 {
-    if (!obj.isObject() || !obj.objectIsHandle())
+    if (!obj.isObject() || !objects::isHandle(obj))
         return;
-    const keel::usize n = obj.objectCount();
+    const keel::usize n = objects::count(obj);
     for (keel::usize i = 0; i < n; ++i) {
-        keel::Arc<ObjectState> st = obj.objectStateArcAt(i);
+        keel::Arc<ObjectState> st = objects::stateArcAt(obj, i);
         if (st && !st->deleted)
             deleteSingleHandleState_(st);
     }
@@ -117,15 +117,15 @@ void Engine::deleteHandleObject(const Value &obj)
 
 Value Engine::isValidHandleObject(const Value &obj) const
 {
-    if (!obj.isObject() || !obj.objectIsHandle())
+    if (!obj.isObject() || !objects::isHandle(obj))
         return Value::logicalScalar(false, mr_);
     const Dims &d = obj.dims();
     const keel::usize n = d.numel();
     Value res = Value::forDims(d, ValueType::LOGICAL, mr_);
     keel::u8 *out = res.logicalDataMut();
-    const keel::usize count = obj.objectCount();
+    const keel::usize count = objects::count(obj);
     for (keel::usize i = 0; i < n; ++i) {
-        const ObjectState *st = (i < count) ? obj.objectStateAt(i) : nullptr;
+        const ObjectState *st = (i < count) ? objects::stateAt(obj, i) : nullptr;
         out[i] = (st && !st->deleted) ? 1u : 0u;
     }
     return res;

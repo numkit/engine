@@ -18,6 +18,8 @@
 #include <numkit/core/engine.hpp>
 #include <numkit/core/types.hpp>
 #include <numkit/value/value.hpp>
+#include <numkit/value/fn_handle.hpp>
+#include <numkit/value/object.hpp>
 
 namespace numkit::lang::detail::handlefn {
 
@@ -47,7 +49,7 @@ inline bool tryParseBuiltinHandle(const Value &h, BuiltinFn &out, const char *fn
     if (!h.isFuncHandle())
         throw Error(keel::format("{}: fn argument must be a function handle", fn),
                      0, 0, fn, "", keel::format("numkit:{}:fnType", fn));
-    const keel::StringRef s = h.funcHandleNameRef();
+    const keel::StringRef s = numkit::fn_handle::nameRef(h);
     if (s.equals_ignore_ascii_case("numel"))     { out = BuiltinFn::Numel;     return true; }
     if (s.equals_ignore_ascii_case("length"))    { out = BuiltinFn::Length;    return true; }
     if (s.equals_ignore_ascii_case("ndims"))     { out = BuiltinFn::Ndims;     return true; }
@@ -68,7 +70,7 @@ inline bool tryParseBuiltinHandle(const Value &h, BuiltinFn &out, const char *fn
 inline keel::StringRef classNameOf(const Value &v)
 {
     if (v.isObject())
-        return v.objectClassNameRef();
+        return numkit::objects::classNameRef(v);
     if (v.type() == ValueType::EMPTY)
         return "double";
     return mtypeName(v.type());

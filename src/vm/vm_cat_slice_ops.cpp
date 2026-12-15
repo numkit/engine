@@ -21,6 +21,7 @@
 #include <numkit/value/index.hpp>
 #include <numkit/value/subscripts.hpp>
 #include <numkit/value/tensor_ops.hpp>
+#include <numkit/value/object.hpp>
 #include <keel/vmath.h>
 
 #include "vm/vm_internal.hpp"
@@ -39,7 +40,7 @@ void VM::execCatOp(const Instruction &I, Value *R, const BytecodeChunk &chunk)
                 bool handled = false;
                 for (keel::u16 k = 0; k < I.c; ++k) {
                     if (R[I.b + k].isObject()) {
-                        const BuiltinClass *cls = engine_.findClass(R[I.b + k].objectClassNameRef());
+                        const BuiltinClass *cls = engine_.findClass(objects::classNameRef(R[I.b + k]));
                         if (cls) {
                             if (const auto *catOp = cls->ops.get("horzcat")) {
                                 Value self = R[I.b];
@@ -75,7 +76,7 @@ void VM::execCatOp(const Instruction &I, Value *R, const BytecodeChunk &chunk)
                 Value elems[2] = { dst, val };
                 if (dst.isObject() || val.isObject()) {
                     const Value &obj = dst.isObject() ? dst : val;
-                    const BuiltinClass *cls = engine_.findClass(obj.objectClassNameRef());
+                    const BuiltinClass *cls = engine_.findClass(objects::classNameRef(obj));
                     if (cls) {
                         if (const auto *catOp = cls->ops.get("horzcat")) {
                             Value self = dst;
@@ -99,7 +100,7 @@ void VM::execCatOp(const Instruction &I, Value *R, const BytecodeChunk &chunk)
                 bool handled = false;
                 for (keel::u16 k = 0; k < I.c; ++k) {
                     if (R[I.b + k].isObject()) {
-                        const BuiltinClass *cls = engine_.findClass(R[I.b + k].objectClassNameRef());
+                        const BuiltinClass *cls = engine_.findClass(objects::classNameRef(R[I.b + k]));
                         if (cls) {
                             if (const auto *catOp = cls->ops.get("vertcat")) {
                                 Value self = R[I.b];
@@ -135,7 +136,7 @@ void VM::execCatOp(const Instruction &I, Value *R, const BytecodeChunk &chunk)
                 Value elems[2] = { dst, val };
                 if (dst.isObject() || val.isObject()) {
                     const Value &obj = dst.isObject() ? dst : val;
-                    const BuiltinClass *cls = engine_.findClass(obj.objectClassNameRef());
+                    const BuiltinClass *cls = engine_.findClass(objects::classNameRef(obj));
                     if (cls) {
                         if (const auto *catOp = cls->ops.get("vertcat")) {
                             Value self = dst;
@@ -178,18 +179,18 @@ void VM::execCatOp(const Instruction &I, Value *R, const BytecodeChunk &chunk)
                 } else if (src.isObject()) {
                     // OBJECT array CSL: [arr.prop] expands prop over each
                     // element via the class propGet hook.
-                    const BuiltinClass *cls = engine_.findClass(src.objectClassNameRef());
-                    keel::usize n = src.objectCount();
+                    const BuiltinClass *cls = engine_.findClass(objects::classNameRef(src));
+                    keel::usize n = objects::count(src);
                     elems.reserve(n + 1);
                     CallContext ctx{&engine_, currentCallEnv()};
                     for (keel::usize i = 0; i < n; ++i) {
                         keel::usize idx = i;
-                        Value elem = src.objectSubArray(keel::ArrayRef<keel::usize>(&idx, 1), engine_.mr_);
+                        Value elem = objects::subArray(src, keel::ArrayRef<keel::usize>(&idx, 1), engine_.mr_);
                         Value out;
                         if (!cls || !cls->propGet || !cls->propGet(elem, fname, out, ctx))
                             throw numkit::Error(
                                 keel::format("No appropriate property '{}' for class '{}'",
-                                             fname, src.objectClassNameRef())
+                                             fname, objects::classNameRef(src))
                                     .c_str());
                         elems.push_back(keel::move(out));
                     }

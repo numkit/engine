@@ -18,6 +18,7 @@
 #include <numkit/core/lexer.hpp>
 #include <numkit/core/parser.hpp>
 #include <numkit/value/error.hpp>
+#include <numkit/value/fn_handle.hpp>
 
 namespace numkit {
 
@@ -44,7 +45,7 @@ bool Engine::isUserCodeHandle(const Value &handle) const
 {
     if (!handle.isFuncHandle())
         return false;
-    keel::StringRef fn = handle.funcHandleNameRef();
+    keel::StringRef fn = fn_handle::nameRef(handle);
     if (lookupUserFunctionLocal(fn) != nullptr
         || (compiler_ && compiler_->findCompiled(fn) != nullptr))
         return true;
@@ -80,16 +81,16 @@ keel::Array<Value> Engine::callFunctionHandleMulti(const Value &handle,
         throw numkit::Error("callFunctionHandleMulti: VM backend is unavailable");
 
     keel::Array<Value> withCaptures;
-    if (handle.funcHandleCaptureCount() > 0) {
-        const keel::usize ncaps = handle.funcHandleCaptureCount();
+    if (fn_handle::captureCount(handle) > 0) {
+        const keel::usize ncaps = fn_handle::captureCount(handle);
         withCaptures.reserve(args.size() + ncaps);
         for (const auto &a : args)
             withCaptures.push_back(a);
         for (keel::usize i = 0; i < ncaps; ++i)
-            withCaptures.push_back(handle.funcHandleCapture(i));
+            withCaptures.push_back(fn_handle::capture(handle, i));
         args = keel::ArrayRef<Value>(withCaptures.data(), withCaptures.size());
     }
-    const keel::StringRef name = handle.funcHandleNameRef();
+    const keel::StringRef name = fn_handle::nameRef(handle);
     const BytecodeChunk *curChunk = vm_ ? vm_->currentFrameView().chunk : nullptr;
     const auto res = resolveFuncHandle(
         name, e,
@@ -244,7 +245,7 @@ keel::i64 Engine::queryFunctionArity(const Value &target, bool isNargout)
 {
     keel::StringRef name;
     if (target.isFuncHandle()) {
-        name = target.funcHandleNameRef();
+        name = fn_handle::nameRef(target);
     } else if (target.isText()) {
         name = target.asStringRef();
     } else {

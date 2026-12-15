@@ -15,6 +15,7 @@
 #include <keel/time.h>
 #include <numkit/core/engine.hpp>
 #include <numkit/value/error.hpp>
+#include <numkit/value/object.hpp>
 #include "engine/script_batcher.hpp"
 #include "compiler/compiler.hpp"
 #include "debug/debugger.hpp"
@@ -334,7 +335,7 @@ Value makeMExceptionObject(keel::StringRef message,
     }
     st->props.put(keel::String::from("stack", alloc), keel::move(stk));
     st->props.put(keel::String::from("cause", alloc), Value::cell(0, 1, alloc));
-    return Value::object("MException", keel::move(st), /*isHandle=*/false, mr);
+    return objects::create("MException", keel::move(st), /*isHandle=*/false, mr);
 }
 
 keel::Array<CallStackFrame> Engine::captureCallStack() const

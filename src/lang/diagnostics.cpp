@@ -15,6 +15,7 @@
 #include <numkit/value/argcheck.hpp>
 #include <numkit/value/value.hpp>
 #include <numkit/value/error.hpp>
+#include <numkit/value/object.hpp>
 
 namespace numkit::lang {
 using numkit::formatOnce;
@@ -23,7 +24,7 @@ namespace {
 
 bool isMExceptionObj(const Value &v) noexcept
 {
-    return v.isObject() && v.objectClassNameRef() == "MException";
+    return v.isObject() && objects::classNameRef(v) == "MException";
 }
 
 bool isMExceptionLike(const Value &v) noexcept
@@ -36,7 +37,7 @@ const Value *getExField(const Value &v, keel::StringRef name)
     if (v.isStruct())
         return v.hasField(name) ? &v.field(name) : nullptr;
     if (isMExceptionObj(v)) {
-        const ObjectState *st = v.objectStateAt(0u);
+        const ObjectState *st = objects::stateAt(v, 0u);
         return st ? st->props.get(name) : nullptr;
     }
     return nullptr;
@@ -181,7 +182,7 @@ Value addCauseStruct(const Value &baseMe, const Value &causeMe, keel::Allocator 
     Value out = baseMe;
     if (out.isStruct()) {
         out.field("cause") = keel::move(next);
-    } else if (ObjectState *st = out.objectStateMut()) {
+    } else if (ObjectState *st = objects::stateMut(out)) {
         st->props.put(keel::String::from("cause", mr), keel::move(next));
     }
     return out;
@@ -572,7 +573,7 @@ void registerDiagnosticsRuntime(Engine &engine)
     meCls.propGet = [](const Value &self, keel::StringRef name, Value &out, CallContext &) -> bool {
         if (name != "identifier" && name != "message" && name != "stack" && name != "cause")
             return false;
-        const ObjectState *st = self.objectStateAt(0u);
+        const ObjectState *st = objects::stateAt(self, 0u);
         if (st) {
             if (const Value *v = st->props.get(name)) {
                 out = *v;

@@ -20,6 +20,8 @@
 #include "vm/vm.hpp"
 #include <numkit/core/engine.hpp>
 #include <numkit/value/value.hpp>
+#include <numkit/value/fn_handle.hpp>
+#include <numkit/value/object.hpp>
 
 #include <keel/io.h>
 
@@ -63,7 +65,7 @@ void builtin_feval(keel::ArrayRef<Value> args, keel::usize nargout,
     if (args[0].isFuncHandle()) {
         handle = args[0];
     } else if (args[0].isText()) {
-        handle = Value::funcHandle(args[0].toString(), ctx.engine->allocator());
+        handle = fn_handle::create(args[0].toString(), ctx.engine->allocator());
     } else {
         throw numkit::Error("feval: first argument must be a function handle or name");
     }
@@ -92,7 +94,7 @@ void builtin_fwdCall(keel::ArrayRef<Value> args, keel::usize,
         const keel::String fname = args[1].toString();
         bool clsHasMethodFn = false;
         if (!callArgs.empty() && callArgs[0].isObject()) {
-            if (const BuiltinClass *cls = ctx.engine->findClass(callArgs[0].objectClassNameRef())) {
+            if (const BuiltinClass *cls = ctx.engine->findClass(objects::classNameRef(callArgs[0]))) {
                 if (cls->methodFns.get(fname)) {
                     clsHasMethodFn = true;
                 } else if (const auto *mfn = cls->methods.get(fname)) {
@@ -120,7 +122,7 @@ void builtin_fwdCall(keel::ArrayRef<Value> args, keel::usize,
     if (!done) {
         Value handle = args[1].isFuncHandle()
                            ? args[1]
-                           : Value::funcHandle(args[1].toString(), ctx.engine->allocator());
+                           : fn_handle::create(args[1].toString(), ctx.engine->allocator());
         rs = ctx.engine->callFunctionHandleMulti(handle, callArgs, n, ctx.env);
     }
     if (zeroOut) {
@@ -316,7 +318,7 @@ void rt_eval(keel::ArrayRef<Value> args, keel::usize nargout,
               keel::MutArrayRef<Value> outs, CallContext &ctx)
 {
     if (!args.empty() && args[0].isObject()) {
-        if (const BuiltinClass *cls = ctx.engine->findClass(args[0].objectClassName())) {
+        if (const BuiltinClass *cls = ctx.engine->findClass(objects::className(args[0]))) {
             if (const ObjectMethod *m = cls->methods.get(keel::StringRef("eval"))) {
                 Value selfCopy = args[0];
                 keel::ArrayRef<Value> tail =

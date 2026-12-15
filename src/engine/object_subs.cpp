@@ -11,6 +11,7 @@
 #include <keel/string.h>
 #include <numkit/core/engine.hpp>
 #include <numkit/value/error.hpp>
+#include <numkit/value/object.hpp>
 #include "engine/engine_internal.hpp"
 #include "vm/vm.hpp"
 
@@ -20,7 +21,7 @@ const BytecodeChunk *Engine::resolveSubsrefChunk(const Value &self, keel::ArrayR
                                                  keel::String &ownerClassOut,
                                                  keel::Array<Value> &argsOut)
 {
-    const keel::StringRef cn = self.objectClassNameRef();
+    const keel::StringRef cn = objects::classNameRef(self);
     if (shouldBypassCustomSubs(cn))
         return nullptr;
     const BuiltinClass *cls = findClass(cn);
@@ -45,7 +46,7 @@ const BytecodeChunk *Engine::resolveSubsasgnChunk(const Value &self, keel::Array
                                                   keel::String &ownerClassOut,
                                                   keel::Array<Value> &argsOut)
 {
-    const keel::StringRef cn = self.objectClassNameRef();
+    const keel::StringRef cn = objects::classNameRef(self);
     if (shouldBypassCustomSubs(cn))
         return nullptr;
     const BuiltinClass *cls = findClass(cn);
@@ -73,9 +74,9 @@ bool Engine::tryObjectSubsref(Value &self, keel::ArrayRef<Value> args, keel::usi
                               Value &out, Environment *env)
 {
     ensureValidHandleObject(self);
-    if (shouldBypassCustomSubs(self.objectClassNameRef()))
+    if (shouldBypassCustomSubs(objects::classNameRef(self)))
         return false;
-    const BuiltinClass *cls = findClass(self.objectClassNameRef());
+    const BuiltinClass *cls = findClass(objects::classNameRef(self));
     if (!cls || !cls->subsref)
         return false;
     Value res[1];
@@ -88,9 +89,9 @@ bool Engine::tryObjectSubsref(Value &self, keel::ArrayRef<Value> args, keel::usi
 bool Engine::tryObjectSubsasgn(Value &self, keel::ArrayRef<Value> idxAndVal, Environment *env)
 {
     ensureValidHandleObject(self);
-    if (shouldBypassCustomSubs(self.objectClassNameRef()))
+    if (shouldBypassCustomSubs(objects::classNameRef(self)))
         return false;
-    const BuiltinClass *cls = findClass(self.objectClassNameRef());
+    const BuiltinClass *cls = findClass(objects::classNameRef(self));
     if (!cls || !cls->subsasgn)
         return false;
     Value res[1];
@@ -103,7 +104,7 @@ Value Engine::objectPropGet(const Value &obj, keel::StringRef name, Environment 
 {
     if (!isDeletedHandleAllowedMethod(name))
         ensureValidHandleObject(obj);
-    const keel::StringRef clsName = obj.objectClassNameRef();
+    const keel::StringRef clsName = objects::classNameRef(obj);
     const BuiltinClass *cls = findClass(clsName);
     if (cls) {
         CallContext ctx{this, env};
@@ -129,26 +130,26 @@ void Engine::objectPropSet(Value &objSlot, keel::StringRef name,
                            const Value &rhs, Environment *env)
 {
     ensureValidHandleObject(objSlot);
-    const BuiltinClass *cls = findClass(objSlot.objectClassNameRef());
+    const BuiltinClass *cls = findClass(objects::classNameRef(objSlot));
     if (cls && cls->propSet) {
         CallContext ctx{this, env};
         if (cls->propSet(objSlot, name, rhs, ctx))
             return;
     }
     auto msg = keel::format("Cannot set property '{}' on class '{}'",
-                            name, objSlot.objectClassNameRef());
+                            name, objects::classNameRef(objSlot));
     throw numkit::Error(msg.c_str());
 }
 
 void Engine::objectElemPropSet(Value &objSlot, keel::usize linearIdx, keel::StringRef name,
                                const Value &rhs, Environment *env)
 {
-    if (linearIdx >= objSlot.objectCount())
+    if (linearIdx >= objects::count(objSlot))
         throw numkit::Error("Index exceeds object array bounds");
-    Value elem = objSlot.objectSubArray(keel::ArrayRef<keel::usize>(&linearIdx, 1), mr_);
+    Value elem = objects::subArray(objSlot, keel::ArrayRef<keel::usize>(&linearIdx, 1), mr_);
     objectPropSet(elem, name, rhs, env);
-    if (!objSlot.objectIsHandle())
-        objSlot.objectAssignLinear(keel::ArrayRef<keel::usize>(&linearIdx, 1), elem, elem, mr_);
+    if (!objects::isHandle(objSlot))
+        objects::assignLinear(objSlot, keel::ArrayRef<keel::usize>(&linearIdx, 1), elem, elem, mr_);
 }
 
 bool Engine::tryObjectSubscriptAssign(keel::ArrayRef<Value> idxArgs, const Value &rhs,
@@ -157,7 +158,7 @@ bool Engine::tryObjectSubscriptAssign(keel::ArrayRef<Value> idxArgs, const Value
     for (keel::usize i = 0; i < idxArgs.size(); ++i) {
         if (!idxArgs[i].isObject())
             continue;
-        const BuiltinClass *cls = findClass(idxArgs[i].objectClassNameRef());
+        const BuiltinClass *cls = findClass(objects::classNameRef(idxArgs[i]));
         const ObjectMethod *m = cls ? cls->methods.get("__indexAssign") : nullptr;
         if (!m)
             continue;
@@ -181,12 +182,12 @@ bool Engine::prepareObjectArrayStore(Value &dst, const Value &rhs) const
     const bool canPromote =
         dst.isObject() && !rhs.isObject()
         && (rhs.isNumeric() || rhs.isLogical())
-        && dst.objectStateConst() && dst.objectStateConst()->native
-        && dst.objectStateConst()->native->fromScalarDouble(0.0) != nullptr;
+        && objects::stateConst(dst) && objects::stateConst(dst)->native
+        && objects::stateConst(dst)->native->fromScalarDouble(0.0) != nullptr;
     if (!rhs.isObject() && !canPromote)
         return false;
     const BuiltinClass *rhsCls =
-        rhs.isObject() ? findClass(rhs.objectClassNameRef()) : nullptr;
+        rhs.isObject() ? findClass(objects::classNameRef(rhs)) : nullptr;
     if (!dst.isObject() && dst.isNumeric() && rhsCls
         && !rhsCls->heterogeneousGroup.empty()) {
         dst = Value();
@@ -196,9 +197,9 @@ bool Engine::prepareObjectArrayStore(Value &dst, const Value &rhs) const
     if (canPromote)
         return true;
     if (dst.isObject() && rhs.isObject()) {
-        if (dst.objectClassNameRef() == rhs.objectClassNameRef())
+        if (objects::classNameRef(dst) == objects::classNameRef(rhs))
             return true;
-        const BuiltinClass *dstCls = findClass(dst.objectClassNameRef());
+        const BuiltinClass *dstCls = findClass(objects::classNameRef(dst));
         if (dstCls && rhsCls && !dstCls->heterogeneousGroup.empty()
             && dstCls->heterogeneousGroup == rhsCls->heterogeneousGroup) {
             return true;
@@ -210,11 +211,11 @@ bool Engine::prepareObjectArrayStore(Value &dst, const Value &rhs) const
 void Engine::objectStoreSlice(Value &dst, keel::ArrayRef<keel::Array<keel::usize>> perDim,
                               const Value &val, Environment *env)
 {
-    const keel::StringRef clsName = dst.isObject() ? dst.objectClassNameRef() : val.objectClassNameRef();
+    const keel::StringRef clsName = dst.isObject() ? objects::classNameRef(dst) : objects::classNameRef(val);
     const BuiltinClass *cls = findClass(clsName);
     Value coercedVal = val;
     if (dst.isObject() && !val.isObject() && cls && cls->construct) {
-        const ObjectState *st = dst.objectStateConst();
+        const ObjectState *st = objects::stateConst(dst);
         if (st && st->native && st->native->fromScalarDouble(0.0) != nullptr) {
             CallContext ctx{this, env};
             Value argBuf[1] = {val};
@@ -232,9 +233,9 @@ void Engine::objectStoreSlice(Value &dst, keel::ArrayRef<keel::Array<keel::usize
         fill = cls->construct(keel::ArrayRef<Value>(nullptr, 0), ctx);
     }
     if (perDim.size() == 1)
-        dst.objectAssignLinear(perDim[0], coercedVal, fill, allocator());
+        objects::assignLinear(dst, perDim[0], coercedVal, fill, allocator());
     else
-        dst.objectAssignND(perDim, coercedVal, fill, allocator());
+        objects::assignND(dst, perDim, coercedVal, fill, allocator());
 }
 
 const UserFunction *Engine::classGetter(keel::StringRef className,

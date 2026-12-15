@@ -27,6 +27,7 @@
 #include <numkit/value/error.hpp>
 #include <numkit/value/text_format.hpp>
 #include <numkit/value/value.hpp>
+#include <numkit/value/object.hpp>
 
 #include "lang/lang_internal.hpp"
 
@@ -496,14 +497,14 @@ void builtin_delete(keel::ArrayRef<Value> args, keel::usize, keel::MutArrayRef<V
                     CallContext &ctx)
 {
     for (const auto &a : args) {
-        if (a.isObject() && a.objectCount() > 0) {
+        if (a.isObject() && objects::count(a) > 0) {
             if (coreEngine(ctx).notifyAttachmentsDeleteObject(a))
                 continue;
-            if (a.objectIsHandle()) {
+            if (objects::isHandle(a)) {
                 coreEngine(ctx).deleteHandleObject(a);
                 continue;
             }
-        } else if (a.isObject() && a.objectIsHandle()) {
+        } else if (a.isObject() && objects::isHandle(a)) {
             continue;
         }
         if (a.isNumeric() || a.isEmpty())

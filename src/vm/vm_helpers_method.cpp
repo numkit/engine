@@ -9,6 +9,8 @@
 #include <numkit/core/engine.hpp>
 #include <numkit/value/index.hpp>
 #include <numkit/value/subscripts.hpp>
+#include <numkit/value/fn_handle.hpp>
+#include <numkit/value/object.hpp>
 #include "engine/engine_internal.hpp"
 #include "vm/vm_internal.hpp"
 
@@ -41,14 +43,14 @@ bool VM::execCallNamedMultiSpan(keel::u16 outBase, keel::i32 funcIdx, keel::u16 
     if (const Value *dynLocal = findDynLocalVar(chunk, frame, R, funcName);
         dynLocal && dynLocal->isFuncHandle()) {
         const Value fh = *dynLocal;
-        const keel::usize ncaps = fh.funcHandleCaptureCount();
-        const keel::StringRef hName = fh.funcHandleNameRef();
+        const keel::usize ncaps = fn_handle::captureCount(fh);
+        const keel::StringRef hName = fn_handle::nameRef(fh);
         const keel::usize totalCargs = NF + ncaps;
         Value smallCargs[16];
         keel::Array<Value> bigCargs;
         Value *cargsPtr = (totalCargs <= 16u) ? smallCargs : (bigCargs.resize(totalCargs), bigCargs.data());
         for (keel::usize i = 0; i < NF; ++i) cargsPtr[i] = AB[i];
-        for (keel::usize i = 0; i < ncaps; ++i) cargsPtr[NF + i] = fh.funcHandleCapture(i);
+        for (keel::usize i = 0; i < ncaps; ++i) cargsPtr[NF + i] = fn_handle::capture(fh, i);
         if (keel::Arc<BytecodeChunk> fcArc = findCompiledFuncArc(hName)) {
             frame.ip = ip + 1;
             returnBuf_.clear();
@@ -108,12 +110,12 @@ bool VM::execCallNamedMultiSpan(keel::u16 outBase, keel::i32 funcIdx, keel::u16 
     // OBJECT function-form multi-output: [a,b] = m(obj, ...).
     // A class method on the dominant (first) object beats global/path functions.
     if (firstArgIsObj) {
-        const BuiltinClass *cls = engine_.findClass(AB[0].objectClassNameRef());
+        const BuiltinClass *cls = engine_.findClass(objects::classNameRef(AB[0]));
         if (cls) {
             if (const auto *mfp = cls->methodFns.get(funcName)) {
                 const BytecodeChunk *mc = engine_.ensureClassMethodChunk(**mfp);
                 if (mc) {
-                    engine_.enforceMethodAccess(AB[0].objectClassNameRef(), funcName);
+                    engine_.enforceMethodAccess(objects::classNameRef(AB[0]), funcName);
                     frame.ip = ip + 1;
                     returnBuf_.clear();
                     pushCallFrame(*mc, AB, NF, 0, nout, true, outBase, nout,
@@ -250,8 +252,8 @@ bool VM::execCallIndirectSpan(const Value &target, keel::u16 dstReg, const Value
         // N-D), routed through the OBJECT-aware Value index methods.
         const Value &mv = target;
         if (na == 1) {
-            auto idxs = resolveIndices(AB[0], mv.objectCount());
-            R[dstReg] = mv.objectSubArray(idxs, engine_.mr_);
+            auto idxs = resolveIndices(AB[0], objects::count(mv));
+            R[dstReg] = objects::subArray(mv, idxs, engine_.mr_);
         } else if (na == 2) {
             auto rids = resolveIndices(AB[0], mv.dims().rows());
             auto cids = resolveIndices(AB[1], mv.dims().cols());
@@ -285,8 +287,8 @@ bool VM::dispatchFuncHandle_(const Value &fh, const Value *userArgs, keel::usize
                              keel::u16 outBase, keel::u16 nout, bool isMulti,
                              Value *R, CallFrame &frame, const Instruction *ip)
 {
-    const keel::StringRef funcName = fh.funcHandleNameRef();
-    const keel::usize numCaptures = fh.funcHandleCaptureCount();
+    const keel::StringRef funcName = fn_handle::nameRef(fh);
+    const keel::usize numCaptures = fn_handle::captureCount(fh);
     const keel::usize totalArgs = na + numCaptures;
     Value smallArgs[16];
     keel::Array<Value> bigArgs;
@@ -294,7 +296,7 @@ bool VM::dispatchFuncHandle_(const Value &fh, const Value *userArgs, keel::usize
     for (keel::usize i = 0; i < na; ++i)
         argsPtr[i] = userArgs[i];
     for (keel::usize i = 0; i < numCaptures; ++i)
-        argsPtr[na + i] = fh.funcHandleCapture(i);
+        argsPtr[na + i] = fn_handle::capture(fh, i);
 
     auto pushChunk = [&](const BytecodeChunk &fc, const keel::Arc<BytecodeChunk> *ownerArc) -> bool {
         frame.ip = ip + 1;
@@ -409,7 +411,7 @@ bool VM::execCallIndirectMulti(const Instruction &I, Value *R,
                                    outBase, nout, /*isMulti=*/true, R, frame, ip);
     }
     if (R[fhReg].isObject()) {
-        const BuiltinClass *cls = engine_.findClass(R[fhReg].objectClassNameRef());
+        const BuiltinClass *cls = engine_.findClass(objects::classNameRef(R[fhReg]));
         if (cls && cls->subsref) {
             keel::Array<Value> argsBuf(na);
             for (keel::usize i = 0; i < na; ++i)
@@ -438,7 +440,7 @@ bool VM::execCallMethod(const Instruction &I, Value *R,
     const Value *argPtr = splat.data();
     keel::usize argN = splat.size();
     if (obj.isObject()) {
-        const keel::StringRef clsName = obj.objectClassNameRef();
+        const keel::StringRef clsName = objects::classNameRef(obj);
         const keel::u64 curEpoch = engine_.callCacheEpoch();
         if (frame.ownerClass.empty()) {
             for (const MethodCacheSlot &ms : methodCache_) {
@@ -508,7 +510,7 @@ bool VM::execCallMethod(const Instruction &I, Value *R,
         if (!cls || !cls->propGet || !cls->propGet(obj, mname, out, ctx))
             throw numkit::Error(
                 keel::format("No appropriate property '{}' for class '{}'",
-                             mname, obj.objectClassNameRef())
+                             mname, objects::classNameRef(obj))
                     .c_str());
         return execCallIndirectSpan(out, I.a, argPtr, argN, R, frame, ip);
     }
@@ -538,7 +540,7 @@ bool VM::execCallMethodMulti(const Instruction &I, Value *R,
     SplatArgs splat = splatCallArgs(R, argBase, na);
     const Value *argPtr = splat.data();
     keel::usize argN = splat.size();
-    const keel::StringRef clsName = obj.objectClassNameRef();
+    const keel::StringRef clsName = objects::classNameRef(obj);
     const keel::u64 curEpoch = engine_.callCacheEpoch();
     if (frame.ownerClass.empty()) {
         for (const MethodCacheSlot &ms : methodCache_) {
@@ -600,7 +602,7 @@ bool VM::execCallMethodMulti(const Instruction &I, Value *R,
     if (!mfn)
         throw numkit::Error(
             keel::format("No appropriate method '{}' for class '{}'",
-                         mname, obj.objectClassNameRef())
+                         mname, objects::classNameRef(obj))
                 .c_str());
     Value self = obj;
     keel::ArrayRef<Value> args(argPtr, argN);

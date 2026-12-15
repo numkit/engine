@@ -20,6 +20,7 @@
 #include <numkit/core/engine.hpp>
 #include <numkit/value/index.hpp>
 #include <numkit/value/shape_ops.hpp>
+#include <numkit/value/object.hpp>
 #include "engine/engine_internal.hpp"
 #include "vm/vm_internal.hpp"
 
@@ -127,7 +128,7 @@ void VM::execCallBuiltin(const Instruction &I, Value *R)
     const char *fname = fastBuiltinName(bid);
     if (fname) {
         if (na >= 1 && R[argBase].isObject()) {
-            const BuiltinClass *cls = engine_.findClass(R[argBase].objectClassNameRef());
+            const BuiltinClass *cls = engine_.findClass(objects::classNameRef(R[argBase]));
             if (cls) {
                 if (const auto *mfn = cls->methods.get(fname)) {
                     Value self = R[argBase];
@@ -329,12 +330,12 @@ bool VM::execCallNamedSingleSpan(keel::u16 dstReg, keel::i32 funcIdx, keel::u16 
     // OBJECT function-form: m(obj, ...) where obj's class has method m
     // beats a same-named global/path function (matches the reference engine).
     if (firstArgIsObj) {
-        const BuiltinClass *cls = engine_.findClass(AB[0].objectClassNameRef());
+        const BuiltinClass *cls = engine_.findClass(objects::classNameRef(AB[0]));
         if (cls) {
             if (const auto *mfp = cls->methodFns.get(funcName)) {
                 const BytecodeChunk *mc = engine_.ensureClassMethodChunk(**mfp);
                 if (mc) {
-                    engine_.enforceMethodAccess(AB[0].objectClassNameRef(), funcName);
+                    engine_.enforceMethodAccess(objects::classNameRef(AB[0]), funcName);
                     frame.ip = ip + 1;
                     pushCallFrame(*mc, AB, NF, dstReg, nargout_val, false, 0, 0,
                                   (*mfp)->ownerClass, false);

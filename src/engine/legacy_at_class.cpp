@@ -106,7 +106,7 @@ keel::Arc<UserFunction> parseAtMethodBody(keel::UniquePtr<ASTNode> ast,
 
 bool legacyPropGet(const Value &self, keel::StringRef name, Value &out, CallContext &)
 {
-    const ObjectState *st = self.objectStateConst();
+    const ObjectState *st = objects::stateConst(self);
     if (!st)
         return false;
     const Value *vp = st->props.get(name);
@@ -118,7 +118,7 @@ bool legacyPropGet(const Value &self, keel::StringRef name, Value &out, CallCont
 
 bool legacyPropSet(Value &self, keel::StringRef name, const Value &val, CallContext &)
 {
-    ObjectState *st = self.objectStateMut();
+    ObjectState *st = objects::stateMut(self);
     if (!st)
         return false;
     st->props.put(keel::String::from(name, st->props.allocator()), val);
@@ -358,7 +358,7 @@ Value Engine::constructLegacyObject_(const Value &s, keel::StringRef className)
         const auto names = s.fieldNamesInOrder(mr_);
         for (const auto &fn : names)
             st->props.put(fn.clone(mr_), s.field(fn));
-        return Value::object(className, keel::move(st), /*isHandle=*/false, mr_);
+        return objects::create(className, keel::move(st), /*isHandle=*/false, mr_);
     }
 
     const keel::usize total = s.numel();
@@ -366,7 +366,7 @@ Value Engine::constructLegacyObject_(const Value &s, keel::StringRef className)
     states.reserve(total);
     for (keel::usize i = 0u; i < total; ++i)
         states.push_back(makeOne(s.structArrayElem(i)));
-    return Value::objectArray(className, s.dims(), keel::move(states), /*isHandle=*/false, mr_);
+    return objects::createArray(className, s.dims(), keel::move(states), /*isHandle=*/false, mr_);
 }
 
 } // namespace numkit
