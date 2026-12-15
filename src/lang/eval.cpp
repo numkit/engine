@@ -373,8 +373,21 @@ void rt_evalc(keel::ArrayRef<Value> args, keel::usize nargout,
     if (!isScalarText(args[0]) || (args.size() >= 2u && !isScalarText(args[1])))
         throw numkit::Error("evalc requires a string");
     keel::String captured;
-    auto prevOut = coreEngine(ctx).swapOutputFunc(
-        [&captured](keel::StringRef s) { captured.append(s); });
+    struct EvalcIoGuard {
+        Engine &engine;
+        Engine::OutputFunc prevOut;
+        Engine::ClearScreenFunc prevClear;
+
+        ~EvalcIoGuard() {
+            engine.setClearScreenFunc(keel::move(prevClear));
+            engine.setOutputFunc(keel::move(prevOut));
+        }
+    } ioGuard{
+        coreEngine(ctx),
+        coreEngine(ctx).swapOutputFunc(
+            [&captured](keel::StringRef s) { captured.append(s); }),
+        coreEngine(ctx).swapClearScreenFunc([]() {})
+    };
     const bool suppress = (nargout >= 2);
     Environment *scope = resolveEvalScope(ctx);
     auto runExpr = [&](keel::StringRef code) {
@@ -389,19 +402,13 @@ void rt_evalc(keel::ArrayRef<Value> args, keel::usize nargout,
         }
     };
     try {
-        try {
-            runExpr(args[0].toString().as_ref());
-        } catch (const Error &e) {
-            if (args.size() < 2u || e.identifier() == "numkit:interrupted"
-                || e.identifier() == "numkit:ExecutionTimeout")
-                throw;
-            runExpr(args[1].toString().as_ref());
-        }
-    } catch (...) {
-        coreEngine(ctx).setOutputFunc(keel::move(prevOut));
-        throw;
+        runExpr(args[0].toString().as_ref());
+    } catch (const Error &e) {
+        if (args.size() < 2u || e.identifier() == "numkit:interrupted"
+            || e.identifier() == "numkit:ExecutionTimeout")
+            throw;
+        runExpr(args[1].toString().as_ref());
     }
-    coreEngine(ctx).setOutputFunc(keel::move(prevOut));
     outs[0] = Value::fromString(captured.as_ref(), ctx.engine->allocator());
 }
 

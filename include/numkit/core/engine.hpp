@@ -151,6 +151,7 @@ public:
 
     using ClearScreenFunc = keel::Function<void()>;
     void setClearScreenFunc(ClearScreenFunc f);
+    ClearScreenFunc swapClearScreenFunc(ClearScreenFunc f);
     void clearScreen() override;
 
     using OutputFunc = keel::Function<void(keel::StringRef)>;

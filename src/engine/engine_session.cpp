@@ -247,6 +247,13 @@ void Engine::setClearScreenFunc(ClearScreenFunc f)
     session_->clearScreenFunc = keel::move(f);
 }
 
+Engine::ClearScreenFunc Engine::swapClearScreenFunc(ClearScreenFunc f)
+{
+    ClearScreenFunc prev = keel::move(session_->clearScreenFunc);
+    session_->clearScreenFunc = keel::move(f);
+    return prev;
+}
+
 void Engine::clearScreen()
 {
     if (session_->clearScreenFunc)

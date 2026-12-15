@@ -51,6 +51,8 @@ struct DebugSession::Impl
     Value lastEvalValue;
     keel::String outputBuf;
     Engine::OutputFunc savedOutputFunc;
+    bool clearScreenPending = false;
+    Engine::ClearScreenFunc savedClearScreenFunc;
 
     explicit Impl(Engine &eng)
         : engine(eng)
@@ -71,6 +73,8 @@ struct DebugSession::Impl
         engine.endScript();
         engine.setOutputFunc(keel::move(savedOutputFunc));
         savedOutputFunc = nullptr;
+        engine.setClearScreenFunc(keel::move(savedClearScreenFunc));
+        savedClearScreenFunc = nullptr;
         ast.reset();
     }
 
@@ -179,6 +183,13 @@ struct DebugSession::Impl
         keel::String evalOutput;
         auto prevEvalOut = engine.swapOutputFunc(
             [&evalOutput](keel::StringRef s) { evalOutput.append(s); });
+        auto prevEvalClear = engine.swapClearScreenFunc(
+            applyChanges
+                ? Engine::ClearScreenFunc([this, &evalOutput]() {
+                      evalOutput.clear();
+                      clearScreenPending = true;
+                  })
+                : Engine::ClearScreenFunc([]() {}));
         lastEvalValue = Value();
         try {
             lastEvalValue = engine.eval(code);
@@ -206,6 +217,14 @@ struct DebugSession::Impl
                 engine.setOutputFunc(keel::move(prevEvalOut));
             else
                 engine.setOutputFunc([this](keel::StringRef s) { outputBuf.append(s); });
+            if (prevEvalClear) {
+                engine.setClearScreenFunc(keel::move(prevEvalClear));
+            } else {
+                engine.setClearScreenFunc([this]() {
+                    outputBuf.clear();
+                    clearScreenPending = true;
+                });
+            }
             EngineAccess::setDebugObserver(engine, observer);
             if (auto *c = EngineAccess::debugController(engine)) {
                 c->callStack() = savedCallStack.clone();
@@ -296,10 +315,15 @@ ExecStatus DebugSession::start(keel::StringRef code)
     impl_->errorMsg.clear();
     impl_->errorLine = 0;
     impl_->outputBuf.clear();
+    impl_->clearScreenPending = false;
     impl_->ws.reset();
 
     impl_->savedOutputFunc = engine_.swapOutputFunc(
         [this](keel::StringRef s) { impl_->outputBuf.append(s); });
+    impl_->savedClearScreenFunc = engine_.swapClearScreenFunc([this]() {
+        impl_->outputBuf.clear();
+        impl_->clearScreenPending = true;
+    });
     EngineAccess::setDebugObserver(engine_, impl_->observer);
     impl_->active = true;
 
@@ -360,6 +384,7 @@ ExecStatus DebugSession::resume(DebugAction action)
         return ExecStatus::Completed;
 
     impl_->outputBuf.clear();
+    impl_->clearScreenPending = false;
     if (auto *ctl = EngineAccess::debugController(engine_)) {
         ctl->setPaused(false);
         keel::discard(ctl->takeRequestedAction());
@@ -403,6 +428,7 @@ void DebugSession::stop()
 
     engine_.syncVMToWorkspace();
     impl_->deactivate();
+    impl_->clearScreenPending = false;
     impl_->ws.reset();
 }
 
@@ -549,6 +575,13 @@ keel::String DebugSession::takeOutput()
     keel::String out = keel::move(impl_->outputBuf);
     impl_->outputBuf.clear();
     return out;
+}
+
+bool DebugSession::takeClearScreen() noexcept
+{
+    const bool pending = impl_->clearScreenPending;
+    impl_->clearScreenPending = false;
+    return pending;
 }
 
 const keel::String &DebugSession::errorMessage() const

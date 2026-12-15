@@ -123,6 +123,7 @@ public:
     Snapshot snapshot() const;
     keel::String eval(keel::StringRef code);
     keel::String takeOutput();
+    bool takeClearScreen() noexcept;
 
     const keel::String &errorMessage() const;
     keel::i32 errorLine() const;
