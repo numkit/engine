@@ -48,7 +48,7 @@ FastBuiltinId Compiler::resolveBuiltinId(keel::StringRef name, keel::usize nargs
     return FastBuiltinId::None;
 }
 
-keel::u16 Compiler::compileFused(const ASTNode *node, keel::usize ruleIdx,
+keel::u16 Compiler::compileFused(const ASTNode *node, keel::i32 ruleId,
                                keel::ArrayRef<const ASTNode *> operands)
 {
     // 1. Compile the operand sub-exprs into a contiguous register block
@@ -65,7 +65,7 @@ keel::u16 Compiler::compileFused(const ASTNode *node, keel::usize ruleIdx,
     // 2. FUSE_EWISE with placeholder dst (a) and skip (e) — patched in step 4.
     emit(Instruction::make_abcde(OpCode::FUSE_EWISE, /*dst*/ 0, opBase,
                                  keel::as<keel::u16>(operands.size()),
-                                 keel::as<keel::i32>(ruleIdx), /*skip*/ 0));
+                                 ruleId, /*skip*/ 0));
     const keel::usize fusePos = chunk_.code.size() - 1;
     const keel::usize spanStart = chunk_.code.size();
     // 3. Fallback = the normally compiled idiom (exact per-op semantics). The
@@ -216,7 +216,20 @@ keel::i32 Compiler::tryCompileFused(const ASTNode *node)
         }
         if (!allPure)
             return -1;
-        return compileFused(node, ri, operands->as_ref());
+        return compileFused(node, keel::as<keel::i32>(ri), operands->as_ref());
+    }
+    if (auto tm = engine_.tryMatchTreeFusion(node)) {
+        if (tm->planId >= 0 && tm->operands.size() <= 32u) {
+            bool allPure = true;
+            for (const ASTNode *op : tm->operands) {
+                if (!isKnownSubtree(isKnownSubtree, op, 0)) {
+                    allPure = false;
+                    break;
+                }
+            }
+            if (allPure)
+                return compileFused(node, -(tm->planId + 1), tm->operands.as_ref());
+        }
     }
     return -1;
 }

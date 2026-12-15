@@ -144,6 +144,19 @@ public:
     keel::usize fusionHits() const;
     void resetFusionHits();
 
+    struct TreeFusionMatch {
+        keel::i32 planId = -1;
+        keel::Array<const ASTNode *> operands;
+    };
+    using TreeFusionMatchFn = keel::Function<keel::Optional<TreeFusionMatch>(const ASTNode *)>;
+    using TreeFusionExecFn  = keel::Function<bool(keel::usize planId, const Value *operands,
+                                                  keel::usize nOperands, Value &out,
+                                                  keel::Allocator *mr)>;
+    void setTreeFusion(TreeFusionMatchFn matchFn, TreeFusionExecFn execFn);
+    keel::Optional<TreeFusionMatch> tryMatchTreeFusion(const ASTNode *node) const;
+    bool execTreeFusion(keel::usize planId, const Value *operands, keel::usize nOperands,
+                        Value &out, keel::Allocator *mr) const;
+
     using TieredJitHook = keel::Function<bool(Engine &engine, keel::StringRef funcName, keel::StringRef sourceText, keel::ArrayRef<Value> args, keel::usize nargout, keel::MutArrayRef<Value> outs)>;
     void setTieredJitHook(TieredJitHook hook) { tieredJitHook_ = keel::move(hook); }
     const TieredJitHook &tieredJitHook() const noexcept { return tieredJitHook_; }
@@ -430,6 +443,8 @@ private:
     OutputFunc outputFunc_;
     InputProvider inputProvider_;
     TieredJitHook tieredJitHook_;
+    TreeFusionMatchFn treeFusionMatchFn_;
+    TreeFusionExecFn treeFusionExecFn_;
     keel::HashMap<keel::String, keel::UniquePtr<EngineAttachment>> attachments_;
     keel::UniquePtr<PluginLoader> pluginLoader_;
     keel::UniquePtr<DebugRuntimeState> debug_;

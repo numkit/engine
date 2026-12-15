@@ -5,6 +5,7 @@
 // and 3-pass Trial-Deletion reference-cycle collection.
 #include <keel/array.h>
 #include <keel/core.h>
+#include <keel/hash_map.h>
 #include <keel/memory.h>
 #include <keel/ref.h>
 #include <keel/smart_ptr.h>
@@ -35,10 +36,14 @@ void Engine::deleteSingleHandleState_(const keel::Arc<ObjectState> &st)
         ~FinalizeStateGuard() noexcept {
             if (reg && !reg->deletingStates.empty() && reg->deletingStates.back() == raw)
                 reg->deletingStates.pop_back();
-            raw->deleted = true;
-            raw->props.clear();
-            raw->native.reset();
             raw->unlinkFromRegistry();
+            raw->deleted = true;
+            // Move property/native owners out before clearing so cyclic destruction
+            // cannot mutate or free *raw mid-clear.
+            keel::HashMap<keel::String, Value> propsTmp = keel::move(raw->props);
+            keel::Arc<NativePayload> nativeTmp = keel::move(raw->native);
+            propsTmp.clear();
+            nativeTmp.reset();
         }
     } _finGuard{classReg_.get(), st.get()};
 
@@ -229,14 +234,21 @@ void Engine::teardownAllHandleStates_()
     classReg_->finalizerIndex.clear();
 
     // Deterministically break any remaining handle property cycles and unlink
-    // surviving ObjectStates so Values outliving ~Engine() never dangle.
+    // surviving ObjectStates BEFORE destroying any props/native payloads, so
+    // cascading cycle destruction cannot free a partner node while its own
+    // HashMap is still being cleared via raw ObjectState*.
+    keel::Array<keel::HashMap<keel::String, Value>> detachedProps(keel::default_allocator());
+    keel::Array<keel::Arc<NativePayload>> detachedNatives(keel::default_allocator());
     while (classReg_->liveHandleHead) {
         ObjectState *st = classReg_->liveHandleHead;
         st->unlinkFromRegistry();
         st->deleted = true;
-        st->props.clear();
-        st->native.reset();
+        detachedProps.push_back(keel::move(st->props));
+        if (st->native)
+            detachedNatives.push_back(keel::move(st->native));
     }
+    detachedProps.clear();
+    detachedNatives.clear();
     classReg_->inTeardown = false;
     classReg_->inHandleGc = false;
 }

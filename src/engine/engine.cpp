@@ -290,7 +290,29 @@ void Engine::setFusion(bool on)
 
 bool Engine::fusionEnabled() const
 {
-    return session_->fusionEnabled && !session_->fusionRules.empty();
+    return session_->fusionEnabled
+        && (!session_->fusionRules.empty() || static_cast<bool>(treeFusionMatchFn_));
+}
+
+void Engine::setTreeFusion(TreeFusionMatchFn matchFn, TreeFusionExecFn execFn)
+{
+    treeFusionMatchFn_ = keel::move(matchFn);
+    treeFusionExecFn_  = keel::move(execFn);
+}
+
+keel::Optional<Engine::TreeFusionMatch> Engine::tryMatchTreeFusion(const ASTNode *node) const
+{
+    if (!treeFusionMatchFn_)
+        return keel::kNullOpt;
+    return treeFusionMatchFn_(node);
+}
+
+bool Engine::execTreeFusion(keel::usize planId, const Value *operands, keel::usize nOperands,
+                            Value &out, keel::Allocator *mr) const
+{
+    if (!treeFusionExecFn_)
+        return false;
+    return treeFusionExecFn_(planId, operands, nOperands, out, mr);
 }
 
 void Engine::noteFusionHit()

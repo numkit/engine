@@ -360,7 +360,7 @@ private:
     keel::i32 tryCompileWorkspaceBuiltinCall(const ASTNode *node, keel::StringRef name,
                                              keel::usize nargs);
     keel::i32 tryCompileFused(const ASTNode *node);
-    keel::u16 compileFused(const ASTNode *node, keel::usize ruleIdx,
+    keel::u16 compileFused(const ASTNode *node, keel::i32 ruleId,
                           keel::ArrayRef<const ASTNode *> operands);
     keel::u16 compileCommandCall(const ASTNode *node);
     void recordCallArgNames(const ASTNode *callNode, keel::usize callInstrIdx);

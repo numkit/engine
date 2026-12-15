@@ -44,8 +44,15 @@ keel::u16 Compiler::compileBlock(const ASTNode *node)
     // into a silent computation of `r + 1`.)
     const keel::i32 entryNext = nextReg_;
     keel::u16 last = 0;
+    const bool keepForSsaTemps = !loopStack_.empty() && loopStack_.back().isForLoop
+                                 && node->children.size() <= 16u;
 
     auto releaseTemps = [&]() {
+        if (keepForSsaTemps && nextReg_ < 256) {
+            constRegCache_.clear();
+            scalarRegs_.reset();
+            return;
+        }
         const keel::i32 floor = entryNext > maxVarReg_ ? entryNext : maxVarReg_;
         if (nextReg_ > floor) {
             nextReg_ = floor;
@@ -356,6 +363,259 @@ keel::u16 Compiler::compileBlock(const ASTNode *node)
                         idx += 2u;
                         continue;
                     }
+                }
+            }
+        }
+
+        if (!isTopLevel_ && !inFusionFallback_ && chunkRootAst_ != nullptr && !mayClear_
+            && engine_.fusionEnabled() && idx + 1u < node->children.size()) {
+            auto countAstNodes = [](const auto &self, const ASTNode *n) -> keel::usize {
+                if (!n) return 0u;
+                keel::usize c = 1u;
+                for (const auto &ch : n->children) c += self(self, ch.get());
+                for (const auto &br : n->branches) {
+                    c += self(self, br.cond.get());
+                    c += self(self, br.body.get());
+                }
+                if (n->elseBranch) c += self(self, n->elseBranch.get());
+                return c;
+            };
+            auto collectIdents = [](const auto &self, const ASTNode *n,
+                                    keel::Array<keel::StringRef> &out) -> void {
+                if (!n) return;
+                if (n->type == NodeType::IDENTIFIER) {
+                    out.push_back(n->strValue.as_ref());
+                } else {
+                    for (const auto &ch : n->children) self(self, ch.get(), out);
+                }
+            };
+            struct SubstEntry {
+                keel::String name;
+                const ASTNode *ast = nullptr;
+            };
+            auto findSubst = [](const keel::Array<SubstEntry> &sub, keel::StringRef nm) noexcept -> const ASTNode * {
+                for (const auto &e : sub) {
+                    if (e.name == nm) return e.ast;
+                }
+                return nullptr;
+            };
+            auto setSubst = [](keel::Array<SubstEntry> &sub, const keel::String &nm, const ASTNode *ast) {
+                for (auto &e : sub) {
+                    if (e.name == nm) { e.ast = ast; return; }
+                }
+                sub.push_back(SubstEntry{nm.clone(), ast});
+            };
+            auto cloneSubst = [&](const auto &self, const ASTNode *n,
+                                  const keel::Array<SubstEntry> &sub,
+                                  keel::usize &budget) -> ASTNodePtr {
+                if (!n || budget == 0u) return nullptr;
+                --budget;
+                if (n->type == NodeType::IDENTIFIER && !sub.empty()) {
+                    if (const ASTNode *hit = findSubst(sub, n->strValue)) {
+                        keel::Array<SubstEntry> emptySub;
+                        return self(self, hit, emptySub, budget);
+                    }
+                }
+                auto copy = keel::make_unique<ASTNode>();
+                copy->type = n->type;
+                copy->line = n->line;
+                copy->col = n->col;
+                copy->endLine = n->endLine;
+                copy->endCol = n->endCol;
+                copy->strValue = n->strValue.clone();
+                copy->numValue = n->numValue;
+                copy->isIntLiteral = n->isIntLiteral;
+                copy->intLiteralType = n->intLiteralType;
+                copy->intLiteralBits = n->intLiteralBits;
+                copy->boolValue = n->boolValue;
+                copy->suppressOutput = n->suppressOutput;
+                copy->captureResult = n->captureResult;
+                copy->condShortCircuit = n->condShortCircuit;
+                copy->children.reserve(n->children.size());
+                for (const auto &ch : n->children) {
+                    ASTNodePtr cc = self(self, ch.get(), sub, budget);
+                    if (!cc) return nullptr;
+                    copy->children.push_back(keel::move(cc));
+                }
+                return copy;
+            };
+            auto varUsedInSubstTree = [](const auto &self, const ASTNode *n,
+                                         keel::StringRef var) -> bool {
+                if (!n) return false;
+                if (n->type == NodeType::IDENTIFIER && n->strValue == var) return true;
+                for (const auto &ch : n->children) {
+                    if (self(self, ch.get(), var)) return true;
+                }
+                return false;
+            };
+
+            auto isCoalesceSafeRhs = [](const ASTNode *n) -> bool {
+                if (!n) return false;
+                if (n->type == NodeType::BINARY_OP) return true;
+                if (n->type == NodeType::UNARY_OP && n->strValue == "-") return true;
+                if (n->type == NodeType::CALL && !n->children.empty() && n->children[0]
+                    && n->children[0]->type == NodeType::IDENTIFIER) {
+                    const auto &s = n->children[0]->strValue;
+                    return s == "sin" || s == "cos" || s == "exp" || s == "tanh"
+                        || s == "log" || s == "sqrt" || s == "abs" || s == "max"
+                        || s == "min" || s == "single" || s == "double"
+                        || s == "mean" || s == "sum";
+                }
+                return false;
+            };
+            auto varUsedAsUnsafeBase = [](const auto &self, const ASTNode *n,
+                                          keel::StringRef var) -> bool {
+                if (!n) return false;
+                if ((n->type == NodeType::FIELD_ACCESS || n->type == NodeType::DYNAMIC_FIELD_ACCESS
+                     || n->type == NodeType::INDEX || n->type == NodeType::CELL_INDEX
+                     || n->type == NodeType::CALL)
+                    && !n->children.empty() && n->children[0]
+                    && n->children[0]->type == NodeType::IDENTIFIER
+                    && n->children[0]->strValue == var) {
+                    return true;
+                }
+                for (const auto &ch : n->children) {
+                    if (self(self, ch.get(), var)) return true;
+                }
+                for (const auto &br : n->branches) {
+                    if (self(self, br.cond.get(), var) || self(self, br.body.get(), var))
+                        return true;
+                }
+                if (n->elseBranch && self(self, n->elseBranch.get(), var))
+                    return true;
+                return false;
+            };
+
+            const ASTNode *sFirst = node->children[idx].get();
+            if (sFirst && sFirst->type == NodeType::ASSIGN && sFirst->suppressOutput
+                && sFirst->children.size() == 2 && sFirst->children[0]
+                && sFirst->children[0]->type == NodeType::IDENTIFIER
+                && isCoalesceSafeRhs(sFirst->children[1].get())) {
+                keel::Array<SubstEntry> subst;
+                keel::Array<ASTNodePtr> ownedFolded;
+                keel::Array<keel::StringRef> elimVars;
+                keel::Array<keel::String> taintedInputs;
+                keel::usize bestEnd = 0u;
+                ASTNodePtr bestSynthAssign;
+
+                const keel::usize maxEnd = keel::min(node->children.size() - 1u, idx + 7u);
+                for (keel::usize k = idx; k <= maxEnd; ++k) {
+                    const ASTNode *sk = node->children[k].get();
+                    if (!sk || sk->type != NodeType::ASSIGN || sk->children.size() != 2
+                        || !sk->children[0] || sk->children[0]->type != NodeType::IDENTIFIER
+                        || !sk->children[1] || refsTopLevelEnd(sk->children[1].get())
+                        || !isCoalesceSafeRhs(sk->children[1].get())) {
+                        break;
+                    }
+                    const keel::String &lhsName = sk->children[0]->strValue;
+                    if (lhsName == "nargin" || lhsName == "nargout" || lhsName == "ans"
+                        || isSpecialVarBinding(lhsName) || isParamOrReturn(lhsName)) {
+                        if (k == idx || !isParamOrReturn(lhsName) || isSpecialVarBinding(lhsName))
+                            break;
+                    }
+                    bool overwritesPendingInput = false;
+                    for (const auto &ti : taintedInputs) {
+                        if (ti == lhsName && findSubst(subst, lhsName) == nullptr) {
+                            overwritesPendingInput = true;
+                            break;
+                        }
+                    }
+                    if (overwritesPendingInput)
+                        break;
+
+                    keel::usize budget = 160u;
+                    ASTNodePtr foldedRhs = cloneSubst(cloneSubst, sk->children[1].get(), subst, budget);
+                    if (!foldedRhs || countAstNodes(countAstNodes, foldedRhs.get()) > 140u)
+                        break;
+                    const ASTNode *keptFolded = foldedRhs.get();
+                    ownedFolded.push_back(keel::move(foldedRhs));
+
+                    if (k > idx) {
+                        bool allDeadOutside = true;
+                        for (keel::StringRef ev : elimVars) {
+                            if (ev == lhsName && isParamOrReturn(lhsName)) {
+                                allDeadOutside = false;
+                                break;
+                            }
+                            bool hasDyn = false;
+                            const keel::usize totalC =
+                                countIdentInTree(countIdentInTree, chunkRootAst_, ev, hasDyn);
+                            if (hasDyn) {
+                                allDeadOutside = false;
+                                break;
+                            }
+                            keel::usize winC = 0u;
+                            bool dummyDyn = false;
+                            for (keel::usize m = idx; m <= k; ++m)
+                                winC += countIdentInTree(countIdentInTree, node->children[m].get(), ev, dummyDyn);
+                            if (totalC != winC || winC < 2u) {
+                                allDeadOutside = false;
+                                break;
+                            }
+                            for (keel::usize m = idx + 1u; m <= k; ++m) {
+                                if (varUsedAsUnsafeBase(varUsedAsUnsafeBase, node->children[m]->children[1].get(), ev)) {
+                                    allDeadOutside = false;
+                                    break;
+                                }
+                            }
+                            if (!allDeadOutside) break;
+                        }
+                        bool chainConnected = allDeadOutside;
+                        for (keel::usize m = idx; m < k && chainConnected; ++m) {
+                            const ASTNode *sm = node->children[m].get();
+                            const keel::String &vm = sm->children[0]->strValue;
+                            bool reachesNext = false;
+                            for (keel::usize n = m + 1u; n <= k; ++n) {
+                                if (varUsedInSubstTree(varUsedInSubstTree, node->children[n]->children[1].get(), vm)) {
+                                    reachesNext = true;
+                                    break;
+                                }
+                            }
+                            if (!reachesNext) chainConnected = false;
+                        }
+                        if (chainConnected && engine_.tryMatchTreeFusion(keptFolded)) {
+                            keel::usize copyBudget = 160u;
+                            keel::Array<SubstEntry> emptySub;
+                            ASTNodePtr rhsCopy = cloneSubst(cloneSubst, keptFolded, emptySub, copyBudget);
+                            if (rhsCopy) {
+                                auto synth = keel::make_unique<ASTNode>();
+                                synth->type = NodeType::ASSIGN;
+                                synth->line = sk->line;
+                                synth->col = sk->col;
+                                synth->suppressOutput = sk->suppressOutput;
+                                auto lhsClone = keel::make_unique<ASTNode>();
+                                lhsClone->type = NodeType::IDENTIFIER;
+                                lhsClone->line = sk->children[0]->line;
+                                lhsClone->col = sk->children[0]->col;
+                                lhsClone->strValue = lhsName.clone();
+                                synth->children.push_back(keel::move(lhsClone));
+                                synth->children.push_back(keel::move(rhsCopy));
+                                bestEnd = k;
+                                bestSynthAssign = keel::move(synth);
+                            }
+                        }
+                    }
+
+                    if (!sk->suppressOutput || isParamOrReturn(lhsName))
+                        break;
+                    setSubst(subst, lhsName, keptFolded);
+                    bool alreadyInElim = false;
+                    for (keel::StringRef ev : elimVars) {
+                        if (ev == lhsName) { alreadyInElim = true; break; }
+                    }
+                    if (!alreadyInElim)
+                        elimVars.push_back(lhsName.as_ref());
+                    keel::Array<keel::StringRef> ids;
+                    collectIdents(collectIdents, keptFolded, ids);
+                    for (keel::StringRef id : ids)
+                        taintedInputs.push_back(keel::String(id));
+                }
+
+                if (bestEnd > idx && bestSynthAssign) {
+                    last = compileNode(bestSynthAssign.get());
+                    releaseTemps();
+                    idx = bestEnd;
+                    continue;
                 }
             }
         }

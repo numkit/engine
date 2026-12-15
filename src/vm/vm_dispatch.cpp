@@ -113,7 +113,6 @@ bool VM::execFuseEwise(const Instruction &I, Value *R)
 {
     if (!engine_.fusionEnabled())
         return false;
-    const FusionRule &rule = engine_.fusionRules()[keel::as<keel::usize>(I.d)];
     Value fout;
     bool canHint = R[I.a].hasHeap() && R[I.a].heapRefCount() == 1;
     for (keel::usize k = 0; k < keel::as<keel::usize>(I.c) && canHint; ++k) {
@@ -123,7 +122,10 @@ bool VM::execFuseEwise(const Instruction &I, Value *R)
     }
     if (canHint)
         fout = keel::move(R[I.a]);
-    if (rule.execute(&R[I.b], I.c, fout, engine_.mr_)) {
+    const bool ok = (I.d < 0)
+        ? engine_.execTreeFusion(keel::as<keel::usize>(-(I.d + 1)), &R[I.b], I.c, fout, engine_.mr_)
+        : engine_.fusionRules()[keel::as<keel::usize>(I.d)].execute(&R[I.b], I.c, fout, engine_.mr_);
+    if (ok) {
         engine_.noteFusionHit();
         R[I.a] = keel::move(fout);
         return true;
