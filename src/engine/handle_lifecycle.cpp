@@ -122,7 +122,7 @@ Value Engine::isValidHandleObject(const Value &obj) const
     const Dims &d = obj.dims();
     const keel::usize n = d.numel();
     Value res = Value::forDims(d, ValueType::LOGICAL, mr_);
-    keel::u8 *out = res.logicalDataMut();
+    keel::u8 *out = res.logicalSpanMut().data();
     const keel::usize count = objects::count(obj);
     for (keel::usize i = 0; i < n; ++i) {
         const ObjectState *st = (i < count) ? objects::stateAt(obj, i) : nullptr;

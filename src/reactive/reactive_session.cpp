@@ -1,6 +1,7 @@
 #include <keel/core.h>
 #include <keel/exception.h>
 #include <keel/format.h>
+#include <keel/array.h>
 #include <numkit/core/reactive_session.hpp>
 
 #include "reactive/dependency_graph.hpp"

@@ -7,6 +7,7 @@
 #include <keel/format.h>
 #include <keel/hash_map.h>
 #include <keel/hash_set.h>
+#include <keel/array.h>
 #include <numkit/core/debug_session.hpp>
 
 #include "compiler/bytecode.hpp"

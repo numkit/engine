@@ -21,6 +21,7 @@
 #include <numkit/value/cell_ops.hpp>
 #include <numkit/value/string_ops.hpp>
 #include <numkit/value/struct_ops.hpp>
+#include <numkit/value/coercions.hpp>
 #include "engine/callback_builtin.hpp"
 #include "engine/engine_internal.hpp"
 #include "lang/handlefn_helpers.hpp"
@@ -77,15 +78,15 @@ static Value packHigherOrderOutput(const keel::Array<Value> &results, const Dims
     if (results[0].isLogical()) {
         Value out = allocMatrixShape(outDims, ValueType::LOGICAL, mr);
         for (keel::usize k = 0u; k < n; ++k)
-            out.logicalDataMut()[k] = results[k].toBool() ? 1u : 0u;
+            out.logicalSpanMut().data()[k] = results[k].toBool() ? 1u : 0u;
         return out;
     }
     if (results[0].isChar()) {
         Value out = allocMatrixShape(outDims, ValueType::CHAR, mr);
-        char *od = out.charDataMut();
+        char *od = out.dataMut<char>();
         for (keel::usize k = 0u; k < n; ++k) {
             od[k] = results[k].isChar() && !results[k].isEmpty()
-                ? results[k].charData()[0]
+                ? results[k].data<char>()[0]
                 : '\0';
         }
         return out;
@@ -113,29 +114,29 @@ static Value packHigherOrderOutput(const keel::Array<Value> &results, const Dims
     if (anyComplex) {
         if (allSingleOrCxSingle) {
             Value out = allocMatrixShape(outDims, ValueType::COMPLEX_SINGLE, mr);
-            keel::c32 *od = out.complexSingleDataMut();
+            keel::c32 *od = out.dataMut<keel::c32>();
             for (keel::usize k = 0u; k < n; ++k) {
                 od[k] = (results[k].type() == ValueType::COMPLEX_SINGLE)
-                            ? results[k].complexSingleData()[0]
-                            : keel::c32(results[k].singleData()[0], keel::f32{0.0});
+                            ? results[k].data<keel::c32>()[0]
+                            : keel::c32(results[k].data<keel::f32>()[0], keel::f32{0.0});
             }
             return out;
         }
         Value out = allocMatrixShape(outDims, ValueType::COMPLEX, mr);
-        keel::c64 *od = out.complexDataMut();
+        keel::c64 *od = out.dataMut<keel::c64>();
         for (keel::usize k = 0u; k < n; ++k)
-            od[k] = results[k].isComplex() ? results[k].toComplex() : keel::c64(results[k].toScalar(), 0.0);
+            od[k] = results[k].isComplex() ? coerce::toComplex(results[k]) : keel::c64(results[k].toScalar(), 0.0);
         return out;
     }
     if (allSingleOrCxSingle) {
         Value out = allocMatrixShape(outDims, ValueType::SINGLE, mr);
         for (keel::usize k = 0u; k < n; ++k)
-            out.singleDataMut()[k] = results[k].singleData()[0];
+            out.dataMut<keel::f32>()[k] = results[k].data<keel::f32>()[0];
         return out;
     }
     Value out = allocMatrixShape(outDims, ValueType::DOUBLE, mr);
     for (keel::usize k = 0u; k < n; ++k)
-        out.doubleDataMut()[k] = results[k].toScalar();
+        out.dataMut<keel::f64>()[k] = results[k].toScalar();
     return out;
 }
 
@@ -272,9 +273,9 @@ static Value cellfunStringForm(keel::ArrayRef<Value> args, keel::Allocator *mr,
             val = (clsName == hf::classNameOf(e)) ? 1.0 : 0.0;
         }
         if (wantLogical)
-            out.logicalDataMut()[i] = (val != 0.0) ? 1u : 0u;
+            out.logicalSpanMut().data()[i] = (val != 0.0) ? 1u : 0u;
         else
-            out.doubleDataMut()[i] = val;
+            out.dataMut<keel::f64>()[i] = val;
     }
     return out;
 }
@@ -374,7 +375,7 @@ struct ArrayfunCallbackBuiltin : CallbackBuiltin
                 dblInputs->push_back(in);
             } else {
                 Value dv = Value::matrix(1u, n, ValueType::DOUBLE, mr);
-                in.copyAsDouble(dv.doubleDataMut());
+                coerce::copyAsDouble(in, dv.dataMut<keel::f64>());
                 dblInputs->push_back(keel::move(dv));
             }
         }
@@ -385,7 +386,7 @@ struct ArrayfunCallbackBuiltin : CallbackBuiltin
         cont->makeArgs = [dblInputs, mr](keel::usize i) -> keel::Array<Value> {
             keel::Array<Value> callArgs(dblInputs->size());
             for (keel::usize k = 0u; k < dblInputs->size(); ++k)
-                callArgs[k] = Value::scalar((*dblInputs)[k].doubleData()[i], mr);
+                callArgs[k] = Value::scalar((*dblInputs)[k].data<keel::f64>()[i], mr);
             return callArgs;
         };
         cont->pack = [uniform, outDims, mr](keel::Array<Value> &results) -> Value {

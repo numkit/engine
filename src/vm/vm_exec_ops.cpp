@@ -20,6 +20,7 @@
 #include <numkit/value/tensor_ops.hpp>
 #include <numkit/value/object.hpp>
 #include <numkit/value/cell_ops.hpp>
+#include <numkit/value/coercions.hpp>
 #include "vm/vm_internal.hpp"
 
 namespace numkit {
@@ -30,9 +31,9 @@ keel::f64 colonScalar(const Value &v, keel::Allocator *alloc)
 {
     if (v.numel() > 1 && v.isNumeric()) {
         if (v.type() == ValueType::DOUBLE)
-            return v.doubleData()[0];
+            return v.data<keel::f64>()[0];
         keel::ArenaTemp scratch = keel::get_scratch(alloc);
-        return v.viewDouble(scratch)[0];
+        return coerce::viewDouble(v, scratch)[0];
     }
     return v.toScalar();
 }
@@ -188,7 +189,7 @@ bool VM::execForInitRange(const Instruction &I, Value *R, const BytecodeChunk &c
             fs.rows = dims.rows();
             fs.count = (fs.rows > 0) ? (dims.numel() / fs.rows) : 0;
             if (fs.rangeType == ValueType::DOUBLE)
-                fs.data = fs.range.doubleData();
+                fs.data = fs.range.data<keel::f64>();
         }
         if (fs.count == 0) {
             R[I.a] = Value::matrix(0, 0, ValueType::DOUBLE, engine_.mr_);
@@ -268,7 +269,7 @@ bool VM::execIndexGetSlow(const Instruction &I, Value *R,
         return false;
     }
     if (mv.isCell()) {
-        if (ix.isChar() && ix.numel() == 1 && ix.charData()[0] == ':') {
+        if (ix.isChar() && ix.numel() == 1 && ix.data<char>()[0] == ':') {
             Value col = cells::create(mv.numel(), 1u, engine_.mr_);
             for (keel::usize i = 0u; i < mv.numel(); ++i)
                 cells::atMut(col, i) = cells::at(mv, i);
@@ -279,13 +280,13 @@ bool VM::execIndexGetSlow(const Instruction &I, Value *R,
             R[I.a] = indexGet(mv, indices.data(), indices.size(),
                                  engine_.mr_);
         }
-    } else if (ix.isChar() && ix.numel() == 1 && ix.charData()[0] == ':') {
+    } else if (ix.isChar() && ix.numel() == 1 && ix.data<char>()[0] == ':') {
         if (mv.isScalar()) {
             R[I.a] = mv;
         } else if (mv.numel() == 0) {
             R[I.a] = Value::matrix(0, 1, mv.type(), engine_.mr_);
         } else {
-            R[I.a] = numkit::narrowComplex(reshape2D(mv, mv.numel(), 1, engine_.mr_), engine_.mr_);
+            R[I.a] = numkit::coerce::narrowComplex(reshape2D(mv, mv.numel(), 1, engine_.mr_), engine_.mr_);
         }
     } else if (mv.isScalar() && vm::isDoubleScalar(ix)) {
         checkedIndex(vm::scalarVal(ix), 1); // validate bounds
@@ -294,7 +295,7 @@ bool VM::execIndexGetSlow(const Instruction &I, Value *R,
         keel::usize i = checkedIndex(vm::scalarVal(ix), mv.numel());
         R[I.a] = elemAt(mv, i, engine_.mr_);
     } else if (ix.isLogical()) {
-        R[I.a] = logicalIndex(mv, ix.logicalData(), ix.numel(),
+        R[I.a] = logicalIndex(mv, ix.logicalSpan().data(), ix.numel(),
                                  engine_.mr_);
     } else if (ix.type() == ValueType::DOUBLE && ix.numel() > 1
                && (mv.type() == ValueType::DOUBLE || mv.type() == ValueType::COMPLEX
@@ -445,7 +446,7 @@ bool VM::execIndexGetND(const Instruction &I, Value *R,
     }
     if (ndims == 3) {
         auto isColonSub = [](const Value &v) noexcept -> bool {
-            return v.isChar() && v.numel() == 1u && v.charData()[0] == ':';
+            return v.isChar() && v.numel() == 1u && v.data<char>()[0] == ':';
         };
         if (vm::hasHeap(mv) && vm::heapDims(mv).ndim() <= 3
             && !mv.isCell() && !mv.isStruct() && !mv.isString()

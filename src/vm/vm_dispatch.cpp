@@ -13,6 +13,7 @@
 #include <numkit/value/subscripts.hpp>
 #include <numkit/value/object.hpp>
 #include <numkit/value/cell_ops.hpp>
+#include <numkit/value/coercions.hpp>
 #include "vm/vm_internal.hpp"
 
 namespace numkit {
@@ -97,8 +98,8 @@ void VM::execEqIdentical(const Instruction &I, Value *R)
                 matched = (da == db);
             } else if (va.dims() == vb.dims()) {
                 keel::ArenaTemp scratch = keel::get_scratch(engine_.mr_);
-                const auto da = va.viewDouble(scratch);
-                const auto db = vb.viewDouble(scratch);
+                const auto da = coerce::viewDouble(va, scratch);
+                const auto db = coerce::viewDouble(vb, scratch);
                 matched = true;
                 for (keel::usize k = 0u; k < va.numel(); ++k) {
                     if (da[k] != db[k]) {
@@ -157,7 +158,7 @@ bool VM::execForInit(const Instruction &I, Value *R)
         fs.rows = dims.rows();
         fs.count = (fs.rows > 0) ? (dims.numel() / fs.rows) : 0;
         if (fs.rangeType == ValueType::DOUBLE)
-            fs.data = fs.range.doubleData();
+            fs.data = fs.range.data<keel::f64>();
     }
     if (fs.count == 0) {
         R[I.a] = Value::matrix(0, 0, ValueType::DOUBLE, engine_.mr_);
@@ -501,7 +502,7 @@ VM::DispatchStep VM::execColdOpcode(const Instruction &I, const Instruction *&ip
         if (sub.isChar() && sub.asStringRef() == ":") {
             cnt = cell.isCell() ? cell.numel() : 0u;
         } else if (sub.isLogical()) {
-            const keel::u8 *ld = sub.logicalData();
+            const keel::u8 *ld = sub.logicalSpan().data();
             for (keel::usize k = 0u; k < sub.numel(); ++k)
                 if (ld[k] != 0u) ++cnt;
         } else {

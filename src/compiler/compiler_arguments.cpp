@@ -2,6 +2,7 @@
 // Compiler support for function `arguments ... end` validation blocks.
 #include <keel/core.h>
 #include <keel/format.h>
+#include <keel/array.h>
 #include "compiler/compiler.hpp"
 #include "compiler/compiler_internal.hpp"
 #include "vm/vm.hpp"

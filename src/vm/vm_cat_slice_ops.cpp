@@ -339,9 +339,9 @@ bool VM::execSlice2DBinOpSet(const Instruction &I, Value *R)
                                             vm::doubleDataFast(vb) + start0[2],
                                             vm::doubleDataMutFast(dst) + start0[0], len);
                                 } else {
-                                    runSpan(va.singleData() + start0[1],
-                                            vb.singleData() + start0[2],
-                                            dst.singleDataMut() + start0[0], len);
+                                    runSpan(va.data<keel::f32>() + start0[1],
+                                            vb.data<keel::f32>() + start0[2],
+                                            dst.dataMut<keel::f32>() + start0[0], len);
                                 }
                             } else {
                                 const keel::usize n0 = spanLen[0];
@@ -380,9 +380,9 @@ bool VM::execSlice2DBinOpSet(const Instruction &I, Value *R)
                                 } else {
                                     keel::vmath::binary_op_strided_outer<keel::f32>(
                                         bop,
-                                        va.singleData() + aBase,
-                                        vb.singleData() + bBase,
-                                        dst.singleDataMut() + dstBase,
+                                        va.data<keel::f32>() + aBase,
+                                        vb.data<keel::f32>() + bBase,
+                                        dst.dataMut<keel::f32>() + dstBase,
                                         n0, n0, n0, outerCount,
                                         outerDims, aOuterSt, bOuterSt, dstOuterSt);
                                 }

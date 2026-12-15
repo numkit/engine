@@ -2,6 +2,7 @@
 #include <keel/core.h>
 #include <keel/format.h>
 #include <keel/utf8.h>
+#include <keel/array.h>
 #include "compiler/compiler.hpp"
 #include <numkit/value/error.hpp>
 #include <numkit/value/vm_fast.hpp>

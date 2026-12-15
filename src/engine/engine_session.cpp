@@ -9,6 +9,7 @@
 #include <keel/format.h>
 #include <keel/hash_set.h>
 #include <keel/string.h>
+#include <keel/array.h>
 
 #include "compiler/compiler.hpp"
 #include "debug/debugger.hpp"

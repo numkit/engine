@@ -13,6 +13,7 @@
 #include <numkit/value/object.hpp>
 #include <numkit/value/cell_ops.hpp>
 #include <numkit/value/struct_ops.hpp>
+#include <numkit/value/coercions.hpp>
 #include "engine/engine_internal.hpp"
 #include "vm/vm.hpp"
 
@@ -22,7 +23,7 @@ namespace {
 
 bool isColonStr(const Value &v) noexcept
 {
-    return v.isChar() && v.numel() == 1u && v.charData()[0] == ':';
+    return v.isChar() && v.numel() == 1u && v.data<char>()[0] == ':';
 }
 
 keel::Array<keel::usize> resolveSubsForDim(const Value &sub, keel::usize dimLen, bool uncheckedGrow)
@@ -309,7 +310,7 @@ Value builtinSubsasgnOne(Value cur, keel::StringRef kind, const Value &subsVal,
             if (!idx.isLogical() && !isColonStr(idx)) {
                 keel::usize maxLen = cur.numel();
                 keel::ArenaTemp scratch = keel::get_scratch(mr);
-                for (keel::f64 raw : idx.viewDouble(scratch)) {
+                for (keel::f64 raw : coerce::viewDouble(idx, scratch)) {
                     const keel::usize pos = checkedScalarIndex(raw);
                     if (pos + 1u > maxLen)
                         maxLen = pos + 1u;

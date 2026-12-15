@@ -9,6 +9,7 @@
 #include <keel/ref.h>
 #include <keel/smart_ptr.h>
 #include <keel/string.h>
+#include <keel/array.h>
 
 #include "compiler/compiler.hpp"
 #include "engine/engine_internal.hpp"

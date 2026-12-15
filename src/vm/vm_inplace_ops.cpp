@@ -21,6 +21,7 @@
 #include <numkit/value/index.hpp>
 #include <numkit/value/cell_ops.hpp>
 #include <numkit/value/struct_ops.hpp>
+#include <numkit/value/coercions.hpp>
 #include <keel/vmath.h>
 #include <keel/vmath_fused.h>
 
@@ -133,9 +134,9 @@ bool tryInPlaceBinaryOp(Value &dst, OpCode op,
         if (vm::isHeapType(lhs, ValueType::SINGLE) && vm::isHeapType(rhs, ValueType::SINGLE)
             && vm::heapDims(dst) == vm::heapDims(lhs) && vm::heapDims(dst) == vm::heapDims(rhs)) {
             const keel::usize n = vm::heapDims(dst).numel();
-            const keel::f32 *a = lhs.singleData();
-            const keel::f32 *b = rhs.singleData();
-            keel::f32 *o = dst.singleDataMut();
+            const keel::f32 *a = lhs.data<keel::f32>();
+            const keel::f32 *b = rhs.data<keel::f32>();
+            keel::f32 *o = dst.dataMut<keel::f32>();
             switch (bop) {
             case keel::vmath::BinaryOp::Add: keel::vmath::add<keel::f32>(a, b, o, n); return true;
             case keel::vmath::BinaryOp::Sub: keel::vmath::sub<keel::f32>(a, b, o, n); return true;
@@ -146,19 +147,19 @@ bool tryInPlaceBinaryOp(Value &dst, OpCode op,
         if ((lhsScalar || lhsSingleS) && vm::isHeapType(rhs, ValueType::SINGLE)
             && vm::heapDims(dst) == vm::heapDims(rhs)) {
             const keel::usize n = vm::heapDims(dst).numel();
-            const keel::f32 sv = lhsSingleS ? lhs.singleData()[0] : keel::as<keel::f32>(asScalar(lhs));
+            const keel::f32 sv = lhsSingleS ? lhs.data<keel::f32>()[0] : keel::as<keel::f32>(asScalar(lhs));
             keel::vmath::broadcast_2d_colmajor<keel::f32>(bop, &sv, 1u, 1u,
-                                                          rhs.singleData(), n, 1u,
-                                                          dst.singleDataMut(), n, 1u);
+                                                          rhs.data<keel::f32>(), n, 1u,
+                                                          dst.dataMut<keel::f32>(), n, 1u);
             return true;
         }
         if (vm::isHeapType(lhs, ValueType::SINGLE) && (rhsScalar || rhsSingleS)
             && vm::heapDims(dst) == vm::heapDims(lhs)) {
             const keel::usize n = vm::heapDims(dst).numel();
-            const keel::f32 sv = rhsSingleS ? rhs.singleData()[0] : keel::as<keel::f32>(asScalar(rhs));
-            keel::vmath::broadcast_2d_colmajor<keel::f32>(bop, lhs.singleData(), n, 1u,
+            const keel::f32 sv = rhsSingleS ? rhs.data<keel::f32>()[0] : keel::as<keel::f32>(asScalar(rhs));
+            keel::vmath::broadcast_2d_colmajor<keel::f32>(bop, lhs.data<keel::f32>(), n, 1u,
                                                           &sv, 1u, 1u,
-                                                          dst.singleDataMut(), n, 1u);
+                                                          dst.dataMut<keel::f32>(), n, 1u);
             return true;
         }
         return false;
@@ -193,26 +194,26 @@ bool tryInPlaceBinaryOp(Value &dst, OpCode op,
                                        const void *&ptr, keel::vmath::MixedOperandTag &tag) noexcept {
             if (v.type() == ValueType::COMPLEX_SINGLE) {
                 if (v.isScalar()) {
-                    buf.c32Val = v.complexSingleData()[0];
+                    buf.c32Val = v.data<keel::c32>()[0];
                     ptr = &buf.c32Val;
                 } else {
-                    ptr = v.complexSingleData();
+                    ptr = v.data<keel::c32>();
                 }
                 tag = keel::vmath::MixedOperandTag::Complex32;
             } else if (v.type() == ValueType::COMPLEX) {
                 if (v.isScalar()) {
-                    buf.c64Val = v.complexData()[0];
+                    buf.c64Val = v.data<keel::c64>()[0];
                     ptr = &buf.c64Val;
                 } else {
-                    ptr = v.complexData();
+                    ptr = v.data<keel::c64>();
                 }
                 tag = keel::vmath::MixedOperandTag::Complex;
             } else if (v.type() == ValueType::SINGLE) {
                 if (v.isScalar()) {
-                    buf.f32Val = v.singleData()[0];
+                    buf.f32Val = v.data<keel::f32>()[0];
                     ptr = &buf.f32Val;
                 } else {
-                    ptr = v.singleData();
+                    ptr = v.data<keel::f32>();
                 }
                 tag = keel::vmath::MixedOperandTag::Single;
             } else if (vm::isDoubleScalar(v)) {
@@ -241,11 +242,11 @@ bool tryInPlaceBinaryOp(Value &dst, OpCode op,
                             keel::usize outR, keel::usize outC) -> bool {
             const bool anyImag = isSglCx
                 ? keel::vmath::broadcast_mixed_complex32_2d(
-                      bop, pa, ta, ar, ac, pb, tb, br, bc, dst.complexSingleDataMut(), outR, outC)
+                      bop, pa, ta, ar, ac, pb, tb, br, bc, dst.dataMut<keel::c32>(), outR, outC)
                 : keel::vmath::broadcast_mixed_complex_2d(
-                      bop, pa, ta, ar, ac, pb, tb, br, bc, dst.complexDataMut(), outR, outC);
+                      bop, pa, ta, ar, ac, pb, tb, br, bc, dst.dataMut<keel::c64>(), outR, outC);
             if (!anyImag)
-                dst = narrowComplex(keel::move(dst), mr);
+                dst = coerce::narrowComplex(keel::move(dst), mr);
             return true;
         };
 
@@ -371,22 +372,22 @@ bool tryVectorMulAddSub(Value &dst, bool isPlus, bool isElemwise,
                 return false;
 
             auto readF32Sc = [](const Value &v) noexcept -> keel::f32 {
-                return vm::isHeapType(v, ValueType::SINGLE) ? v.singleData()[0]
+                return vm::isHeapType(v, ValueType::SINGLE) ? v.data<keel::f32>()[0]
                                                        : keel::as<keel::f32>(asScalar(v));
             };
             const keel::usize n   = shape->numel();
             const keel::f32 accSv = accSc ? readF32Sc(acc)  : 0.0f;
             const keel::f32 aSv   = aSc   ? readF32Sc(mulA) : 0.0f;
             const keel::f32 bSv   = bSc   ? readF32Sc(mulB) : 0.0f;
-            const keel::f32 *accP = (!accSc && vm::isHeapType(acc, ValueType::SINGLE))  ? acc.singleData()  : nullptr;
-            const keel::f32 *aP   = (!aSc   && vm::isHeapType(mulA, ValueType::SINGLE)) ? mulA.singleData() : nullptr;
-            const keel::f32 *bP   = (!bSc   && vm::isHeapType(mulB, ValueType::SINGLE)) ? mulB.singleData() : nullptr;
+            const keel::f32 *accP = (!accSc && vm::isHeapType(acc, ValueType::SINGLE))  ? acc.data<keel::f32>()  : nullptr;
+            const keel::f32 *aP   = (!aSc   && vm::isHeapType(mulA, ValueType::SINGLE)) ? mulA.data<keel::f32>() : nullptr;
+            const keel::f32 *bP   = (!bSc   && vm::isHeapType(mulB, ValueType::SINGLE)) ? mulB.data<keel::f32>() : nullptr;
             if ((!accSc && !accP) || (!aSc && !aP) || (!bSc && !bP))
                 return false;
 
             Value outVal = allocOrReuseLikeTyped(dst, *shape, ValueType::SINGLE, mr);
             keel::vmath::fused_fma_sign<keel::f32>(
-                accP, accSv, aP, aSv, bP, bSv, isPlus, outVal.singleDataMut(), n);
+                accP, accSv, aP, aSv, bP, bSv, isPlus, outVal.dataMut<keel::f32>(), n);
             dst = keel::move(outVal);
             return true;
         }
@@ -420,27 +421,27 @@ bool tryVectorMulAddSub(Value &dst, bool isPlus, bool isElemwise,
                 return false;
 
             auto readCx32Sc = [](const Value &v) noexcept -> keel::c32 {
-                if (v.isComplex()) return v.toComplexSingle();
-                if (v.type() == ValueType::SINGLE) return keel::c32(v.singleData()[0], 0.0f);
+                if (v.isComplex()) return coerce::toComplexSingle(v);
+                if (v.type() == ValueType::SINGLE) return keel::c32(v.data<keel::f32>()[0], 0.0f);
                 return keel::c32(keel::as<keel::f32>(asScalar(v)), 0.0f);
             };
             const keel::usize n    = shape->numel();
             const keel::c32 accSv  = accSc ? readCx32Sc(acc)  : keel::c32{};
             const keel::c32 aSv    = aSc   ? readCx32Sc(mulA) : keel::c32{};
             const keel::c32 bSv    = bSc   ? readCx32Sc(mulB) : keel::c32{};
-            const keel::c32 *accCx = (!accSc && acc.type() == ValueType::COMPLEX_SINGLE) ? acc.complexSingleData() : nullptr;
-            const keel::f32 *accRe = (!accSc && acc.type() == ValueType::SINGLE)         ? acc.singleData()        : nullptr;
-            const keel::c32 *aCx   = (!aSc   && mulA.type() == ValueType::COMPLEX_SINGLE)? mulA.complexSingleData(): nullptr;
-            const keel::f32 *aRe   = (!aSc   && mulA.type() == ValueType::SINGLE)        ? mulA.singleData()       : nullptr;
-            const keel::c32 *bCx   = (!bSc   && mulB.type() == ValueType::COMPLEX_SINGLE)? mulB.complexSingleData(): nullptr;
-            const keel::f32 *bRe   = (!bSc   && mulB.type() == ValueType::SINGLE)        ? mulB.singleData()       : nullptr;
+            const keel::c32 *accCx = (!accSc && acc.type() == ValueType::COMPLEX_SINGLE) ? acc.data<keel::c32>() : nullptr;
+            const keel::f32 *accRe = (!accSc && acc.type() == ValueType::SINGLE)         ? acc.data<keel::f32>()        : nullptr;
+            const keel::c32 *aCx   = (!aSc   && mulA.type() == ValueType::COMPLEX_SINGLE)? mulA.data<keel::c32>(): nullptr;
+            const keel::f32 *aRe   = (!aSc   && mulA.type() == ValueType::SINGLE)        ? mulA.data<keel::f32>()       : nullptr;
+            const keel::c32 *bCx   = (!bSc   && mulB.type() == ValueType::COMPLEX_SINGLE)? mulB.data<keel::c32>(): nullptr;
+            const keel::f32 *bRe   = (!bSc   && mulB.type() == ValueType::SINGLE)        ? mulB.data<keel::f32>()       : nullptr;
 
             Value outVal = allocOrReuseLikeTyped(dst, *shape, ValueType::COMPLEX_SINGLE, mr);
             const bool anyImag = keel::vmath::fused_fma_mixed_cx<keel::c32>(
                 accCx, accRe, accSv, aCx, aRe, aSv, bCx, bRe, bSv,
-                isPlus, outVal.complexSingleDataMut(), n);
+                isPlus, outVal.dataMut<keel::c32>(), n);
             if (!anyImag)
-                outVal = narrowComplex(keel::move(outVal), mr);
+                outVal = coerce::narrowComplex(keel::move(outVal), mr);
             dst = keel::move(outVal);
             return true;
         }
@@ -473,25 +474,25 @@ bool tryVectorMulAddSub(Value &dst, bool isPlus, bool isElemwise,
                 return false;
 
             auto readCxSc = [](const Value &v) noexcept -> keel::c64 {
-                return v.type() == ValueType::COMPLEX ? v.complexData()[0] : keel::c64(asScalar(v), 0.0);
+                return v.type() == ValueType::COMPLEX ? v.data<keel::c64>()[0] : keel::c64(asScalar(v), 0.0);
             };
             const keel::usize n    = shape->numel();
             const keel::c64 accSv  = accSc ? readCxSc(acc)  : keel::c64{};
             const keel::c64 aSv    = aSc   ? readCxSc(mulA) : keel::c64{};
             const keel::c64 bSv    = bSc   ? readCxSc(mulB) : keel::c64{};
-            const keel::c64 *accCx = (!accSc && acc.type() == ValueType::COMPLEX) ? acc.complexData()    : nullptr;
+            const keel::c64 *accCx = (!accSc && acc.type() == ValueType::COMPLEX) ? acc.data<keel::c64>()    : nullptr;
             const keel::f64 *accRe = (!accSc && !acc.isComplex())                 ? vm::doubleDataFast(acc) : nullptr;
-            const keel::c64 *aCx   = (!aSc   && mulA.type() == ValueType::COMPLEX)? mulA.complexData()   : nullptr;
+            const keel::c64 *aCx   = (!aSc   && mulA.type() == ValueType::COMPLEX)? mulA.data<keel::c64>()   : nullptr;
             const keel::f64 *aRe   = (!aSc   && !mulA.isComplex())                ? vm::doubleDataFast(mulA): nullptr;
-            const keel::c64 *bCx   = (!bSc   && mulB.type() == ValueType::COMPLEX)? mulB.complexData()   : nullptr;
+            const keel::c64 *bCx   = (!bSc   && mulB.type() == ValueType::COMPLEX)? mulB.data<keel::c64>()   : nullptr;
             const keel::f64 *bRe   = (!bSc   && !mulB.isComplex())                ? vm::doubleDataFast(mulB): nullptr;
 
             Value outVal = allocOrReuseLikeTyped(dst, *shape, ValueType::COMPLEX, mr);
             const bool anyImag = keel::vmath::fused_fma_mixed_cx<keel::c64>(
                 accCx, accRe, accSv, aCx, aRe, aSv, bCx, bRe, bSv,
-                isPlus, outVal.complexDataMut(), n);
+                isPlus, outVal.dataMut<keel::c64>(), n);
             if (!anyImag)
-                outVal = narrowComplex(keel::move(outVal), mr);
+                outVal = coerce::narrowComplex(keel::move(outVal), mr);
             dst = keel::move(outVal);
             return true;
         }

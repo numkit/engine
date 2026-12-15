@@ -1,5 +1,6 @@
 #include <keel/core.h>
 #include <keel/algo.h>
+#include <keel/array.h>
 #include "reactive/dependency_graph.hpp"
 
 

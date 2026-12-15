@@ -5,6 +5,7 @@
 
 #include <keel/core.h>
 #include <keel/math.h>
+#include <keel/array.h>
 #include "reactive/dependency_graph.hpp"
 #include <numkit/core/lexer.hpp>
 #include <numkit/core/parser.hpp>

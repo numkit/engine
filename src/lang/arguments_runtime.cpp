@@ -16,6 +16,7 @@
 #include <numkit/value/cell_ops.hpp>
 #include <numkit/value/string_ops.hpp>
 #include <numkit/value/struct_ops.hpp>
+#include <numkit/value/coercions.hpp>
 
 namespace numkit::lang {
 namespace {
@@ -331,7 +332,7 @@ void rt_mustBePositive(keel::ArrayRef<Value> args, keel::usize nargout,
         throw Error("Value must be numeric.", 0, 0, "mustBePositive", "",
                     "numkit:validators:mustBeNumeric");
     keel::ArenaTemp scratch = keel::get_scratch(nullptr);
-    const auto av = args[0].viewDouble(scratch);
+    const auto av = coerce::viewDouble(args[0], scratch);
     for (keel::f64 v : av) {
         if (!(v > 0.0))
             throw Error("Value must be positive.", 0, 0, "mustBePositive", "",
@@ -347,7 +348,7 @@ void rt_mustBeNonnegative(keel::ArrayRef<Value> args, keel::usize nargout,
         throw Error("Value must be numeric.", 0, 0, "mustBeNonnegative", "",
                     "numkit:validators:mustBeNumeric");
     keel::ArenaTemp scratch = keel::get_scratch(nullptr);
-    const auto av = args[0].viewDouble(scratch);
+    const auto av = coerce::viewDouble(args[0], scratch);
     for (keel::f64 v : av) {
         if (!(v >= 0.0))
             throw Error("Value must be nonnegative.", 0, 0, "mustBeNonnegative", "",
@@ -371,7 +372,7 @@ void rt_mustBeFinite(keel::ArrayRef<Value> args, keel::usize nargout,
     if (args.empty())
         return;
     keel::ArenaTemp scratch = keel::get_scratch(nullptr);
-    const auto av = args[0].viewDouble(scratch);
+    const auto av = coerce::viewDouble(args[0], scratch);
     for (keel::f64 v : av) {
         if (!keel::is_finite(v))
             throw Error("Value must be finite.", 0, 0, "mustBeFinite", "",
@@ -387,7 +388,7 @@ void rt_mustBeInteger(keel::ArrayRef<Value> args, keel::usize nargout,
         throw Error("Value must be integer-valued.", 0, 0, "mustBeInteger", "",
                     "numkit:validators:mustBeInteger");
     keel::ArenaTemp scratch = keel::get_scratch(nullptr);
-    const auto av = args[0].viewDouble(scratch);
+    const auto av = coerce::viewDouble(args[0], scratch);
     for (keel::f64 v : av) {
         if (!keel::is_finite(v) || keel::floor(v) != v)
             throw Error("Value must be finite integer values.", 0, 0, "mustBeInteger", "",
@@ -491,8 +492,8 @@ void rt_mustBeMember(keel::ArrayRef<Value> args, keel::usize nargout,
 
     if ((val.isNumeric() || val.isLogical()) && (set.isNumeric() || set.isLogical())) {
         keel::ArenaTemp scratch = keel::get_scratch(nullptr);
-        const auto vv = val.viewDouble(scratch);
-        const auto sv = set.viewDouble(scratch);
+        const auto vv = coerce::viewDouble(val, scratch);
+        const auto sv = coerce::viewDouble(set, scratch);
         for (keel::f64 x : vv) {
             bool hit = false;
             for (keel::f64 y : sv) {

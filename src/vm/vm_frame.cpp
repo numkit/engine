@@ -355,8 +355,8 @@ void VM::restorePausedState(keel::UniquePtr<PausedState> s)
     for (auto &fs : forStack_) {
         if (fs.lazy)
             continue;
-        if (fs.rangeType == ValueType::DOUBLE && fs.range.doubleData())
-            fs.data = fs.range.doubleData();
+        if (fs.rangeType == ValueType::DOUBLE && fs.range.data<keel::f64>())
+            fs.data = fs.range.data<keel::f64>();
         else
             fs.rawData = fs.range.rawData();
     }

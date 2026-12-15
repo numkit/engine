@@ -318,7 +318,7 @@ Value evalHandleCompare(const Value &self, keel::ArrayRef<Value> args, bool nega
     const Dims &outDims = (nl >= nr) ? lhs.dims() : rhs.dims();
     const keel::usize total = outDims.numel();
     Value res = Value::forDims(outDims, ValueType::LOGICAL, mr);
-    keel::u8 *out = res.logicalDataMut();
+    keel::u8 *out = res.logicalSpanMut().data();
     for (keel::usize i = 0; i < total; ++i) {
         const ObjectState *sa = objects::stateAt(lhs, nl == 1 ? 0 : i);
         const ObjectState *sb = objects::stateAt(rhs, nr == 1 ? 0 : i);

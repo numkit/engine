@@ -75,7 +75,7 @@ void builtin_tic(keel::ArrayRef<Value> args, keel::usize nargout,
     const keel::u64 nowNs = (rawNs == 0ULL) ? 1ULL : rawNs;
     if (nargout > 0u) {
         Value tok = Value::matrix(1u, 1u, ValueType::UINT64, ctx.engine->allocator());
-        tok.uint64DataMut()[0] = nowNs;
+        tok.dataMut<keel::u64>()[0] = nowNs;
         outs[0] = keel::move(tok);
     } else {
         coreEngine(ctx).setTicTimer(nowNs);
@@ -96,7 +96,7 @@ void builtin_toc(keel::ArrayRef<Value> args, keel::usize nargout,
             throw numkit::Error("toc: input must be a scalar uint64 timer value returned by tic",
                                 0, 0, "toc", "", "numkit:toc:badTimer");
         }
-        startNs = args[0].uint64Data()[0];
+        startNs = args[0].data<keel::u64>()[0];
     } else if (coreEngine(ctx).ticWasCalled()) {
         startNs = coreEngine(ctx).ticTimer();
     } else {

@@ -4,6 +4,7 @@
 #include <keel/number.h>
 #include <keel/format.h>
 #include <keel/utf8.h>
+#include <keel/array.h>
 #include "compiler/compiler.hpp"
 #include "compiler/compiler_internal.hpp"
 #include "engine/engine_internal.hpp"

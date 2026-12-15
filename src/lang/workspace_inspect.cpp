@@ -191,14 +191,14 @@ Value buildWhosStructArray(keel::ArrayRef<WhosEntryView> entries, keel::Allocato
         const keel::usize nd = e.dims.size() >= 2 ? e.dims.size() : 2u;
         Value sz = Value::matrix(1, nd, ValueType::DOUBLE, mr);
         if (e.dims.empty()) {
-            sz.doubleDataMut()[0] = 0.0;
-            sz.doubleDataMut()[1] = 0.0;
+            sz.dataMut<keel::f64>()[0] = 0.0;
+            sz.dataMut<keel::f64>()[1] = 0.0;
         } else if (e.dims.size() == 1) {
-            sz.doubleDataMut()[0] = 1.0;
-            sz.doubleDataMut()[1] = keel::as<keel::f64>(e.dims[0]);
+            sz.dataMut<keel::f64>()[0] = 1.0;
+            sz.dataMut<keel::f64>()[1] = keel::as<keel::f64>(e.dims[0]);
         } else {
             for (keel::usize k = 0; k < e.dims.size(); ++k)
-                sz.doubleDataMut()[k] = keel::as<keel::f64>(e.dims[k]);
+                sz.dataMut<keel::f64>()[k] = keel::as<keel::f64>(e.dims[k]);
         }
         Value nest = structs::create(mr);
         structs::fieldMut(nest, "function") = Value::fromString("", mr);

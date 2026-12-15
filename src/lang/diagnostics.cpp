@@ -7,6 +7,7 @@
 #include <keel/ref.h>
 #include <keel/string.h>
 #include <keel/utf8.h>
+#include <keel/array.h>
 #include "engine/engine_internal.hpp"
 #include "lang/lang_internal.hpp"
 #include <numkit/value/text_format.hpp>

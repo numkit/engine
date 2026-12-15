@@ -274,7 +274,7 @@ void rt_isprop(keel::ArrayRef<Value> args, keel::usize, keel::MutArrayRef<Value>
         Value r = Value::matrix(args[1].dims().rows(), args[1].dims().cols(),
                                 ValueType::LOGICAL, ctx.engine->allocator());
         for (keel::usize i = 0; i < n; ++i)
-            r.logicalDataMut()[i] = has(cells::at(args[1], i).asStringRef()) ? 1 : 0;
+            r.logicalSpanMut().data()[i] = has(cells::at(args[1], i).asStringRef()) ? 1 : 0;
         outs[0] = r;
     } else {
         outs[0] = Value::logicalScalar(has(args[1].asStringRef()), ctx.engine->allocator());
@@ -298,7 +298,7 @@ void rt_ismethod(keel::ArrayRef<Value> args, keel::usize, keel::MutArrayRef<Valu
         Value r = Value::matrix(args[1].dims().rows(), args[1].dims().cols(),
                                 ValueType::LOGICAL, ctx.engine->allocator());
         for (keel::usize i = 0; i < n; ++i)
-            r.logicalDataMut()[i] = has(cells::at(args[1], i).asStringRef()) ? 1 : 0;
+            r.logicalSpanMut().data()[i] = has(cells::at(args[1], i).asStringRef()) ? 1 : 0;
         outs[0] = r;
     } else {
         outs[0] = Value::logicalScalar(has(args[1].asStringRef()), ctx.engine->allocator());
@@ -488,7 +488,7 @@ void registerReflectionRuntime(Engine &engine)
             }
             const Dims &outDims = (nl >= nr) ? lhs.dims() : rhs.dims();
             Value res = Value::forDims(outDims, ValueType::LOGICAL, mr);
-            keel::u8 *out = res.logicalDataMut();
+            keel::u8 *out = res.logicalSpanMut().data();
             for (keel::usize i = 0u; i < outDims.numel(); ++i) {
                 const bool same = metaName(lhs, nl == 1u ? 0u : i) == metaName(rhs, nr == 1u ? 0u : i);
                 out[i] = (negate ? !same : same) ? 1u : 0u;

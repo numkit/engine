@@ -1,6 +1,7 @@
 // src/debugger.cpp
 #include <keel/core.h>
 #include <keel/algo.h>
+#include <keel/array.h>
 #include "debug/debugger.hpp"
 #include "compiler/bytecode.hpp"
 #include "engine/environment.hpp"

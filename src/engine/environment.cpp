@@ -1,5 +1,6 @@
 // src/environment.cpp
 #include <keel/core.h>
+#include <keel/array.h>
 #include "engine/environment.hpp"
 #include <numkit/core/types.hpp>
 

@@ -25,6 +25,7 @@
 #include <numkit/value/cell_ops.hpp>
 
 #include <keel/io.h>
+#include <keel/array.h>
 
 namespace numkit::lang {
 
@@ -157,7 +158,7 @@ void builtin_str2num(keel::ArrayRef<Value> args, keel::usize nargout,
         const keel::usize rows = s.dims().rows();
         const keel::usize cols = s.dims().cols();
         if (s.isChar() && !s.dims().is3D() && rows > 1 && cols == 1) {
-            const char *cd = s.charData();
+            const char *cd = s.data<char>();
             bool allDigits = true;
             for (keel::usize r = 0; r < rows; ++r) {
                 if (cd[r] < '0' || cd[r] > '9') {
@@ -167,7 +168,7 @@ void builtin_str2num(keel::ArrayRef<Value> args, keel::usize nargout,
             }
             if (allDigits) {
                 result = Value::matrix(rows, 1, ValueType::DOUBLE, mr);
-                keel::f64 *dd = result.doubleDataMut();
+                keel::f64 *dd = result.dataMut<keel::f64>();
                 for (keel::usize r = 0; r < rows; ++r)
                     dd[r] = keel::as<keel::f64>(cd[r] - '0');
                 ok = true;
@@ -177,7 +178,7 @@ void builtin_str2num(keel::ArrayRef<Value> args, keel::usize nargout,
             try {
                 keel::String expr = keel::String::from("[", mr);
                 if (s.isChar() && !s.dims().is3D() && rows > 1) {
-                    const char *cd = s.charData();
+                    const char *cd = s.data<char>();
                     expr.reserve(rows * (cols + 1) + 2);
                     for (keel::usize r = 0; r < rows; ++r) {
                         if (r > 0) expr.push_back(';');

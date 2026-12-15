@@ -24,6 +24,7 @@
 #include <numkit/value/subscripts.hpp>
 #include <numkit/value/tensor_ops.hpp>
 #include <numkit/value/cell_ops.hpp>
+#include <numkit/value/coercions.hpp>
 #include "engine/engine_internal.hpp"
 #include "vm/vm_internal.hpp"
 
@@ -83,7 +84,7 @@ void VM::execIndirectIndexSpan(const Value &mv, keel::u16 dstReg, const Value *A
     if (na == 1) {
         const Value &ix = AB[0];
         if (mv.isCell()) {
-            if (ix.isChar() && ix.numel() == 1 && ix.charData()[0] == ':') {
+            if (ix.isChar() && ix.numel() == 1 && ix.data<char>()[0] == ':') {
                 Value col = cells::create(mv.numel(), 1u, engine_.mr_);
                 for (keel::usize i = 0u; i < mv.numel(); ++i)
                     cells::atMut(col, i) = cells::at(mv, i);
@@ -92,7 +93,7 @@ void VM::execIndirectIndexSpan(const Value &mv, keel::u16 dstReg, const Value *A
                 auto indices = resolveIndices(ix, mv.numel());
                 R[dstReg] = indexGet(mv, indices.data(), indices.size(), engine_.mr_);
             }
-        } else if (ix.isChar() && ix.numel() == 1 && ix.charData()[0] == ':') {
+        } else if (ix.isChar() && ix.numel() == 1 && ix.data<char>()[0] == ':') {
             // BUG #14: scalar(:) on a tag-stored value (e.g. `true(:)`,
             // `false(:)`) used to segfault here — the previous fast path
             // memcpy'd `n*es` bytes from `mv.rawData()`, but tag scalars
@@ -105,7 +106,7 @@ void VM::execIndirectIndexSpan(const Value &mv, keel::u16 dstReg, const Value *A
             } else if (mv.numel() == 0) {
                 R[dstReg] = Value::matrix(0, 1, mv.type(), engine_.mr_);
             } else {
-                R[dstReg] = numkit::narrowComplex(reshape2D(mv, mv.numel(), 1, engine_.mr_), engine_.mr_);
+                R[dstReg] = numkit::coerce::narrowComplex(reshape2D(mv, mv.numel(), 1, engine_.mr_), engine_.mr_);
             }
         } else if (mv.isScalar() && vm::isDoubleScalar(ix)) {
             checkedIndex(vm::scalarVal(ix), 1);
@@ -114,7 +115,7 @@ void VM::execIndirectIndexSpan(const Value &mv, keel::u16 dstReg, const Value *A
             keel::usize i = checkedIndex(vm::scalarVal(ix), mv.numel());
             R[dstReg] = elemAt(mv, i, engine_.mr_);
         } else if (ix.isLogical()) {
-            R[dstReg] = logicalIndex(mv, ix.logicalData(), ix.numel(), engine_.mr_);
+            R[dstReg] = logicalIndex(mv, ix.logicalSpan().data(), ix.numel(), engine_.mr_);
         } else {
             // General index vector — resolveIndices handles all numeric/char
             // index types (int*, single, char codes) and validates

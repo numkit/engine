@@ -21,7 +21,7 @@ namespace numkit {
 
 inline bool isColonChar(const Value &v) noexcept
 {
-    return v.isChar() && v.numel() == 1 && v.charData()[0] == ':';
+    return v.isChar() && v.numel() == 1 && v.data<char>()[0] == ':';
 }
 
 struct ResolvedSubscript {

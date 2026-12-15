@@ -22,6 +22,7 @@
 #include <numkit/value/subscripts.hpp>
 #include <numkit/value/object.hpp>
 #include <numkit/value/cell_ops.hpp>
+#include <numkit/value/coercions.hpp>
 
 #include "engine/engine_internal.hpp"
 #include "vm/vm_internal.hpp"
@@ -231,7 +232,7 @@ bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Inst
                     keel::usize maxLen = R[I.a].numel();
                     if (!R[I.b].isLogical() && !isColonSub) {
                         keel::ArenaTemp scratch = keel::get_scratch(engine_.mr_);
-                        const auto idxVals = R[I.b].viewDouble(scratch);
+                        const auto idxVals = coerce::viewDouble(R[I.b], scratch);
                         for (keel::f64 raw : idxVals) {
                             keel::usize idx = checkedScalarIndex(raw);
                             if (idx + 1 > maxLen)

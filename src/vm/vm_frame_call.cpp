@@ -442,7 +442,7 @@ void VM::forSetVar(Value &varReg, const ForState &fs)
         }
         keel::usize rows = fs.rows;
         auto col = Value::matrix(rows, 1, ValueType::DOUBLE, engine_.mr_);
-        keel::f64 *dst = col.doubleDataMut();
+        keel::f64 *dst = col.dataMut<keel::f64>();
         const keel::f64 *src = fs.data + fs.index * rows;
         for (keel::usize r = 0; r < rows; ++r)
             dst[r] = src[r];

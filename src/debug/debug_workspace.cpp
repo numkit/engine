@@ -1,5 +1,6 @@
 // src/debug_workspace.cpp
 #include <keel/core.h>
+#include <keel/array.h>
 #include "debug/debug_workspace.hpp"
 #include "compiler/bytecode.hpp"
 #include <numkit/core/engine.hpp>

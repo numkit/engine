@@ -3,6 +3,7 @@
 #include <keel/math.h>
 #include <keel/format.h>
 #include <keel/utf8.h>
+#include <keel/array.h>
 #include "compiler/compiler.hpp"
 #include <numkit/value/error.hpp>
 #include <numkit/core/engine.hpp>
