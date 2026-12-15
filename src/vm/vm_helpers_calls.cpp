@@ -305,6 +305,9 @@ bool VM::execCallNamedSingleSpan(keel::u16 dstReg, keel::i32 funcIdx, keel::u16 
             pushCallFrame(*ce.userChunk, AB, NF, dstReg, nargout_val,
                           false, 0, 0, {}, false, nullptr, true, false, &ce.ownerArc);
             return true;
+        } else if (ce.isFeval && !hasImports && originStable && NF >= 1u && AB[0].isFuncHandle()) {
+            return dispatchFuncHandle_(AB[0], (NF > 1u) ? (AB + 1u) : nullptr, NF - 1u,
+                                       dstReg, nargout_val, /*isMulti=*/false, R, frame, ip);
         } else if (ce.extFunc && !hasImports && originStable) {
             keel::ArrayRef<Value> as(AB, NF);
             Value ob[1];
@@ -399,6 +402,15 @@ bool VM::execCallNamedSingleSpan(keel::u16 dstReg, keel::i32 funcIdx, keel::u16 
 
     CallbackBuiltin *cb = engine_.callbackBuiltin(funcName);
     if (cb) {
+        if (NF >= 1u && !hasImports && funcName == "feval" && AB[0].isFuncHandle()) {
+            if (originStable && !firstArgIsObj && !engine_.findClass(funcName)) {
+                if (funcIdx >= keel::as<keel::i32>(resolvedFuncs.size()))
+                    resolvedFuncs.resize(funcIdx + 1);
+                resolvedFuncs[funcIdx] = {nullptr, nullptr, curEpoch, {}, true};
+            }
+            return dispatchFuncHandle_(AB[0], (NF > 1u) ? (AB + 1u) : nullptr, NF - 1u,
+                                       dstReg, nargout_val, /*isMulti=*/false, R, frame, ip);
+        }
         keel::ArrayRef<Value> as(AB, NF);
         auto outBox = keel::make_arc<Value>();
         if (auto inner = cb->tryStart(as, nargout_val, outBox.get(), engine_)) {

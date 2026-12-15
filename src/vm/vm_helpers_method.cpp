@@ -88,6 +88,10 @@ bool VM::execCallNamedMultiSpan(keel::u16 outBase, keel::i32 funcIdx, keel::u16 
                           {}, false, nullptr, true, packCsl, &ce.ownerArc);
             return true;
         }
+        if (ce.isFeval && !packCsl && !hasImports && originStable && NF >= 1u && AB[0].isFuncHandle()) {
+            return dispatchFuncHandle_(AB[0], (NF > 1u) ? (AB + 1u) : nullptr, NF - 1u,
+                                       outBase, nout, true, R, frame, ip);
+        }
         if (ce.extFunc && !hasImports && originStable) {
             Value smallOut[8];
             keel::Array<Value> bigOut;
@@ -158,6 +162,16 @@ bool VM::execCallNamedMultiSpan(keel::u16 outBase, keel::i32 funcIdx, keel::u16 
                       {}, false, nullptr, true, packCsl,
                       foundArc ? &foundArc : nullptr);
         return true;
+    }
+
+    if (!packCsl && !hasImports && NF >= 1u && funcName == "feval" && AB[0].isFuncHandle()) {
+        if (originStable && !firstArgIsObj && !engine_.findClass(funcName)) {
+            if (funcIdx >= keel::as<keel::i32>(resolvedFuncs.size()))
+                resolvedFuncs.resize(funcIdx + 1);
+            resolvedFuncs[funcIdx] = {nullptr, nullptr, curEpoch, {}, true};
+        }
+        return dispatchFuncHandle_(AB[0], (NF > 1u) ? (AB + 1u) : nullptr, NF - 1u,
+                                   outBase, nout, true, R, frame, ip);
     }
 
     if (const ExternalFunc *fnPtr = engine_.findExternal(funcName, currentCallEnv())) {

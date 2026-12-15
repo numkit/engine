@@ -295,10 +295,10 @@ void builtin_nargchk(keel::ArrayRef<Value> args, keel::usize nargout,
         return s;
     };
     if (n < lo) {
-        outs[0] = structMode ? makeErrStruct("Not enough input arguments.", "numkit:nargchk:notEnoughInputs")
+        outs[0] = structMode ? makeErrStruct("Not enough input arguments.", "MATLAB:nargchk:notEnoughInputs")
                              : Value::fromString("Not enough input arguments.", mr);
     } else if (n > hi) {
-        outs[0] = structMode ? makeErrStruct("Too many input arguments.", "numkit:nargchk:tooManyInputs")
+        outs[0] = structMode ? makeErrStruct("Too many input arguments.", "MATLAB:nargchk:tooManyInputs")
                              : Value::fromString("Too many input arguments.", mr);
     } else {
         outs[0] = structMode ? Value::structArray(0u, 0u, mr)

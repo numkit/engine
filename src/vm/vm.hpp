@@ -294,6 +294,7 @@ private:
         const ExternalFunc *extFunc = nullptr;
         keel::u64 epoch = 0;
         keel::Arc<BytecodeChunk> ownerArc;
+        bool isFeval = false;
     };
 
     struct LvalDetach
