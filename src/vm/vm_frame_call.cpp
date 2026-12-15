@@ -17,7 +17,8 @@ void VM::pushCallFrame(const BytecodeChunk &funcChunk, const Value *args, keel::
                        bool isMulti, keel::u16 outBase, keel::u16 nout,
                        keel::StringRef ownerClass, bool isCtor,
                        const Value *ctorSeed, bool allowTieredJit,
-                       bool packCsl)
+                       bool packCsl,
+                       const keel::Arc<BytecodeChunk> *knownOwner)
 {
     engine_.checkCancelled();
     const keel::i32 maxRec = engine_.maxRecursionDepth();
@@ -55,7 +56,8 @@ void VM::pushCallFrame(const BytecodeChunk &funcChunk, const Value *args, keel::
 
     // Tiered Native JIT fast-path: intercept pure user functions & file-private
     // subfunctions when a TieredJitHook is attached and no debugger is active.
-    if (allowTieredJit && !packCsl && engine_.tieredJitHook() && !frames_.empty() && debugCtl() == nullptr
+    if (allowTieredJit && !funcChunk.isAnonymous && engine_.hasTieredJitHook()
+        && !frames_.empty() && debugCtl() == nullptr
         && funcChunk.sourceCode && !funcChunk.sourceCode->empty()
         && ownerClass.empty() && !isCtor && ctorSeed == nullptr
         && !va && nUpvals == 0 && userNargs == keel::as<keel::usize>(funcChunk.numParams)
@@ -67,15 +69,30 @@ void VM::pushCallFrame(const BytecodeChunk &funcChunk, const Value *args, keel::
         Value             smallOuts[8];
         keel::Array<Value> bigOuts;
         Value *outsPtr = (reqOuts <= 8) ? smallOuts : (bigOuts.resize(reqOuts), bigOuts.data());
-        if (engine_.tieredJitHook()(engine_, funcChunk.name, funcChunk.sourceCode->as_ref(),
-                                    keel::ArrayRef<Value>(argsPtr, pc),
-                                    isMulti ? keel::as<keel::usize>(nout) : nargout,
-                                    keel::MutArrayRef<Value>(outsPtr, reqOuts))) {
+        const keel::usize effNargout = isMulti ? keel::as<keel::usize>(nout) : nargout;
+        const bool jitHit = engine_.tieredJitFastHook()
+            ? engine_.tieredJitFastHook()(engine_, funcChunk.name, funcChunk.sourceCode->as_ref(),
+                                          funcChunk.sourceFingerprint(),
+                                          keel::ArrayRef<Value>(argsPtr, pc),
+                                          effNargout,
+                                          keel::MutArrayRef<Value>(outsPtr, reqOuts))
+            : engine_.tieredJitHook()(engine_, funcChunk.name, funcChunk.sourceCode->as_ref(),
+                                      keel::ArrayRef<Value>(argsPtr, pc),
+                                      effNargout,
+                                      keel::MutArrayRef<Value>(outsPtr, reqOuts));
+        if (jitHit) {
             CallFrame &caller = frames_.back();
             R_                = caller.R;
             if (isMulti) {
-                for (keel::usize i = 0; i < reqOuts; ++i)
-                    caller.R[outBase + i] = keel::move(outsPtr[i]);
+                if (packCsl) {
+                    Value csl = Value::csl(reqOuts, engine_.mr_);
+                    for (keel::usize i = 0; i < reqOuts; ++i)
+                        csl.cslAt(i) = keel::move(outsPtr[i]);
+                    caller.R[outBase] = keel::move(csl);
+                } else {
+                    for (keel::usize i = 0; i < reqOuts; ++i)
+                        caller.R[outBase + i] = keel::move(outsPtr[i]);
+                }
             } else {
                 caller.R[destReg] = keel::move(outsPtr[0]);
             }
@@ -210,15 +227,28 @@ void VM::pushCallFrame(const BytecodeChunk &funcChunk, const Value *args, keel::
     // originDepth is captured before the push; every removal path
     // truncates back to it.
     const keel::usize originDepth = engine_.scriptOriginDepth();
-    if (funcChunk.originKnown)
-        engine_.pushScriptOrigin(funcChunk.originFs, funcChunk.originDir,
-                                 funcChunk.originFile);
+    if (funcChunk.originKnown) {
+        const keel::String *curOrigin = engine_.currentScriptOrigin();
+        const keel::String *curDir = engine_.currentScriptDir();
+        const keel::String *curFile = engine_.currentScriptFile();
+        const bool sameOrigin = originDepth > 0u
+            && ((curOrigin ? curOrigin->as_ref() : keel::StringRef{}) == funcChunk.originFs.as_ref())
+            && ((curDir ? curDir->as_ref() : keel::StringRef{}) == funcChunk.originDir.as_ref())
+            && ((curFile ? curFile->as_ref() : keel::StringRef{}) == funcChunk.originFile.as_ref());
+        if (!sameOrigin)
+            engine_.pushScriptOrigin(funcChunk.originFs, funcChunk.originDir,
+                                     funcChunk.originFile);
+    }
 
     // Push call frame
     CallFrame cf;
-    cf.chunkOwner = findCompiledFuncArc(funcChunk.name);
-    if (cf.chunkOwner.get() != &funcChunk)
-        cf.chunkOwner = {};
+    if (knownOwner != nullptr && knownOwner->get() == &funcChunk) {
+        cf.chunkOwner = *knownOwner;
+    } else if (!funcChunk.name.empty()) {
+        cf.chunkOwner = findCompiledFuncArc(funcChunk.name);
+        if (cf.chunkOwner.get() != &funcChunk)
+            cf.chunkOwner = {};
+    }
     cf.chunk = &funcChunk;
     cf.ip = funcChunk.code.data();
     cf.R = newR;
@@ -232,14 +262,14 @@ void VM::pushCallFrame(const BytecodeChunk &funcChunk, const Value *args, keel::
     cf.isMultiReturn = isMulti;
     cf.outBase = outBase;
     cf.nout = nout;
-    cf.ownerClass = keel::String::from(ownerClass);
+    if (!ownerClass.empty())
+        cf.ownerClass = keel::String::from(ownerClass);
     cf.isCtor = isCtor;
     cf.packCsl = packCsl;
     cf.originDepth = originDepth;
-    if (funcChunk.originKnown) {
-        cf.scriptFile = funcChunk.originFile.clone();
-    } else if (const keel::String *sf = engine_.currentScriptFile()) {
-        cf.scriptFile = sf->clone();
+    if (!funcChunk.originKnown) {
+        if (const keel::String *sf = engine_.currentScriptFile())
+            cf.scriptFile = sf->clone();
     }
     cf.callerArgNames = keel::move(callerArgNames);
     frames_.push_back(keel::move(cf));
@@ -250,7 +280,9 @@ void VM::pushCallFrame(const BytecodeChunk &funcChunk, const Value *args, keel::
     // Push debug frame
     if (auto *ctl = debugCtl()) {
         StackFrame sf;
-        sf.file = frames_.back().scriptFile.clone();
+        sf.file = funcChunk.originKnown
+            ? funcChunk.originFile.clone()
+            : frames_.back().scriptFile.clone();
         sf.functionName = funcChunk.name.clone();
         sf.chunk = &funcChunk;
         sf.registers = newR;

@@ -158,8 +158,20 @@ public:
                         Value &out, keel::Allocator *mr) const;
 
     using TieredJitHook = keel::Function<bool(Engine &engine, keel::StringRef funcName, keel::StringRef sourceText, keel::ArrayRef<Value> args, keel::usize nargout, keel::MutArrayRef<Value> outs)>;
-    void setTieredJitHook(TieredJitHook hook) { tieredJitHook_ = keel::move(hook); }
+    using TieredJitFastHook = keel::Function<bool(Engine &engine, keel::StringRef funcName, keel::StringRef sourceText, keel::u64 sourceFp, keel::ArrayRef<Value> args, keel::usize nargout, keel::MutArrayRef<Value> outs)>;
+    void setTieredJitHook(TieredJitHook hook) {
+        tieredJitHook_ = keel::move(hook);
+        tieredJitFastHook_ = {};
+    }
+    void setTieredJitFastHook(TieredJitFastHook hook) {
+        tieredJitFastHook_ = keel::move(hook);
+        tieredJitHook_ = {};
+    }
     const TieredJitHook &tieredJitHook() const noexcept { return tieredJitHook_; }
+    const TieredJitFastHook &tieredJitFastHook() const noexcept { return tieredJitFastHook_; }
+    bool hasTieredJitHook() const noexcept {
+        return static_cast<bool>(tieredJitFastHook_) || static_cast<bool>(tieredJitHook_);
+    }
 
     DisplayFormat displayFormat() const noexcept;
     void setDisplayFormat(DisplayFormat fmt) noexcept;
@@ -443,6 +455,7 @@ private:
     OutputFunc outputFunc_;
     InputProvider inputProvider_;
     TieredJitHook tieredJitHook_;
+    TieredJitFastHook tieredJitFastHook_;
     TreeFusionMatchFn treeFusionMatchFn_;
     TreeFusionExecFn treeFusionExecFn_;
     keel::HashMap<keel::String, keel::UniquePtr<EngineAttachment>> attachments_;

@@ -459,6 +459,8 @@ keel::u16 Compiler::compileBlock(const ASTNode *node)
                     return s == "sin" || s == "cos" || s == "exp" || s == "tanh"
                         || s == "log" || s == "sqrt" || s == "abs" || s == "max"
                         || s == "min" || s == "single" || s == "double"
+                        || s == "mod" || s == "rem" || s == "floor"
+                        || s == "ceil" || s == "round" || s == "fix"
                         || s == "mean" || s == "sum";
                 }
                 return false;
@@ -498,7 +500,7 @@ keel::u16 Compiler::compileBlock(const ASTNode *node)
                 keel::usize bestEnd = 0u;
                 ASTNodePtr bestSynthAssign;
 
-                const keel::usize maxEnd = keel::min(node->children.size() - 1u, idx + 7u);
+                const keel::usize maxEnd = keel::min(node->children.size() - 1u, idx + 15u);
                 for (keel::usize k = idx; k <= maxEnd; ++k) {
                     const ASTNode *sk = node->children[k].get();
                     if (!sk || sk->type != NodeType::ASSIGN || sk->children.size() != 2
@@ -523,9 +525,9 @@ keel::u16 Compiler::compileBlock(const ASTNode *node)
                     if (overwritesPendingInput)
                         break;
 
-                    keel::usize budget = 160u;
+                    keel::usize budget = 320u;
                     ASTNodePtr foldedRhs = cloneSubst(cloneSubst, sk->children[1].get(), subst, budget);
-                    if (!foldedRhs || countAstNodes(countAstNodes, foldedRhs.get()) > 140u)
+                    if (!foldedRhs || countAstNodes(countAstNodes, foldedRhs.get()) > 280u)
                         break;
                     const ASTNode *keptFolded = foldedRhs.get();
                     ownedFolded.push_back(keel::move(foldedRhs));
@@ -574,7 +576,7 @@ keel::u16 Compiler::compileBlock(const ASTNode *node)
                             if (!reachesNext) chainConnected = false;
                         }
                         if (chainConnected && engine_.tryMatchTreeFusion(keptFolded)) {
-                            keel::usize copyBudget = 160u;
+                            keel::usize copyBudget = 320u;
                             keel::Array<SubstEntry> emptySub;
                             ASTNodePtr rhsCopy = cloneSubst(cloneSubst, keptFolded, emptySub, copyBudget);
                             if (rhsCopy) {

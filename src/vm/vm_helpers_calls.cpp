@@ -296,13 +296,15 @@ bool VM::execCallNamedSingleSpan(keel::u16 dstReg, keel::i32 funcIdx, keel::u16 
     // Try resolved inline cache first (skip when first arg is an object
     // so a class method beats a same-named global function).
     const bool firstArgIsObj = (NF >= 1 && AB[0].isObject());
-    const BytecodeChunk *targetChunk = nullptr;
     if (!firstArgIsObj
         && funcIdx < keel::as<keel::i32>(resolvedFuncs.size())
         && resolvedFuncs[funcIdx].epoch == curEpoch) {
         const auto &ce = resolvedFuncs[funcIdx];
         if (ce.userChunk) {
-            targetChunk = ce.userChunk;
+            frame.ip = ip + 1;
+            pushCallFrame(*ce.userChunk, AB, NF, dstReg, nargout_val,
+                          false, 0, 0, {}, false, nullptr, true, false, &ce.ownerArc);
+            return true;
         } else if (ce.extFunc && !hasImports && originStable) {
             keel::ArrayRef<Value> as(AB, NF);
             Value ob[1];
@@ -348,18 +350,14 @@ bool VM::execCallNamedSingleSpan(keel::u16 dstReg, keel::i32 funcIdx, keel::u16 
         }
     }
 
-    if (!targetChunk) {
-        if (const BytecodeChunk *found = findCompiledFunc(funcName)) {
-            if (funcIdx >= keel::as<keel::i32>(resolvedFuncs.size()))
-                resolvedFuncs.resize(funcIdx + 1);
-            resolvedFuncs[funcIdx] = {found, nullptr, curEpoch};
-            targetChunk = found;
-        }
-    }
-
-    if (targetChunk) {
+    if (keel::Arc<BytecodeChunk> foundArc = findCompiledFuncArc(funcName)) {
+        const BytecodeChunk *found = foundArc.get();
+        if (funcIdx >= keel::as<keel::i32>(resolvedFuncs.size()))
+            resolvedFuncs.resize(funcIdx + 1);
+        resolvedFuncs[funcIdx] = {found, nullptr, curEpoch, foundArc};
         frame.ip = ip + 1;
-        pushCallFrame(*targetChunk, AB, NF, dstReg, nargout_val);
+        pushCallFrame(*found, AB, NF, dstReg, nargout_val,
+                      false, 0, 0, {}, false, nullptr, true, false, &foundArc);
         return true;
     }
 
@@ -383,16 +381,19 @@ bool VM::execCallNamedSingleSpan(keel::u16 dstReg, keel::i32 funcIdx, keel::u16 
 
     // M-file lookup beats builtins.
     if (auto *uf = engine_.lookupUserFunction(funcName, currentCallEnv())) {
-        const BytecodeChunk *found = findCompiledFunc(uf->name);
+        keel::Arc<BytecodeChunk> foundArc = findCompiledFuncArc(uf->name);
+        const BytecodeChunk *found = foundArc.get();
         if (!found)
             found = engine_.ensureClassMethodChunk(*uf);
         if (!hasImports && originStable && uf->name == funcName) {
             if (funcIdx >= keel::as<keel::i32>(resolvedFuncs.size()))
                 resolvedFuncs.resize(funcIdx + 1);
-            resolvedFuncs[funcIdx] = {found, nullptr, curEpoch};
+            resolvedFuncs[funcIdx] = {found, nullptr, curEpoch, foundArc};
         }
         frame.ip = ip + 1;
-        pushCallFrame(*found, AB, NF, dstReg, nargout_val);
+        pushCallFrame(*found, AB, NF, dstReg, nargout_val,
+                      false, 0, 0, {}, false, nullptr, true, false,
+                      foundArc ? &foundArc : nullptr);
         return true;
     }
 

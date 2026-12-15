@@ -2,7 +2,9 @@
 #pragma once
 
 #include <keel/array.h>
+#include <keel/atomic.h>
 #include <keel/core.h>
+#include <keel/hash.h>
 #include <keel/hash_map.h>
 #include <keel/hash_set.h>
 #include <keel/smart_ptr.h>
@@ -352,6 +354,28 @@ struct VarRegEntry
 // ============================================================
 // BytecodeChunk: compiled function or script
 // ============================================================
+struct CachedSourceFingerprint
+{
+    mutable keel::Atomic<keel::u64> val{0u};
+
+    CachedSourceFingerprint() noexcept = default;
+    explicit CachedSourceFingerprint(keel::u64 v) noexcept : val(v) {}
+    CachedSourceFingerprint(const CachedSourceFingerprint &o) noexcept
+        : val(o.val.load(keel::MemoryOrder::Relaxed)) {}
+    CachedSourceFingerprint &operator=(const CachedSourceFingerprint &o) noexcept
+    {
+        val.store(o.val.load(keel::MemoryOrder::Relaxed), keel::MemoryOrder::Relaxed);
+        return *this;
+    }
+    CachedSourceFingerprint(CachedSourceFingerprint &&o) noexcept
+        : val(o.val.load(keel::MemoryOrder::Relaxed)) {}
+    CachedSourceFingerprint &operator=(CachedSourceFingerprint &&o) noexcept
+    {
+        val.store(o.val.load(keel::MemoryOrder::Relaxed), keel::MemoryOrder::Relaxed);
+        return *this;
+    }
+};
+
 struct BytecodeChunk
 {
     keel::Array<Instruction> code;
@@ -418,6 +442,20 @@ struct BytecodeChunk
 
     // Original source text (shared across chunks compiled from the same source)
     keel::Arc<const keel::String> sourceCode;
+    CachedSourceFingerprint sourceCodeFp;
+    bool isAnonymous = false;
+
+    keel::u64 sourceFingerprint() const noexcept
+    {
+        keel::u64 cached = sourceCodeFp.val.load(keel::MemoryOrder::Relaxed);
+        if (cached != 0u || !sourceCode || sourceCode->empty())
+            return cached;
+        keel::u64 h = keel::fnv1a64_chars(sourceCode->data(), sourceCode->size());
+        if (h == 0u)
+            h = 1u;
+        sourceCodeFp.val.store(h, keel::MemoryOrder::Relaxed);
+        return h;
+    }
 
     // Precomputed special register slots for O(1) pushCallFrame setup
     keel::u16 narginReg = kInvalidReg;

@@ -159,6 +159,33 @@ keel::Array<Value> VM::callReentrant(const BytecodeChunk &chunk, keel::ArrayRef<
                                      keel::usize nargout, keel::StringRef ownerClass,
                                      bool isCtor, const Value *ctorSeed)
 {
+    const keel::usize nUpvals = chunk.upvalueParamRegs.size();
+    const bool va = !chunk.paramNames.empty() && chunk.paramNames.back() == "varargin";
+    const keel::usize reqOuts = keel::max<keel::usize>(nargout, 1u);
+    if (!chunk.isAnonymous && engine_.hasTieredJitHook() && debugCtl() == nullptr
+        && chunk.sourceCode && !chunk.sourceCode->empty()
+        && ownerClass.empty() && !isCtor && ctorSeed == nullptr
+        && !va && nUpvals == 0u && args.size() == keel::as<keel::usize>(chunk.numParams)
+        && !chunk.hasArgumentsBlock
+        && chunk.globalNames.empty() && chunk.persistentNames.empty()
+        && !chunk.mayUseInputname
+        && (reqOuts <= 1u || chunk.returnNames.size() >= reqOuts)) {
+        keel::Array<Value> jitOuts;
+        jitOuts.resize(reqOuts);
+        const bool jitHit = engine_.tieredJitFastHook()
+            ? engine_.tieredJitFastHook()(engine_, chunk.name, chunk.sourceCode->as_ref(),
+                                          chunk.sourceFingerprint(), args, nargout,
+                                          keel::MutArrayRef<Value>(jitOuts.data(), reqOuts))
+            : engine_.tieredJitHook()(engine_, chunk.name, chunk.sourceCode->as_ref(),
+                                      args, nargout,
+                                      keel::MutArrayRef<Value>(jitOuts.data(), reqOuts));
+        if (jitHit) {
+            if (reqOuts == 1u && jitOuts[0].isUnset())
+                jitOuts.clear();
+            return jitOuts;
+        }
+    }
+
     // Save the outer VM state and run `chunk` as a fresh top-level frame, then
     // restore. Mirrors execute()'s re-entrancy (which is why it is safe: the
     // outer dispatch loop's frame/register references survive — savePausedState
@@ -221,7 +248,7 @@ keel::Array<Value> VM::callReentrant(const BytecodeChunk &chunk, keel::ArrayRef<
     pushCallFrame(chunk, argbuf.empty() ? nullptr : argbuf.data(),
                   argbuf.size(), /*destReg=*/0, nout,
                   /*isMulti=*/multi, /*outBase=*/0, /*nout=*/keel::as<keel::u16>(nout),
-                  ownerClass, isCtor, ctorSeed);
+                  ownerClass, isCtor, ctorSeed, /*allowTieredJit=*/false);
 
     ExecStatus status = dispatchLoop();
     if (status == ExecStatus::Paused) {
@@ -266,6 +293,9 @@ keel::UniquePtr<VM::PausedState> VM::savePausedState()
     // value arrays; HashMap move preserves table buffer addresses, so
     // taking custody here keeps the outer's reference valid.
     s->chunkCallCache = keel::move(chunkCallCache_);
+    lastCallCacheChunk_ = nullptr;
+    lastCallCacheMapSize_ = 0u;
+    lastCallCacheVec_ = nullptr;
     // Snapshot only the used portion of the register stack
     s->regSnapshot.assign(keel::ArrayRef<Value>(regStack_.data(), regStackTop_));
     s->wasReentrantEval = inReentrantEval_;
@@ -300,6 +330,9 @@ void VM::restorePausedState(keel::UniquePtr<PausedState> s)
     // outer's table buffers reclaim their original addresses, so the dispatch
     // loop's captured `resolvedFuncs` reference becomes live again.
     chunkCallCache_ = keel::move(s->chunkCallCache);
+    lastCallCacheChunk_ = nullptr;
+    lastCallCacheMapSize_ = 0u;
+    lastCallCacheVec_ = nullptr;
     // Restore registers (grow regStack_ first if needed)
     ensureRegStackCapacity(keel::max(s->regSnapshot.size(), s->regStackTop));
     keel::copy(s->regSnapshot.begin(), s->regSnapshot.end(), regStack_.begin());
@@ -335,6 +368,9 @@ ExecStatus VM::startExecution(const BytecodeChunk &chunk, const Value *args, kee
                               DebugAction initialAction)
 {
     chunkCallCache_.clear();
+    lastCallCacheChunk_ = nullptr;
+    lastCallCacheMapSize_ = 0u;
+    lastCallCacheVec_ = nullptr;
     if (!frames_.empty()) {
         engine_.truncateScriptOrigins(frames_.front().originDepth);
     }

@@ -293,6 +293,7 @@ private:
         const BytecodeChunk *userChunk = nullptr;
         const ExternalFunc *extFunc = nullptr;
         keel::u64 epoch = 0;
+        keel::Arc<BytecodeChunk> ownerArc;
     };
 
     struct LvalDetach
@@ -334,6 +335,32 @@ private:
 
     // Per-chunk call target inline cache (user functions + external builtins)
     keel::HashMap<const BytecodeChunk *, keel::Array<CallCacheEntry>> chunkCallCache_;
+    const BytecodeChunk *lastCallCacheChunk_ = nullptr;
+    keel::usize lastCallCacheMapSize_ = 0u;
+    keel::Array<CallCacheEntry> *lastCallCacheVec_ = nullptr;
+
+    struct FuncHandleCacheSlot {
+        keel::u64 epoch = 0u;
+        const keel::HashMap<keel::String, keel::String> *subfuncs = nullptr;
+        const CompiledFuncMap *compiledMap = nullptr;
+        const CompiledFuncMap *scriptLocalMap = nullptr;
+        keel::String name;
+        const BytecodeChunk *chunk = nullptr;
+        keel::Arc<BytecodeChunk> ownerArc;
+    };
+    FuncHandleCacheSlot fhCache_[4];
+    keel::u32 fhCacheCursor_ = 0u;
+
+    struct MethodCacheSlot {
+        keel::u64 epoch = 0u;
+        keel::String className;
+        keel::String methodName;
+        keel::String ownerClass;
+        const BytecodeChunk *chunk = nullptr;
+        bool allowDeletedHandle = false;
+    };
+    MethodCacheSlot methodCache_[4];
+    keel::u32 methodCacheCursor_ = 0u;
 
     // Unwind-safe temporary unshare stack for compound lvalues (`s.arr(i) = x`)
     keel::Array<LvalDetach> lvalDetaches_;
@@ -356,7 +383,8 @@ private:
                        bool isMulti = false, keel::u16 outBase = 0, keel::u16 nout = 0,
                        keel::StringRef ownerClass = {}, bool isCtor = false,
                        const Value *ctorSeed = nullptr, bool allowTieredJit = true,
-                       bool packCsl = false);
+                       bool packCsl = false,
+                       const keel::Arc<BytecodeChunk> *knownOwner = nullptr);
     void popCallFrame(Value retVal);
     bool startContinuation(keel::Arc<VmContinuation> cont);
 

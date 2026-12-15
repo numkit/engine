@@ -32,6 +32,8 @@ BytecodeChunk BytecodeChunk::clone(keel::Allocator *alloc) const
     cp.callSiteArgNames = callSiteArgNames.clone(alloc);
     cp.sourceMap = sourceMap.clone(alloc);
     cp.sourceCode = sourceCode;
+    cp.sourceCodeFp = sourceCodeFp;
+    cp.isAnonymous = isAnonymous;
     cp.narginReg = narginReg;
     cp.nargoutReg = nargoutReg;
     cp.vararginReg = vararginReg;

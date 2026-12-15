@@ -35,7 +35,18 @@ enter_frame:
         const BytecodeChunk &chunk = *frame.chunk;
         const Instruction *end = chunk.code.data() + chunk.code.size();
         auto *R = frame.R;
-        auto &resolvedFuncs = chunkCallCache_.get_or_insert(frame.chunk);
+        keel::Array<CallCacheEntry> *resolvedFuncsPtr = nullptr;
+        if (frame.chunk == lastCallCacheChunk_
+            && chunkCallCache_.size() == lastCallCacheMapSize_
+            && lastCallCacheVec_ != nullptr) {
+            resolvedFuncsPtr = lastCallCacheVec_;
+        } else {
+            resolvedFuncsPtr = &chunkCallCache_.get_or_insert(frame.chunk);
+            lastCallCacheChunk_ = frame.chunk;
+            lastCallCacheMapSize_ = chunkCallCache_.size();
+            lastCallCacheVec_ = resolvedFuncsPtr;
+        }
+        auto &resolvedFuncs = *resolvedFuncsPtr;
 
     try {
         auto *dbgCtl = debugCtl(); // hoist out of hot loop

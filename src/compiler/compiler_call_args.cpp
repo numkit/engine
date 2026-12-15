@@ -269,6 +269,7 @@ keel::u16 Compiler::compileAnonFunc(const ASTNode *node)
         funcChunk.originFile = keel::move(stamp.sourceFile);
     }
     funcChunk.fileSubfuncs = fileSubfuncs_;
+    funcChunk.isAnonymous = true;
     compiledFuncs_.put(anonName.clone(), keel::make_arc<BytecodeChunk>(keel::move(funcChunk)));
 
     // Mirror-register the anon-fn into engine.userFuncs_ so that callbacks
