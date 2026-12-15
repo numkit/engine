@@ -165,8 +165,10 @@ void VM::execStructAndUpvalOp(const Instruction &I, Value *R,
     case OpCode::UPVAL_NEW: {
         Value initVal = (I.b != kInvalidReg) ? R[I.b] : Value();
         Value boxVal = makeUpvalueBox(keel::move(initVal), engine_.mr_);
-        if (!chunk.globalNames.empty() || !chunk.persistentNames.empty()) {
-            if (UpvaluePayload *box = asUpvalueBox(boxVal)) {
+        if (UpvaluePayload *box = asUpvalueBox(boxVal)) {
+            if (I.b != kInvalidReg && I.b < chunk.numParams)
+                box->isParam = true;
+            if (!chunk.globalNames.empty() || !chunk.persistentNames.empty()) {
                 for (const auto &gname : chunk.globalNames) {
                     const keel::u16 *uv = chunk.upvalueBoxRegs.get(gname);
                     if (uv && *uv == I.a) {
@@ -198,6 +200,9 @@ void VM::execStructAndUpvalOp(const Instruction &I, Value *R,
         UpvaluePayload *box = asUpvalueBox(R[I.b]);
         Value v = box ? box->read() : Value();
         if (I.c == 0 && (v.isUnset() || v.isDeleted())) {
+            if (box && box->isParam && v.isUnset()) {
+                throw numkit::Error("Not enough input arguments.", 0, 0, "", "", "numkit:minrhs");
+            }
             throw numkit::Error(
                 keel::format("Undefined function or variable '{}'", chunk.strings[I.d])
                     .c_str());
@@ -294,9 +299,13 @@ bool VM::execAssertDef(const Instruction &I, Value *&R, CallFrame &frame,
             "You can only call nargin/nargout from within a function.");
     // When I.c == 0, R[I.a] may be deleted (explicitly cleared in this frame):
     // ASSERT_DEF for cleared vars still falls back to functions below.
-    if (auto dynVal = lookupDynamicVar(chunk, frame, /*R=*/nullptr, nn, /*checkParentFunc=*/true)) {
+    const bool isFormalParamSlot = (I.c == 0 && I.a < chunk.numParams);
+    if (auto dynVal = lookupDynamicVar(chunk, frame, /*R=*/nullptr, nn, /*checkParentFunc=*/!isFormalParamSlot)) {
         R[I.a] = keel::move(*dynVal);
         return false;
+    }
+    if (isFormalParamSlot && R[I.a].isUnset()) {
+        throw numkit::Error("Not enough input arguments.", 0, 0, "", "", "numkit:minrhs");
     }
     const keel::usize nout = I.e;
     auto resolved = engine_.resolveCallable(nn, currentCallEnv(),

@@ -187,6 +187,12 @@ void Engine::rewriteVarHeadedCommands(ASTNode *root)
 }
 Value Engine::eval(keel::StringRef code, bool suppressTopLevelDisplay)
 {
+    return evalBaseImpl_(code, suppressTopLevelDisplay, nullptr);
+}
+
+Value Engine::evalBaseImpl_(keel::StringRef code, bool suppressTopLevelDisplay,
+                            keel::String *outFileEntry)
+{
     struct EvalTimeoutGuard {
         Engine &e;
         bool topLevel;
@@ -230,6 +236,8 @@ Value Engine::eval(keel::StringRef code, bool suppressTopLevelDisplay)
         vm_->flushWorkspaceFrame();
 
     auto ast = parseCode_(*src);
+    if (outFileEntry)
+        *outFileEntry = keel::String::from(primaryEntryPointOfAst(ast.get()));
     if (suppressTopLevelDisplay)
         markTopLevelSuppressed(ast.get());
 
@@ -377,13 +385,22 @@ Value Engine::lastError() const
 }
 
 // ============================================================
-// evalSafe
+// evalSafe / evalFileSourceSafe
 // ============================================================
-Engine::EvalResult Engine::evalSafe(keel::StringRef code)
+Engine::EvalResult Engine::evalSafeImpl_(keel::StringRef code, bool asFile, bool suppressEntryDisplay)
 {
     EvalResult r;
+    auto fillErrorFile = [&]() {
+        if (!r.errorStack.empty() && !r.errorStack[0].file.empty()) {
+            r.errorFile = r.errorStack[0].file.clone();
+        } else if (const keel::String *sf = currentScriptFile(); sf && !sf->empty()) {
+            r.errorFile = sf->clone();
+        }
+    };
     try {
-        r.value = eval(code);
+        r.value = asFile
+            ? evalFileSource(code, nullptr, suppressEntryDisplay)
+            : eval(code);
     } catch (const DebugStopException &) {
         r.ok = false;
         r.debugStop = true;
@@ -396,31 +413,29 @@ Engine::EvalResult Engine::evalSafe(keel::StringRef code)
         r.errorFunc = keel::String::from(e.funcName().as_ref());
         r.errorContext = keel::String::from(e.context().as_ref());
         r.errorStack = takeLastErrorStack();
-        if (!r.errorStack.empty() && !r.errorStack[0].file.empty()) {
-            r.errorFile = r.errorStack[0].file.clone();
-        } else if (const keel::String *sf = currentScriptFile(); sf && !sf->empty()) {
-            r.errorFile = sf->clone();
-        }
+        fillErrorFile();
     } catch (const keel::Exception &e) {
         r.ok = false;
         r.errorMessage.assign(e.what());
         r.errorStack = takeLastErrorStack();
-        if (!r.errorStack.empty() && !r.errorStack[0].file.empty()) {
-            r.errorFile = r.errorStack[0].file.clone();
-        } else if (const keel::String *sf = currentScriptFile(); sf && !sf->empty()) {
-            r.errorFile = sf->clone();
-        }
+        fillErrorFile();
     } catch (...) {
         r.ok = false;
         r.errorMessage.assign("Unknown exception");
         r.errorStack = takeLastErrorStack();
-        if (!r.errorStack.empty() && !r.errorStack[0].file.empty()) {
-            r.errorFile = r.errorStack[0].file.clone();
-        } else if (const keel::String *sf = currentScriptFile(); sf && !sf->empty()) {
-            r.errorFile = sf->clone();
-        }
+        fillErrorFile();
     }
     return r;
+}
+
+Engine::EvalResult Engine::evalSafe(keel::StringRef code)
+{
+    return evalSafeImpl_(code, /*asFile=*/false, /*suppressEntryDisplay=*/false);
+}
+
+Engine::EvalResult Engine::evalFileSourceSafe(keel::StringRef code, bool suppressEntryDisplay)
+{
+    return evalSafeImpl_(code, /*asFile=*/true, suppressEntryDisplay);
 }
 
 // ============================================================
@@ -538,16 +553,38 @@ Value Engine::runAstInScope_(ASTNode *ast, const keel::Arc<const keel::String> &
 Value Engine::eval(keel::StringRef code, Environment *scope,
                    bool suppressTopLevelDisplay)
 {
+    return evalScopeImpl_(code, scope, suppressTopLevelDisplay, nullptr);
+}
+
+Value Engine::evalScopeImpl_(keel::StringRef code, Environment *scope,
+                             bool suppressTopLevelDisplay,
+                             keel::String *outFileEntry)
+{
     checkCancelled();
     if (!scope || scope == workspaceEnv_.get())
-        return eval(code, suppressTopLevelDisplay);
+        return evalBaseImpl_(code, suppressTopLevelDisplay, outFileEntry);
 
     auto ast = parseCode_(code);
+    if (outFileEntry)
+        *outFileEntry = keel::String::from(primaryEntryPointOfAst(ast.get()));
     auto src = keel::make_arc<const keel::String>(keel::String::from(code));
     if (suppressTopLevelDisplay)
         markTopLevelSuppressed(ast.get());
 
     return runAstInScope_(ast.get(), src, scope);
+}
+
+Value Engine::evalFileSource(keel::StringRef code, Environment *scope,
+                             bool suppressEntryDisplay)
+{
+    keel::String entry;
+    Value res = evalScopeImpl_(code, scope, /*suppressTopLevelDisplay=*/false, &entry);
+    if (!entry.empty()) {
+        if (suppressEntryDisplay)
+            entry.push_back(';');
+        return eval(entry.as_ref(), scope, suppressEntryDisplay);
+    }
+    return res;
 }
 
 namespace {

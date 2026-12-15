@@ -336,10 +336,24 @@ ExecStatus DebugSession::start(keel::StringRef code)
         Parser parser(keel::move(tokens));
         impl_->ast = parser.parse();
 
-        engine_.beginScript(impl_->ast.get());
-        engine_.vm_->clearLastVarMap();
+        if (const keel::StringRef entry = primaryEntryPointOfAst(impl_->ast.get()); !entry.empty()) {
+            auto callStmt = makeNode(NodeType::EXPR_STMT, 0, 0);
+            callStmt->suppressOutput = false;
+            auto ident = makeNode(NodeType::IDENTIFIER, 0, 0);
+            ident->strValue = keel::String::from(entry);
+            callStmt->children.push_back(keel::move(ident));
+            if (impl_->ast->type != NodeType::BLOCK) {
+                auto blk = makeNode(NodeType::BLOCK, 0, 0);
+                blk->children.push_back(keel::move(impl_->ast));
+                impl_->ast = keel::move(blk);
+            }
+            impl_->ast->children.push_back(keel::move(callStmt));
+        }
 
         auto src = keel::make_arc<const keel::String>(keel::String::from(code));
+        engine_.beginScript(impl_->ast.get(), src);
+        engine_.vm_->clearLastVarMap();
+
         auto *compiler = EngineAccess::compilerPtr(engine_);
         *impl_->chunk = compiler->compile(impl_->ast.get(), src);
         engine_.vm_->setCompiledFuncs(&compiler->compiledFuncs(),

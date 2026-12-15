@@ -163,7 +163,7 @@ keel::u16 Compiler::varRegRead(keel::StringRef name)
         return reg;
     }
     case ResolvedSymbol::Kind::LocalVar: {
-        if (!engine_.isReservedName(name)) {
+        if (sym.reg < chunk_.numParams || !engine_.isReservedName(name)) {
             if (mayClear_ || !definedRegs_.test(sym.reg)) {
                 keel::i32 nameIdx = addStringConstant(name);
                 emit(Instruction::make_abcde(OpCode::ASSERT_DEF, sym.reg, sym.reg, 0, nameIdx, nargoutContext_));

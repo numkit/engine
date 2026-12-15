@@ -241,15 +241,9 @@ void rt_run(keel::ArrayRef<Value> args, keel::usize,
             scriptDir.assign(rpPath.substr(0, slash));
     }
     coreEngine(ctx).pushScriptOrigin(rp.fs->name().as_ref(), scriptDir.as_ref(), rp.path.as_ref());
-    keel::String primaryFn;
-    bool isFunctionFile = numkit::primaryFunctionOfFile(content.as_ref(), primaryFn);
     Environment *scope = resolveEvalScope(ctx);
     try {
-        coreEngine(ctx).eval(content.as_ref(), scope);
-        if (isFunctionFile) {
-            primaryFn.push_back(';');
-            coreEngine(ctx).eval(primaryFn.as_ref(), scope);
-        }
+        coreEngine(ctx).evalFileSource(content.as_ref(), scope, /*suppressEntryDisplay=*/true);
     } catch (...) {
         coreEngine(ctx).popScriptOrigin();
         throw;

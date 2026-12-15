@@ -131,66 +131,98 @@ private:
 
 // Returns true and fills `name` with the PRIMARY function's identifier if
 // `src` is a function file (first non-comment, non-blank construct is a
-// function definition). Returns false for scripts.
+// function definition), skipping UTF-8 BOM, `%` comments, nested `%{ ... %}`,
+// and `...` line continuations (including trailing text after `...`).
 inline bool primaryFunctionOfFile(keel::StringRef src, keel::String &name)
 {
-    keel::String line;
-    bool haveFirst = false;
     keel::usize i = 0;
     const keel::usize n = src.size();
-    auto trimInPlace = [](keel::String &s) {
-        keel::StringRef tr = s.trim();
-        s.assign(tr);
-    };
-    while (i < n && !haveFirst) {
-        line.clear();
-        while (i < n && src[i] != '\n') line.push_back(src[i++]);
+    if (src.starts_with("\xEF\xBB\xBF"))
+        i = 3;
+
+    auto readLine = [&]() -> keel::String {
+        keel::String s;
+        while (i < n && src[i] != '\n') s.push_back(src[i++]);
         if (i < n) ++i;
-        while (!line.empty() && (line.back() == '\r')) line.pop_back();
-        keel::usize pct = line.find('%');
-        if (pct != keel::kInvalidIndex) line.resize(pct);
-        trimInPlace(line);
-        if (line.empty()) continue;
-        if (line.starts_with("function")
-            && (line.size() == 8 || keel::is_ascii_space(line[8]))) {
-            haveFirst = true;
-            while (line.ends_with("...") && i < n) {
-                line.resize(line.size() - 3);
-                keel::String more;
-                while (i < n && src[i] != '\n') more.push_back(src[i++]);
-                if (i < n) ++i;
-                keel::usize p = more.find('%');
-                if (p != keel::kInvalidIndex) more.resize(p);
-                line.append(more.trim());
-            }
-        } else {
+        if (!s.empty() && s.back() == '\r') s.pop_back();
+        return s;
+    };
+    auto stripLineComment = [](keel::StringRef line, bool &hasCont) -> keel::StringRef {
+        hasCont = false;
+        const keel::usize pct = line.find('%');
+        const keel::usize ell = line.find("...");
+        if (ell != keel::kInvalidIndex && (pct == keel::kInvalidIndex || ell < pct)) {
+            hasCont = true;
+            return line.substr(0, ell).trim();
+        }
+        if (pct != keel::kInvalidIndex)
+            return line.substr(0, pct).trim();
+        return line.trim();
+    };
+
+    keel::String header;
+    bool found = false;
+    keel::i32 blockCommentDepth = 0;
+
+    while (i < n) {
+        const keel::String raw = readLine();
+        const keel::StringRef trimmed = raw.as_ref().trim();
+        if (trimmed == "%{") {
+            ++blockCommentDepth;
+            continue;
+        }
+        if (trimmed == "%}") {
+            if (blockCommentDepth > 0) --blockCommentDepth;
+            continue;
+        }
+        if (blockCommentDepth > 0)
+            continue;
+
+        bool hasCont = false;
+        const keel::StringRef code = stripLineComment(trimmed, hasCont);
+        if (code.empty())
+            continue;
+
+        if (!(code.starts_with("function")
+              && (code.size() == 8 || keel::is_ascii_space(code[8])))) {
             return false;
         }
+        found = true;
+        header.assign(code);
+        while (hasCont && i < n) {
+            const keel::String more = readLine();
+            const keel::StringRef part = stripLineComment(more.as_ref(), hasCont);
+            if (!part.empty()) {
+                header.push_back(' ');
+                header.append(part);
+            }
+        }
+        break;
     }
-    if (!haveFirst)
+
+    if (!found)
         return false;
 
-    keel::usize eq = line.find('=');
-    keel::usize namePos = keel::kInvalidIndex;
+    keel::usize namePos = 8u;
+    keel::usize eq = header.find('=');
     if (eq != keel::kInvalidIndex) {
-        keel::usize lp = line.find('(');
+        const keel::usize lp = header.find('(');
         if (lp != keel::kInvalidIndex && lp < eq) eq = keel::kInvalidIndex;
     }
-    if (eq != keel::kInvalidIndex) {
+    if (eq != keel::kInvalidIndex)
         namePos = eq + 1;
-    } else {
-        namePos = 8;
-    }
-    while (namePos < line.size() && keel::is_ascii_space(line[namePos]))
+
+    while (namePos < header.size() && keel::is_ascii_space(header[namePos]))
         ++namePos;
-    if (namePos >= line.size()) return false;
-    if (!keel::is_ascii_alpha(line[namePos]) && line[namePos] != '_')
+    if (namePos >= header.size())
+        return false;
+    if (!keel::is_ascii_alpha(header[namePos]) && header[namePos] != '_')
         return false;
     keel::usize end = namePos;
-    while (end < line.size()
-           && (keel::is_ascii_alnum(line[end]) || line[end] == '_'))
+    while (end < header.size()
+           && (keel::is_ascii_alnum(header[end]) || header[end] == '_'))
         ++end;
-    name.assign(line.substr(namePos, end - namePos));
+    name.assign(header.substr(namePos, end - namePos));
     return !name.empty();
 }
 

@@ -132,6 +132,7 @@ struct UpvaluePayload final : NativePayload
     keel::Arc<Environment> globalEnv;
     keel::Arc<keel::HashMap<keel::String, Value>> persistentBucket;
     keel::String backingName;
+    bool isParam = false;
 
     explicit UpvaluePayload(Value v = Value()) : value(keel::move(v)) {}
 
@@ -145,6 +146,7 @@ struct UpvaluePayload final : NativePayload
         cp->globalEnv = globalEnv;
         cp->persistentBucket = persistentBucket;
         cp->backingName = backingName.clone(a);
+        cp->isParam = isParam;
         return cp;
     }
 };

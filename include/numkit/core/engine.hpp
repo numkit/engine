@@ -119,6 +119,7 @@ public:
 
     Value eval(keel::StringRef code, bool suppressTopLevelDisplay = false);
     Value eval(keel::StringRef code, Environment *scope, bool suppressTopLevelDisplay = false);
+    Value evalFileSource(keel::StringRef code, Environment *scope = nullptr, bool suppressEntryDisplay = false);
     void evalMulti(keel::StringRef code, Environment *scope, keel::usize nargout, keel::MutArrayRef<Value> outs, bool suppressTopLevelDisplay = false);
     struct EvalResult {
         Value value; bool ok = true; bool debugStop = false;
@@ -128,6 +129,7 @@ public:
         keel::Array<CallStackFrame> errorStack;
     };
     EvalResult evalSafe(keel::StringRef code);
+    EvalResult evalFileSourceSafe(keel::StringRef code, bool suppressEntryDisplay = false);
 
     keel::Array<CallStackFrame> captureCallStack() const;
     void setLastError(const Value &errStruct);
@@ -410,6 +412,9 @@ private:
     void syncVMToWorkspace();
     void syncVMToScope(Environment *scope);
     Value runOneChunk(const ASTNode *ast, keel::Arc<const keel::String> src);
+    Value evalBaseImpl_(keel::StringRef code, bool suppressTopLevelDisplay, keel::String *outFileEntry);
+    Value evalScopeImpl_(keel::StringRef code, Environment *scope, bool suppressTopLevelDisplay, keel::String *outFileEntry);
+    EvalResult evalSafeImpl_(keel::StringRef code, bool asFile, bool suppressEntryDisplay);
 
     struct QuotaOwner { keel::QuotaAllocator *ptr = nullptr; ~QuotaOwner() noexcept; } quotaOwner_;
     keel::Allocator *mr_;

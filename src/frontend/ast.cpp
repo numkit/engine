@@ -89,4 +89,34 @@ keel::String tryBuildQualifiedName(const ASTNode *node, const ASTNode **rootIden
     return out;
 }
 
+keel::StringRef primaryEntryPointOfAst(const ASTNode *ast) noexcept
+{
+    if (!ast)
+        return {};
+    if (ast->type == NodeType::FUNCTION_DEF || ast->type == NodeType::CLASSDEF_DEF)
+        return ast->strValue.as_ref();
+    if (ast->type != NodeType::BLOCK || ast->children.empty())
+        return {};
+
+    const ASTNode *first = nullptr;
+    for (const auto &c : ast->children) {
+        if (!c)
+            continue;
+        if (!first) {
+            if (c->type != NodeType::FUNCTION_DEF && c->type != NodeType::CLASSDEF_DEF)
+                return {};
+            first = c.get();
+            continue;
+        }
+        if (first->type == NodeType::FUNCTION_DEF) {
+            if (c->type != NodeType::FUNCTION_DEF)
+                return {};
+        } else {
+            if (c->type != NodeType::FUNCTION_DEF && c->type != NodeType::CLASSDEF_DEF)
+                return {};
+        }
+    }
+    return first ? first->strValue.as_ref() : keel::StringRef{};
+}
+
 } // namespace numkit

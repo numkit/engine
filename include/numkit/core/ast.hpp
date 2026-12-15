@@ -137,4 +137,10 @@ ASTNodePtr cloneNode(const ASTNode *src);
 keel::String tryBuildQualifiedName(const ASTNode *node,
                                    const ASTNode **rootIdent = nullptr);
 
+// If `ast` represents a function file (only FUNCTION_DEF top-level nodes) or
+// a classdef file (top-level CLASSDEF_DEF with optional helper FUNCTION_DEFs),
+// returns the primary entry symbol name (primary function or class name).
+// Returns empty StringRef for scripts.
+keel::StringRef primaryEntryPointOfAst(const ASTNode *ast) noexcept;
+
 } // namespace numkit
