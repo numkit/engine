@@ -19,7 +19,8 @@
 #include <numkit/value/fn_handle.hpp>
 #include <numkit/value/cell_ops.hpp>
 #include <numkit/value/struct_ops.hpp>
-#include "engine/engine_internal.hpp"
+#include "engine/engine_impl.hpp"
+#include "engine/mfile_resolver.hpp"
 #include "lang/lang_internal.hpp"
 
 namespace numkit::lang {
@@ -345,7 +346,7 @@ void rt_metaclass(keel::ArrayRef<Value> args, keel::usize, keel::MutArrayRef<Val
     } else if (args[0].isText()) {
         keel::StringRef cand = args[0].asStringRef();
         if (!ctx.engine->findClass(cand))
-            keel::discard(EngineAccess::lookupUserFunction(coreEngine(ctx), cand, ctx.env));
+            keel::discard(engineImpl(coreEngine(ctx)).mfiles->lookupUserFunction(cand, ctx.env));
         if (ctx.engine->findClass(cand))
             cn = cand;
         else
@@ -364,7 +365,7 @@ void rt_metaClassFromName(keel::ArrayRef<Value> args, keel::usize,
                     "meta.class.fromName", "", "numkit:meta:InvalidClassName");
     const keel::StringRef cand = args[0].asStringRef();
     if (!ctx.engine->findClass(cand))
-        keel::discard(EngineAccess::lookupUserFunction(coreEngine(ctx), cand, ctx.env));
+        keel::discard(engineImpl(coreEngine(ctx)).mfiles->lookupUserFunction(cand, ctx.env));
     if (!ctx.engine->findClass(cand)) {
         outs[0] = objects::concatN(nullptr, 0, Dims{0, 0}, ctx.engine->allocator());
         return;

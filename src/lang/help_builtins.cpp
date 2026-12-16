@@ -12,7 +12,9 @@
 #include <keel/hash_set.h>
 #include <keel/string.h>
 
-#include "engine/engine_internal.hpp"
+#include "engine/engine_impl.hpp"
+#include "engine/func_registry.hpp"
+#include "engine/session_context.hpp"
 #include "lang/lang_internal.hpp"
 #include <numkit/engine/engine.hpp>
 #include <numkit/value/error.hpp>
@@ -39,7 +41,7 @@ keel::StringRef resolveTopicAlias(keel::StringRef query) noexcept
 const DynamicHelpTopic *findTopic(const Engine &eng, keel::StringRef query)
 {
     const keel::StringRef canonical = resolveTopicAlias(query);
-    const auto &topics = EngineAccess::dynamicHelpTopics(eng);
+    const auto &topics = engineImpl(eng).session->state().dynamicHelpTopics;
     for (const auto &t : topics) {
         if (t.category == query || t.category == canonical)
             return &t;
@@ -50,7 +52,7 @@ const DynamicHelpTopic *findTopic(const Engine &eng, keel::StringRef query)
 const DynamicHelpItem *findTopicItem(const Engine &eng, keel::StringRef name,
                                      const DynamicHelpTopic **outTopic = nullptr)
 {
-    const auto &topics = EngineAccess::dynamicHelpTopics(eng);
+    const auto &topics = engineImpl(eng).session->state().dynamicHelpTopics;
     for (const auto &t : topics) {
         for (const auto &it : t.items) {
             if (it.name == name) {
@@ -66,7 +68,7 @@ keel::String formatAllTopics(const Engine &eng, keel::Allocator *alloc)
 {
     keel::String out(alloc);
     out.append("Help topics:\n\n");
-    const auto &topics = EngineAccess::dynamicHelpTopics(eng);
+    const auto &topics = engineImpl(eng).session->state().dynamicHelpTopics;
     for (const auto &t : topics) {
         keel::format_into(out, "  {:<12} - {}\n", t.category, t.title);
     }
@@ -108,9 +110,9 @@ keel::String helpTextForQuery(const Engine &eng, keel::StringRef query, keel::Al
     const DynamicHelpTopic *owner = nullptr;
     if (const DynamicHelpItem *it = findTopicItem(eng, query, &owner))
         return formatItemDetails(*it, owner, alloc);
-    if (EngineAccess::hasUserFunction(eng, query))
+    if (engineImpl(eng).funcs->hasUserFunction(query))
         return keel::format(" {} is a user-defined function.\n", query);
-    if (EngineAccess::hasExternalFunction(eng, query))
+    if (engineImpl(eng).funcs->hasExternalFunction(query))
         return keel::format(" {} is a built-in function.\n", query);
     return keel::format("'{}' not found. Type 'help' for a list of topics.\n", query);
 }
@@ -237,11 +239,11 @@ void rt_builtins(keel::ArrayRef<Value> args, keel::usize,
     keel::Array<keel::String> names(mr);
     if (args.empty() || (args[0].isText() && args[0].toString().empty())) {
         keel::HashSet<keel::String> seen(mr);
-        for (const auto &t : EngineAccess::dynamicHelpTopics(eng)) {
+        for (const auto &t : engineImpl(eng).session->state().dynamicHelpTopics) {
             for (const auto &it : t.items)
                 seen.insert(it.name.clone(mr));
         }
-        for (const auto &fn : EngineAccess::externalFunctionNames(eng, mr))
+        for (const auto &fn : engineImpl(eng).funcs->externalFunctionNames(mr))
             seen.insert(fn.clone(mr));
         names.reserve(seen.size());
         for (const auto &s : seen)
@@ -278,7 +280,7 @@ void rt_categories(keel::ArrayRef<Value> args, keel::usize nargout,
                     0, 0, "categories", "", "numkit:categories:invalidInput");
     }
     auto *mr = eng.allocator();
-    const auto &topics = EngineAccess::dynamicHelpTopics(eng);
+    const auto &topics = engineImpl(eng).session->state().dynamicHelpTopics;
     Value cellOut = cells::create(topics.size(), 1u, mr);
     for (keel::usize i = 0; i < topics.size(); ++i)
         cells::atMut(cellOut, i) = Value::fromString(topics[i].category.as_ref(), mr);
@@ -290,7 +292,7 @@ void rt_inmem(keel::ArrayRef<Value>, keel::usize nargout,
 {
     Engine &eng = coreEngine(ctx);
     auto *mr = eng.allocator();
-    keel::Array<keel::String> fns = EngineAccess::userFunctionNames(eng, mr);
+    keel::Array<keel::String> fns = engineImpl(eng).funcs->userFunctionNames(mr);
     Value cellM = cells::create(fns.size(), 1u, mr);
     for (keel::usize i = 0; i < fns.size(); ++i)
         cells::atMut(cellM, i) = Value::fromString(fns[i].as_ref(), mr);

@@ -9,7 +9,8 @@
 #include <keel/string.h>
 
 #include "debug/debugger.hpp"
-#include "engine/engine_internal.hpp"
+#include "engine/engine_impl.hpp"
+#include "engine/session_context.hpp"
 #include "lang/lang_internal.hpp"
 #include <numkit/engine/engine.hpp>
 #include <numkit/value/error.hpp>
@@ -49,14 +50,15 @@ void rt_dbstop(keel::ArrayRef<Value> args, keel::usize nargout,
                keel::MutArrayRef<Value> outs, CallContext &ctx)
 {
     Engine &eng = coreEngine(ctx);
-    auto &bpm = EngineAccess::breakpoints(eng);
+    auto &sess = *engineImpl(eng).session;
+    auto &bpm = sess.breakpoints();
     if (args.empty())
         throw Error("dbstop: requires at least one argument (e.g. 'if error' or line number)",
                     0, 0, "dbstop", "", "numkit:dbstop:nargin");
 
     if (args.size() >= 2 && args[0].isText() && args[0].toString() == "if"
         && args[1].isText() && args[1].toString() == "error") {
-        EngineAccess::setStopOnError(eng, true);
+        sess.debugState().stopOnError = true;
         if (nargout > 0)
             outs[0] = Value();
         return;
@@ -113,17 +115,18 @@ void rt_dbclear(keel::ArrayRef<Value> args, keel::usize,
                 keel::MutArrayRef<Value> outs, CallContext &ctx)
 {
     Engine &eng = coreEngine(ctx);
-    auto &bpm = EngineAccess::breakpoints(eng);
+    auto &sess = *engineImpl(eng).session;
+    auto &bpm = sess.breakpoints();
     if (args.empty() || (args.size() == 1 && args[0].isText() && args[0].toString() == "all")) {
         bpm.clearAll();
-        EngineAccess::setStopOnError(eng, false);
+        sess.debugState().stopOnError = false;
         outs[0] = Value();
         return;
     }
 
     if (args.size() >= 2 && args[0].isText() && args[0].toString() == "if"
         && args[1].isText() && args[1].toString() == "error") {
-        EngineAccess::setStopOnError(eng, false);
+        sess.debugState().stopOnError = false;
         outs[0] = Value();
         return;
     }
@@ -165,9 +168,10 @@ void rt_dbstatus(keel::ArrayRef<Value>, keel::usize nargout,
 {
     Engine &eng = coreEngine(ctx);
     auto *mr = eng.allocator();
-    const auto &bpm = EngineAccess::breakpoints(eng);
+    auto &sess = *engineImpl(eng).session;
+    const auto &bpm = sess.breakpoints();
     const auto &bps = bpm.breakpoints();
-    const bool stopErr = EngineAccess::stopOnError(eng);
+    const bool stopErr = sess.debugState().stopOnError;
 
     if (nargout > 0) {
         keel::Array<BreakpointManager::Breakpoint> active(mr);
@@ -220,7 +224,7 @@ void rt_dbcont(keel::ArrayRef<Value>, keel::usize,
                keel::MutArrayRef<Value> outs, CallContext &ctx)
 {
     Engine &eng = coreEngine(ctx);
-    auto *ctrl = EngineAccess::debugController(eng);
+    auto *ctrl = engineImpl(eng).session->debugController();
     if (!ctrl || !ctrl->isPaused()) {
         throw Error("dbcont: not currently stopped in debug mode",
                     0, 0, "dbcont", "", "numkit:dbcont:notDebugging");
@@ -233,7 +237,7 @@ void rt_dbquit(keel::ArrayRef<Value>, keel::usize,
                keel::MutArrayRef<Value> outs, CallContext &ctx)
 {
     Engine &eng = coreEngine(ctx);
-    auto *ctrl = EngineAccess::debugController(eng);
+    auto *ctrl = engineImpl(eng).session->debugController();
     if (!ctrl || !ctrl->isPaused()) {
         throw Error("dbquit: not currently stopped in debug mode",
                     0, 0, "dbquit", "", "numkit:dbquit:notDebugging");

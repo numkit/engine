@@ -6,13 +6,9 @@
 
 #include <keel/array.h>
 #include <keel/core.h>
-#include <keel/hash_set.h>
-#include <keel/ref.h>
 #include <keel/smart_ptr.h>
 #include <keel/string.h>
-#include <numkit/engine/ast.hpp>
-#include <numkit/engine/engine_attachment.hpp>
-#include <numkit/engine/types.hpp>
+#include <numkit/value/value.hpp>
 
 namespace numkit {
 
@@ -38,19 +34,8 @@ public:
     keel::u64 generation() const;
 
 private:
-    void markDirty(keel::ArrayRef<keel::usize> indices);
-    Value runStatement(keel::usize index);
-
-    Engine &engine_;
-    keel::Arc<const keel::String> src_;
-    keel::Array<ASTNodePtr> statements_;
-    keel::UniquePtr<DependencyGraph> graph_;
-    keel::Array<keel::UniquePtr<EngineAttachmentSnapshot>> checkpoints_;
-    keel::UniquePtr<EngineAttachmentSnapshot> preScriptCp_;
-    keel::HashSet<keel::usize> dirty_;
-    keel::HashSet<keel::String> params_;
-    keel::String lastError_;
-    keel::u64 generation_ = 0;
+    struct Impl;
+    keel::UniquePtr<Impl> impl_;
 };
 
 } // namespace numkit

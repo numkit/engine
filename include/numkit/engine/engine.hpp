@@ -34,7 +34,6 @@ class PluginLoader;
 struct BytecodeChunk;
 struct EngineImpl;
 struct SessionState;
-struct EngineAccess;
 
 enum class NamespaceMode { Standard, Isolated };
 

@@ -38,6 +38,7 @@ struct EngineImpl
     EngineImpl(const EngineImpl &) = delete;
     EngineImpl &operator=(const EngineImpl &) = delete;
 
+    void shutdown() noexcept;
     keel::u64 callCacheEpoch() const noexcept;
     void bumpCallCacheEpoch() noexcept;
     void reinstallBuiltinSources();

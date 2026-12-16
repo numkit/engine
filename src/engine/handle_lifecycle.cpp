@@ -22,20 +22,24 @@ namespace numkit {
 
 void ClassRegistryState::registerFinalizer(const keel::Arc<ObjectState> &st)
 {
-    if (!st || finalizerIndex.contains(st.get()))
+    if (!st || st->hasFinalizerRef)
         return;
-    finalizerIndex.put(st.get(), finalizerPool.size());
+    const keel::usize idx = finalizerPool.size();
     finalizerPool.push_back(st);
+    finalizerIndex.put(st.get(), idx);
+    st->hasFinalizerRef = true;
 }
 
 void ClassRegistryState::unregisterFinalizer(ObjectState *raw) noexcept
 {
-    if (!raw)
+    if (!raw || !raw->hasFinalizerRef)
         return;
-    const auto *idxPtr = finalizerIndex.get(raw);
+    raw->hasFinalizerRef = false;
+    const keel::usize *idxPtr = finalizerIndex.get(raw);
     if (!idxPtr)
         return;
     const keel::usize idx = *idxPtr;
+    finalizerIndex.remove(raw);
     const keel::usize last = finalizerPool.size() - 1;
     if (idx < last) {
         finalizerPool[idx] = keel::move(finalizerPool[last]);
@@ -43,7 +47,6 @@ void ClassRegistryState::unregisterFinalizer(ObjectState *raw) noexcept
             finalizerIndex.put(finalizerPool[idx].get(), idx);
     }
     finalizerPool.pop_back();
-    finalizerIndex.remove(raw);
 }
 
 void ClassSystem::deleteSingleHandleState(const keel::Arc<ObjectState> &st)

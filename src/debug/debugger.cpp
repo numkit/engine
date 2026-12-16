@@ -10,10 +10,10 @@
 namespace numkit {
 
 // ============================================================
-// StackFrame::variables
+// DebugCallFrame::variables
 // ============================================================
 
-keel::Array<StackFrame::VarEntry> StackFrame::variables() const
+keel::Array<DebugCallFrame::VarEntry> DebugCallFrame::variables() const
 {
     keel::Array<VarEntry> result;
 
@@ -200,7 +200,7 @@ bool DebugController::checkLine(keel::u16 line, keel::u16 col, keel::i32 callDep
     return action != DebugAction::Stop;
 }
 
-void DebugController::pushFrame(StackFrame frame)
+void DebugController::pushFrame(DebugCallFrame frame)
 {
     callStack_.push_back(keel::move(frame));
 

@@ -23,7 +23,8 @@
 #include <numkit/value/struct_ops.hpp>
 #include <numkit/value/coercions.hpp>
 #include "engine/callback_builtin.hpp"
-#include "engine/engine_internal.hpp"
+#include "engine/engine_impl.hpp"
+#include "engine/func_registry.hpp"
 #include "lang/handlefn_helpers.hpp"
 #include "lang/lang_internal.hpp"
 
@@ -565,9 +566,10 @@ void registerHigherOrderBuiltins(Engine &engine)
     engine.registerFunction("arrayfun",  &detail::rt_arrayfun);
     engine.registerFunction("structfun", &detail::rt_structfun);
 
-    EngineAccess::registerCallbackBuiltin(engine, "cellfun",   keel::make_arc<detail::CellfunCallbackBuiltin>());
-    EngineAccess::registerCallbackBuiltin(engine, "arrayfun",  keel::make_arc<detail::ArrayfunCallbackBuiltin>());
-    EngineAccess::registerCallbackBuiltin(engine, "structfun", keel::make_arc<detail::StructfunCallbackBuiltin>());
+    auto &funcs = *engineImpl(engine).funcs;
+    funcs.registerCallbackBuiltin("cellfun",   keel::make_arc<detail::CellfunCallbackBuiltin>());
+    funcs.registerCallbackBuiltin("arrayfun",  keel::make_arc<detail::ArrayfunCallbackBuiltin>());
+    funcs.registerCallbackBuiltin("structfun", keel::make_arc<detail::StructfunCallbackBuiltin>());
 }
 
 } // namespace numkit::lang

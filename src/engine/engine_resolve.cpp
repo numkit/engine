@@ -13,11 +13,11 @@
 #include <keel/string.h>
 #include <numkit/engine/engine.hpp>
 #include <numkit/engine/plugin_loader.hpp>
+#include "common/user_function.hpp"
 #include "compiler/compiler.hpp"
 #include "engine/class_system.hpp"
 #include "engine/code_registry.hpp"
 #include "engine/engine_impl.hpp"
-#include "engine/engine_internal.hpp"
 #include "engine/environment.hpp"
 #include "engine/eval_driver.hpp"
 #include "engine/func_registry.hpp"
@@ -356,11 +356,6 @@ keel::String MFileResolver::bareNameSource(keel::StringRef name) const
 bool MFileResolver::isKnownLeafName(keel::StringRef name) const
 {
     return findExternal(name, &eng_.session->workspaceEnv()) != nullptr;
-}
-
-bool EngineAccess::importTargetExists(Engine &e, const Import &imp)
-{
-    return engineImpl(e).mfiles->importTargetExists(imp);
 }
 
 bool MFileResolver::importTargetExists(const Import &imp) const

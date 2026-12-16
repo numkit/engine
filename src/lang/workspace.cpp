@@ -20,9 +20,15 @@
 #include "lang/lang_internal.hpp"
 #include <numkit/value/error.hpp>
 
+#include "common/glob.hpp"
 #include "engine/callback_builtin.hpp"
-#include "engine/engine_internal.hpp"
+#include "engine/class_system.hpp"
+#include "engine/engine_impl.hpp"
 #include "engine/environment.hpp"
+#include "engine/eval_driver.hpp"
+#include "engine/func_registry.hpp"
+#include "engine/mfile_resolver.hpp"
+#include "engine/session_context.hpp"
 #include <numkit/engine/engine.hpp>
 #include <numkit/engine/plugin_loader.hpp>
 #include <numkit/sys/host_hooks.hpp>
@@ -41,16 +47,17 @@ void rt_clear(keel::ArrayRef<Value> args, keel::usize nargout,
     if (nargout > 0u)
         throw numkit::Error("clear: too many output arguments", 0, 0, "clear", "", "numkit:clear:nargout");
     auto *env = ctx.env;
-    EngineAccess::syncFrameToEnv(coreEngine(ctx), env);
+    auto &eimpl = engineImpl(coreEngine(ctx));
+    eimpl.eval->syncFrameToEnv(env);
     bool insideFunc = coreEngine(ctx).isInsideFunctionCall();
 
     if (args.empty()) {
         env->clearAll();
         if (!insideFunc) {
             coreEngine(ctx).reinstallConstants();
-            EngineAccess::markClearAll(coreEngine(ctx));
+            eimpl.session->markClearAll();
         }
-        EngineAccess::syncEnvRemovalsToFrame(coreEngine(ctx), env);
+        eimpl.eval->syncEnvRemovalsToFrame(env);
         outs[0] = Value();
         return;
     }
@@ -88,10 +95,10 @@ void rt_clear(keel::ArrayRef<Value> args, keel::usize nargout,
             }
         };
         applyTo(env);
-        EngineAccess::syncEnvRemovalsToFrame(coreEngine(ctx), env);
+        eimpl.eval->syncEnvRemovalsToFrame(env);
         if (!insideFunc && env != &coreEngine(ctx).workspaceEnv()) {
             applyTo(&coreEngine(ctx).workspaceEnv());
-            EngineAccess::syncEnvRemovalsToFrame(coreEngine(ctx), &coreEngine(ctx).workspaceEnv());
+            eimpl.eval->syncEnvRemovalsToFrame(&coreEngine(ctx).workspaceEnv());
         }
         outs[0] = Value();
         return;
@@ -101,7 +108,7 @@ void rt_clear(keel::ArrayRef<Value> args, keel::usize nargout,
         if (args.size() == 1) {
             if (gs) gs->clearAll();
             env->clearAll();
-            if (!insideFunc) EngineAccess::markClearAll(coreEngine(ctx));
+            if (!insideFunc) eimpl.session->markClearAll();
         } else {
             for (keel::usize i = 1; i < args.size(); ++i) {
                 if (args[i].isText()) {
@@ -111,7 +118,7 @@ void rt_clear(keel::ArrayRef<Value> args, keel::usize nargout,
                 }
             }
         }
-        EngineAccess::syncEnvRemovalsToFrame(coreEngine(ctx), env);
+        eimpl.eval->syncEnvRemovalsToFrame(env);
         outs[0] = Value();
         return;
     }
@@ -125,33 +132,33 @@ void rt_clear(keel::ArrayRef<Value> args, keel::usize nargout,
         env->clearAll();
         if (!insideFunc) {
             coreEngine(ctx).reinstallConstants();
-            EngineAccess::markClearAll(coreEngine(ctx));
+            eimpl.session->markClearAll();
         }
-        EngineAccess::syncEnvRemovalsToFrame(coreEngine(ctx), env);
+        eimpl.eval->syncEnvRemovalsToFrame(env);
         coreEngine(ctx).collectHandleCycles();
     } else if (first == "all" || first == "classes") {
         if (insideFunc) {
             env->clearAll();
-            EngineAccess::syncEnvRemovalsToFrame(coreEngine(ctx), env);
+            eimpl.eval->syncEnvRemovalsToFrame(env);
             coreEngine(ctx).collectHandleCycles();
         } else {
             env->clearAll();
-            EngineAccess::clearAllPersistent(coreEngine(ctx));
-            EngineAccess::syncEnvRemovalsToFrame(coreEngine(ctx), env);
+            eimpl.funcs->clearAllPersistent();
+            eimpl.eval->syncEnvRemovalsToFrame(env);
             coreEngine(ctx).collectHandleCycles();
-            EngineAccess::clearUserFunctions(coreEngine(ctx));
-            EngineAccess::clearClassDefs(coreEngine(ctx));
-            EngineAccess::reinstallBuiltinSources(coreEngine(ctx));
+            eimpl.funcs->clearUserFunctions();
+            eimpl.classes->clearClassDefs();
+            eimpl.reinstallBuiltinSources();
             coreEngine(ctx).notifyAttachmentsClearAll();
             coreEngine(ctx).reinstallConstants();
-            EngineAccess::markClearAll(coreEngine(ctx));
+            eimpl.session->markClearAll();
         }
     } else if (first == "functions") {
         if (!insideFunc) {
-            EngineAccess::clearAllPersistent(coreEngine(ctx));
+            eimpl.funcs->clearAllPersistent();
             coreEngine(ctx).collectHandleCycles();
-            EngineAccess::clearUserFunctions(coreEngine(ctx));
-            EngineAccess::reinstallBuiltinSources(coreEngine(ctx));
+            eimpl.funcs->clearUserFunctions();
+            eimpl.reinstallBuiltinSources();
         }
     } else {
         for (auto &a : args) {
@@ -169,15 +176,15 @@ void rt_clear(keel::ArrayRef<Value> args, keel::usize nargout,
                 for (const auto &vname : rm) {
                     env->remove(vname);
                     if (!insideFunc)
-                        EngineAccess::clearPersistentForFunc(coreEngine(ctx), vname);
+                        eimpl.funcs->clearPersistentForFunc(vname);
                 }
             } else {
                 env->remove(pat);
                 if (!insideFunc)
-                    EngineAccess::clearPersistentForFunc(coreEngine(ctx), pat);
+                    eimpl.funcs->clearPersistentForFunc(pat);
             }
         }
-        EngineAccess::syncEnvRemovalsToFrame(coreEngine(ctx), env);
+        eimpl.eval->syncEnvRemovalsToFrame(env);
         coreEngine(ctx).collectHandleCycles();
     }
     outs[0] = Value();
@@ -247,7 +254,7 @@ void rt_import(keel::ArrayRef<Value> args, keel::usize nargout,
         if (imp.wildcard) fail("'as' alias is not allowed with wildcard import");
         imp.alias = asString(args[2], 2);
         if (imp.alias.empty()) fail("alias name must be non-empty");
-        if (!EngineAccess::importTargetExists(coreEngine(ctx), imp))
+        if (!engineImpl(coreEngine(ctx)).mfiles->importTargetExists(imp))
             throw Error(keel::format("import: arguments to import must name existing packages, classes, or functions ('{}')", s0),
                         0, 0, "import", "", "numkit:import:notFound");
         ctx.env->pushImport(keel::move(imp));
@@ -259,7 +266,7 @@ void rt_import(keel::ArrayRef<Value> args, keel::usize nargout,
         keel::String spec = asString(args[i], i);
         Import imp;
         parseSpec(spec, imp);
-        if (!EngineAccess::importTargetExists(coreEngine(ctx), imp))
+        if (!engineImpl(coreEngine(ctx)).mfiles->importTargetExists(imp))
             throw Error(keel::format("import: arguments to import must name existing packages, classes, or functions ('{}')", spec),
                         0, 0, "import", "", "numkit:import:notFound");
         ctx.env->pushImport(keel::move(imp));
@@ -320,7 +327,8 @@ void rt_exist(keel::ArrayRef<Value> args, keel::usize,
         throw numkit::Error("exist requires a name argument");
     keel::String varName = args[0].toString();
     auto *env = ctx.env;
-    EngineAccess::syncFrameToEnv(coreEngine(ctx), env);
+    auto &eimpl = engineImpl(coreEngine(ctx));
+    eimpl.eval->syncFrameToEnv(env);
 
     keel::String typeFilter;
     if (args.size() >= 2 && args[1].isText())
@@ -340,7 +348,7 @@ void rt_exist(keel::ArrayRef<Value> args, keel::usize,
         };
         bool found = isBuiltinValueClass(varName) || (ctx.engine->findClass(varName) != nullptr);
         if (!found) {
-            keel::discard(EngineAccess::lookupUserFunction(coreEngine(ctx), varName, env));
+            keel::discard(eimpl.mfiles->lookupUserFunction(varName, env));
             found = (ctx.engine->findClass(varName) != nullptr);
         }
         const keel::f64 c = found ? 8.0 : 0.0;
@@ -419,7 +427,8 @@ void rt_clearvars(keel::ArrayRef<Value> args, keel::usize nargout,
     if (nargout > 0u)
         throw numkit::Error("clearvars: too many output arguments", 0, 0, "clearvars", "", "numkit:clearvars:nargout");
     auto *env = ctx.env;
-    EngineAccess::syncFrameToEnv(coreEngine(ctx), env);
+    auto &eimpl = engineImpl(coreEngine(ctx));
+    eimpl.eval->syncFrameToEnv(env);
 
     keel::Array<keel::String> candidates = env->localNames();
     for (const auto &p : env->persistentNames())
@@ -427,7 +436,7 @@ void rt_clearvars(keel::ArrayRef<Value> args, keel::usize nargout,
 
     if (args.empty()) {
         for (const auto &n : candidates) env->remove(n);
-        EngineAccess::syncEnvRemovalsToFrame(coreEngine(ctx), env);
+        eimpl.eval->syncEnvRemovalsToFrame(env);
         outs[0] = Value();
         return;
     }
@@ -470,7 +479,7 @@ void rt_clearvars(keel::ArrayRef<Value> args, keel::usize nargout,
             if (exceptMode ? !hit : hit) env->remove(n);
         }
     }
-    EngineAccess::syncEnvRemovalsToFrame(coreEngine(ctx), env);
+    eimpl.eval->syncEnvRemovalsToFrame(env);
     outs[0] = Value();
 }
 

@@ -8,7 +8,8 @@
 #include <keel/string.h>
 #include <keel/utf8.h>
 #include <keel/array.h>
-#include "engine/engine_internal.hpp"
+#include "engine/engine_impl.hpp"
+#include "engine/session_context.hpp"
 #include "lang/lang_internal.hpp"
 #include <numkit/value/text_format.hpp>
 #include <numkit/engine/engine.hpp>
@@ -140,7 +141,7 @@ void warning(Engine &engine, keel::ArrayRef<Value> args)
         msg = keel::move(first);
     }
     engine.setLastWarn(msg, id);
-    const auto *ss = EngineAccess::sessionStateMut(engine);
+    const auto *ss = &engineImpl(engine).session->state();
     bool suppressed = ss ? ss->warnAllOff : false;
     if (ss && !id.empty()) {
         if (const bool *st = ss->warnStates.get(id))
@@ -270,7 +271,7 @@ void restoreExceptionStack(const Value &me, CallContext &ctx)
         frames.push_back(keel::move(fr));
     }
     if (!frames.empty())
-        EngineAccess::setLastErrorStack(coreEngine(ctx), keel::move(frames));
+        engineImpl(coreEngine(ctx)).session->setLastErrorStack(keel::move(frames));
 }
 
 void rt_error(keel::ArrayRef<Value> args, keel::usize, keel::MutArrayRef<Value>, CallContext &ctx)
@@ -284,7 +285,7 @@ void rt_warning(keel::ArrayRef<Value> args, keel::usize nargout, keel::MutArrayR
 {
     Engine &eng = coreEngine(ctx);
     auto *mr = eng.allocator();
-    auto *ss = EngineAccess::sessionStateMut(eng);
+    auto *ss = &engineImpl(eng).session->state();
     auto makeStateStruct = [&](keel::StringRef id, bool isOn) {
         Value s = structs::create(mr);
         structs::fieldMut(s, "identifier") = Value::fromString(id, mr);
@@ -425,7 +426,7 @@ void rt_rethrow(keel::ArrayRef<Value> args, keel::usize, keel::MutArrayRef<Value
     restoreExceptionStack(args[0], ctx);
     if (ctx.engine) {
         if (const Value *cf = getExField(args[0], "cause"))
-            EngineAccess::setPendingThrowCause(coreEngine(ctx), *cf);
+            engineImpl(coreEngine(ctx)).session->state().pendingThrowCause = *cf;
     }
     rethrowStruct(args[0]);
 }
@@ -438,7 +439,7 @@ void rt_throw(keel::ArrayRef<Value> args, keel::usize, keel::MutArrayRef<Value>,
     restoreExceptionStack(args[0], ctx);
     if (ctx.engine) {
         if (const Value *cf = getExField(args[0], "cause"))
-            EngineAccess::setPendingThrowCause(coreEngine(ctx), *cf);
+            engineImpl(coreEngine(ctx)).session->state().pendingThrowCause = *cf;
     }
     rethrowStruct(args[0]);
 }

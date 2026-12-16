@@ -23,6 +23,51 @@
 
 namespace numkit {
 
+class Environment;
+struct BytecodeChunk;
+
+struct DebugCallFrame
+{
+    keel::String file;
+    keel::String functionName;
+    keel::u16 line = 0;
+    keel::u16 col = 0;
+
+    const BytecodeChunk *chunk = nullptr;
+    const Value *registers = nullptr;
+    Environment *env = nullptr;
+
+    struct VarEntry
+    {
+        keel::String name;
+        const Value *value;
+    };
+    keel::Array<VarEntry> variables() const;
+
+    DebugCallFrame clone(keel::Allocator *alloc = nullptr) const
+    {
+        DebugCallFrame cp;
+        cp.file = file.clone(alloc);
+        cp.functionName = functionName.clone(alloc);
+        cp.line = line;
+        cp.col = col;
+        cp.chunk = chunk;
+        cp.registers = registers;
+        cp.env = env;
+        return cp;
+    }
+
+    StackFrame toPublicFrame(keel::Allocator *alloc = nullptr) const
+    {
+        StackFrame sf;
+        sf.file = file.clone(alloc);
+        sf.functionName = functionName.clone(alloc);
+        sf.line = line;
+        sf.col = col;
+        return sf;
+    }
+};
+
 // ============================================================
 // DebugContext — read-only view of execution state
 //
@@ -38,9 +83,9 @@ struct DebugContext
     const keel::String *sourceCode = nullptr;
 
     // Call stack: front() = top-level, back() = current frame
-    const keel::Array<StackFrame> *callStack = nullptr;
+    const keel::Array<DebugCallFrame> *callStack = nullptr;
 
-    const StackFrame *currentFrame() const
+    const DebugCallFrame *currentFrame() const
     {
         return (callStack && !callStack->empty()) ? &callStack->back() : nullptr;
     }
@@ -123,7 +168,7 @@ public:
     bool checkLine(keel::u16 line, keel::u16 col, keel::i32 callDepth);
 
     // Call stack management
-    void pushFrame(StackFrame frame);
+    void pushFrame(DebugCallFrame frame);
     void popFrame();
 
     // RAII guard: pushes frame on construction, pops on destruction (even on exception).
@@ -131,7 +176,7 @@ public:
     class FrameGuard
     {
     public:
-        FrameGuard(DebugController &ctl, StackFrame frame)
+        FrameGuard(DebugController &ctl, DebugCallFrame frame)
             : ctl_(&ctl)
         {
             ctl_->pushFrame(keel::move(frame));
@@ -154,9 +199,9 @@ public:
         DebugController *ctl_;
     };
 
-    keel::Array<StackFrame> &callStack() { return callStack_; }
-    const keel::Array<StackFrame> &callStack() const { return callStack_; }
-    StackFrame *currentFrame() { return callStack_.empty() ? nullptr : &callStack_.back(); }
+    keel::Array<DebugCallFrame> &callStack() { return callStack_; }
+    const keel::Array<DebugCallFrame> &callStack() const { return callStack_; }
+    DebugCallFrame *currentFrame() { return callStack_.empty() ? nullptr : &callStack_.back(); }
 
     DebugContext makeContext(keel::u16 line, keel::u16 col) const;
     DebugContext makeContext() const;
@@ -184,7 +229,7 @@ public:
 private:
     DebugObserver *observer_;
     BreakpointManager *bpm_;
-    keel::Array<StackFrame> callStack_;
+    keel::Array<DebugCallFrame> callStack_;
     DebugAction stepAction_ = DebugAction::Continue;
     keel::i32 stepDepth_ = 0;
     keel::u16 lastLine_ = 0;

@@ -272,7 +272,7 @@ void VmImpl::pushCallFrame(const BytecodeChunk &funcChunk, const Value *args, ke
 
     // Push debug frame
     if (auto *ctl = debugCtl()) {
-        StackFrame sf;
+        DebugCallFrame sf;
         sf.file = funcChunk.originKnown
             ? funcChunk.originFile.clone()
             : fib.frames.back().scriptFile.clone();

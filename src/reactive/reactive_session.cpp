@@ -1,13 +1,17 @@
 #include <keel/core.h>
 #include <keel/exception.h>
 #include <keel/format.h>
+#include <keel/hash_set.h>
+#include <keel/ref.h>
 #include <keel/array.h>
 #include <numkit/engine/reactive_session.hpp>
 
 #include "reactive/dependency_graph.hpp"
 #include "engine/engine_impl.hpp"
 #include "engine/eval_driver.hpp"
+#include <numkit/engine/ast.hpp>
 #include <numkit/engine/engine.hpp>
+#include <numkit/engine/engine_attachment.hpp>
 #include <numkit/engine/lexer.hpp>
 #include <numkit/engine/parser.hpp>
 
@@ -21,22 +25,63 @@ namespace {
 constexpr const char *kParamCarrier = "__numkit_reactive_param__";
 }  // namespace
 
-ReactiveSession::ReactiveSession(Engine &engine) : engine_(engine) {}
+struct ReactiveSession::Impl
+{
+    Engine &engine;
+    keel::Arc<const keel::String> src;
+    keel::Array<ASTNodePtr> statements;
+    keel::UniquePtr<DependencyGraph> graph;
+    keel::Array<keel::UniquePtr<EngineAttachmentSnapshot>> checkpoints;
+    keel::UniquePtr<EngineAttachmentSnapshot> preScriptCp;
+    keel::HashSet<keel::usize> dirty;
+    keel::HashSet<keel::String> params;
+    keel::String lastError;
+    keel::u64 generation = 0;
+
+    explicit Impl(Engine &eng) noexcept : engine(eng) {}
+
+    void markDirty(keel::ArrayRef<keel::usize> indices)
+    {
+        for (keel::usize i : indices)
+            if (i < statements.size())
+                dirty.insert(i);
+    }
+
+    Value runStatement(keel::usize index)
+    {
+        ASTNode *stmt = statements[index].get();
+        bool had = stmt->suppressOutput;
+        stmt->suppressOutput = true;
+        struct Restore {
+            ASTNode *n;
+            bool was;
+            ~Restore() { n->suppressOutput = was; }
+        } restore{stmt, had};
+        Value out = engineImpl(engine).eval->evalStatement(stmt, src);
+        if (index < checkpoints.size()) {
+            if (const auto *att = engine.findAttachment("graphics"))
+                checkpoints[index] = att->checkpoint();
+        }
+        return out;
+    }
+};
+
+ReactiveSession::ReactiveSession(Engine &engine) : impl_(keel::make_unique<Impl>(engine)) {}
 
 ReactiveSession::~ReactiveSession() = default;
 
-bool ReactiveSession::hasDirty() const { return !dirty_.empty(); }
-const DependencyGraph &ReactiveSession::graph() const { return *graph_; }
-keel::usize ReactiveSession::statementCount() const { return statements_.size(); }
-const keel::String &ReactiveSession::lastError() const { return lastError_; }
-keel::u64 ReactiveSession::generation() const { return generation_; }
+bool ReactiveSession::hasDirty() const { return !impl_->dirty.empty(); }
+const DependencyGraph &ReactiveSession::graph() const { return *impl_->graph; }
+keel::usize ReactiveSession::statementCount() const { return impl_->statements.size(); }
+const keel::String &ReactiveSession::lastError() const { return impl_->lastError; }
+keel::u64 ReactiveSession::generation() const { return impl_->generation; }
 
 bool ReactiveSession::load(keel::StringRef source)
 {
-    lastError_.clear();
-    dirty_.clear();
-    statements_.clear();
-    src_ = keel::make_arc<const keel::String>(keel::String::from(source));
+    impl_->lastError.clear();
+    impl_->dirty.clear();
+    impl_->statements.clear();
+    impl_->src = keel::make_arc<const keel::String>(keel::String::from(source));
     try {
         Lexer lexer(source);
         Parser parser(lexer.tokenize());
@@ -47,13 +92,13 @@ bool ReactiveSession::load(keel::StringRef source)
         // moving them out beforehand would leave the walker with an
         // empty program and the graph silently dead (the exact bug the
         // first B2 run hit: every dirty set came back empty).
-        graph_ = keel::make_unique<DependencyGraph>(
+        impl_->graph = keel::make_unique<DependencyGraph>(
             computeStatementFacts(program.get()));
-        statements_ = keel::move(program->children);
+        impl_->statements = keel::move(program->children);
         // The program node itself is discarded here; the statement
-        // nodes stay alive in statements_ (moved-out unique_ptrs).
+        // nodes stay alive in statements (moved-out unique_ptrs).
     } catch (const keel::Exception &e) {
-        lastError_ = keel::format("parse: {}", e.what());
+        impl_->lastError = keel::format("parse: {}", e.what());
         return false;
     }
     // Initial FULL pass — per-statement through the SAME seam the
@@ -62,79 +107,79 @@ bool ReactiveSession::load(keel::StringRef source)
     // (promotion parity with whole-source eval). A checkpoint of the
     // figure state is captured after every statement — evalDirty's
     // rollback depends on them.
-    checkpoints_.clear();
-    checkpoints_.resize(statements_.size());
-    preScriptCp_.reset();
-    if (const auto *att = engine_.findAttachment("graphics"))
-        preScriptCp_ = att->checkpoint();
+    impl_->checkpoints.clear();
+    impl_->checkpoints.resize(impl_->statements.size());
+    impl_->preScriptCp.reset();
+    if (const auto *att = impl_->engine.findAttachment("graphics"))
+        impl_->preScriptCp = att->checkpoint();
     try {
-        for (keel::usize i = 0; i < statements_.size(); ++i) {
-            const ASTNode *s = statements_[i].get();
+        for (keel::usize i = 0; i < impl_->statements.size(); ++i) {
+            const ASTNode *s = impl_->statements[i].get();
             if (s && (s->type == NodeType::FUNCTION_DEF
                       || s->type == NodeType::CLASSDEF_DEF))
-                runStatement(i);
+                impl_->runStatement(i);
         }
-        for (keel::usize i = 0; i < statements_.size(); ++i) {
-            const ASTNode *s = statements_[i].get();
+        for (keel::usize i = 0; i < impl_->statements.size(); ++i) {
+            const ASTNode *s = impl_->statements[i].get();
             if (!s || s->type == NodeType::FUNCTION_DEF
                    || s->type == NodeType::CLASSDEF_DEF)
                 continue;
-            runStatement(i);
+            impl_->runStatement(i);
         }
     } catch (const keel::Exception &e) {
-        lastError_ = keel::format("initial run: {}", e.what());
+        impl_->lastError = keel::format("initial run: {}", e.what());
         return false;
     }
-    ++generation_;
+    ++impl_->generation;
     return true;
 }
 
 void ReactiveSession::setParam(keel::StringRef var, Value value)
 {
-    lastError_.clear();
-    engine_.setVariable(kParamCarrier, keel::move(value));
+    impl_->lastError.clear();
+    impl_->engine.setVariable(kParamCarrier, keel::move(value));
     try {
         auto assignStmt = keel::format("{} = {};", var, kParamCarrier);
-        engine_.eval(assignStmt);
+        impl_->engine.eval(assignStmt);
     } catch (const keel::Exception &e) {
-        lastError_.assign(e.what());
+        impl_->lastError.assign(e.what());
         return;
     }
-    if (!params_.contains(var))
-        params_.insert(keel::String::from(var));
-    auto ds = graph_->dirtySetFor(var, params_);
-    markDirty(ds.as_ref());
-    ++generation_;
+    if (!impl_->params.contains(var))
+        impl_->params.insert(keel::String::from(var));
+    auto ds = impl_->graph->dirtySetFor(var, impl_->params);
+    impl_->markDirty(ds.as_ref());
+    ++impl_->generation;
 }
 
 void ReactiveSession::setParamElement(keel::StringRef var, keel::usize r,
                                       keel::usize c, Value value)
 {
-    lastError_.clear();
-    engine_.setVariable(kParamCarrier, keel::move(value));
+    impl_->lastError.clear();
+    impl_->engine.setVariable(kParamCarrier, keel::move(value));
     try {
         auto assignStmt = keel::format("{}{{{},{}}} = {};", var, r, c, kParamCarrier);
-        engine_.eval(assignStmt);
+        impl_->engine.eval(assignStmt);
     } catch (const keel::Exception &e) {
-        lastError_.assign(e.what());
+        impl_->lastError.assign(e.what());
         return;
     }
-    if (!params_.contains(var))
-        params_.insert(keel::String::from(var));
-    auto ds = graph_->dirtySetForElement(var, r, c, params_);
-    markDirty(ds.as_ref());
-    ++generation_;
+    if (!impl_->params.contains(var))
+        impl_->params.insert(keel::String::from(var));
+    auto ds = impl_->graph->dirtySetForElement(var, r, c, impl_->params);
+    impl_->markDirty(ds.as_ref());
+    ++impl_->generation;
 }
 
 keel::usize ReactiveSession::evalDirty()
 {
-    if (dirty_.empty())
+    if (impl_->dirty.empty())
         return 0;
 
     keel::usize ran = 0;
     keel::usize firstDirty = keel::kInvalidIndex;
-    for (keel::usize i = 0; i < statements_.size(); ++i) {
-        if (dirty_.contains(i)) {
+    for (keel::usize i = 0; i < impl_->statements.size(); ++i) {
+        if (impl_->dirty.contains(i)) {
             firstDirty = i;
             break;
         }
@@ -144,66 +189,38 @@ keel::usize ReactiveSession::evalDirty()
     // otherwise APPEND lines on every tick (figure-state equivalence).
     if (firstDirty != keel::kInvalidIndex) {
         if (firstDirty == 0) {
-            if (preScriptCp_) {
-                if (auto *att = engine_.findAttachment("graphics"))
-                    att->restore(*preScriptCp_);
+            if (impl_->preScriptCp) {
+                if (auto *att = impl_->engine.findAttachment("graphics"))
+                    att->restore(*impl_->preScriptCp);
             }
-        } else if (firstDirty - 1 < checkpoints_.size() && checkpoints_[firstDirty - 1]) {
-            if (auto *att = engine_.findAttachment("graphics"))
-                att->restore(*checkpoints_[firstDirty - 1]);
+        } else if (firstDirty - 1 < impl_->checkpoints.size() && impl_->checkpoints[firstDirty - 1]) {
+            if (auto *att = impl_->engine.findAttachment("graphics"))
+                att->restore(*impl_->checkpoints[firstDirty - 1]);
         }
-        for (keel::usize idx = firstDirty; idx < statements_.size(); ++idx) {
-            if (!dirty_.contains(idx))
+        for (keel::usize idx = firstDirty; idx < impl_->statements.size(); ++idx) {
+            if (!impl_->dirty.contains(idx))
                 continue;
-            if (!statements_[idx])
+            if (!impl_->statements[idx])
                 continue;
-            if (statements_[idx]->type == NodeType::FUNCTION_DEF) {
-                dirty_.remove(idx);   // definitions never re-run reactively
+            if (impl_->statements[idx]->type == NodeType::FUNCTION_DEF) {
+                impl_->dirty.remove(idx);   // definitions never re-run reactively
                 continue;
             }
             try {
-                runStatement(idx);
+                impl_->runStatement(idx);
                 ++ran;
-                dirty_.remove(idx);
+                impl_->dirty.remove(idx);
             } catch (const keel::Exception &e) {
                 // Stop on first error; keep the remaining dirty set so a
                 // later evalDirty (after a corrected param) resumes.
-                lastError_.assign(e.what());
+                impl_->lastError.assign(e.what());
                 break;
             }
         }
     }
     if (ran)
-        ++generation_;
+        ++impl_->generation;
     return ran;
-}
-
-Value ReactiveSession::runStatement(keel::usize index)
-{
-    // Suppress display: reactive ticks must stay silent even for
-    // semicolon-less gallery scripts (the equivalence compares VALUES;
-    // stdout noise at 60 FPS would be its own bug).
-    ASTNode *stmt = statements_[index].get();
-    bool had = stmt->suppressOutput;
-    stmt->suppressOutput = true;
-    struct Restore {
-        ASTNode *n;
-        bool was;
-        ~Restore() { n->suppressOutput = was; }
-    } restore{stmt, had};
-    Value out = engineImpl(engine_).eval->evalStatement(stmt, src_);
-    if (index < checkpoints_.size()) {
-        if (const auto *att = engine_.findAttachment("graphics"))
-            checkpoints_[index] = att->checkpoint();
-    }
-    return out;
-}
-
-void ReactiveSession::markDirty(keel::ArrayRef<keel::usize> indices)
-{
-    for (keel::usize i : indices)
-        if (i < statements_.size())
-            dirty_.insert(i);
 }
 
 keel::Array<keel::Array<keel::usize>> ReactiveSession::detectCycles() const
@@ -212,7 +229,7 @@ keel::Array<keel::Array<keel::usize>> ReactiveSession::detectCycles() const
     // (writer i → dependent j with j > i), so multi-node SCCs are
     // structurally impossible — this runs as an invariant guard for
     // future cell-level graphs.
-    const keel::usize n = graph_ ? graph_->size() : 0;
+    const keel::usize n = impl_->graph ? impl_->graph->size() : 0;
     keel::Array<keel::Array<keel::usize>> sccs;
     if (!n)
         return sccs;
@@ -232,7 +249,7 @@ keel::Array<keel::Array<keel::usize>> ReactiveSession::detectCycles() const
                 st.push_back(v);
                 on[v] = 1;
             }
-            const auto &outs = graph_->downstreamOf(v);
+            const auto &outs = impl_->graph->downstreamOf(v);
             if (child < outs.size()) {
                 keel::usize w = outs[child++];
                 if (idx[w] == -1)

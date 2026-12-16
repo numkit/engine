@@ -8,8 +8,9 @@
 #include <keel/string.h>
 #include <numkit/engine/ast.hpp>
 #include <numkit/engine/engine.hpp>
-#include "engine/engine_internal.hpp"
+#include "engine/engine_impl.hpp"
 #include "engine/environment.hpp"
+#include "engine/eval_driver.hpp"
 
 namespace numkit {
 
@@ -200,7 +201,7 @@ Value executeBatchedTopLevelBlock(Engine &eng,
         for (auto &c : block.children) {
             if (!c || c->type == NodeType::FUNCTION_DEF)
                 continue;
-            result = EngineAccess::evalStatement(eng, c.get(), src);
+            result = engineImpl(eng).eval->evalStatement(c.get(), src);
         }
         return result;
     }
@@ -227,7 +228,7 @@ Value executeBatchedTopLevelBlock(Engine &eng,
         if (batchIndices.size() == 1) {
             ASTNode *single = block.children[batchIndices[0]].get();
             batchIndices.clear();
-            result = EngineAccess::evalStatement(eng, single, src);
+            result = engineImpl(eng).eval->evalStatement(single, src);
             seedWorkspaceVars();
             return;
         }
@@ -250,7 +251,7 @@ Value executeBatchedTopLevelBlock(Engine &eng,
             }
         } _restore{block, batchBlock, batchIndices};
 
-        result = EngineAccess::evalStatement(eng, &batchBlock, src);
+        result = engineImpl(eng).eval->evalStatement(&batchBlock, src);
         batchIndices.clear();
         seedWorkspaceVars();
     };
@@ -268,7 +269,7 @@ Value executeBatchedTopLevelBlock(Engine &eng,
                                           stmtWrites, stmtCallableReads, stmtNodes);
         if (!pure) {
             flushBatch();
-            result = EngineAccess::evalStatement(eng, stmt, src);
+            result = engineImpl(eng).eval->evalStatement(stmt, src);
             seedWorkspaceVars();
             continue;
         }

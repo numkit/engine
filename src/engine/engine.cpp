@@ -65,7 +65,7 @@ EngineImpl::EngineImpl(Engine &facadeRef, keel::Allocator *alloc)
         funcs->state().namespaceMode = NamespaceMode::Isolated;
 }
 
-EngineImpl::~EngineImpl()
+void EngineImpl::shutdown() noexcept
 {
     if (session)
         session->closeAllFiles();
@@ -75,7 +75,10 @@ EngineImpl::~EngineImpl()
         funcs->clearAllPersistent();
     if (classes)
         classes->teardownAllHandleStates();
+}
 
+EngineImpl::~EngineImpl()
+{
     vm.reset();
     compiler.reset();
     compileHost.reset();
@@ -144,6 +147,8 @@ Engine::Engine(keel::Allocator *mr)
 
 Engine::~Engine()
 {
+    if (impl_)
+        impl_->shutdown();
     impl_.reset();
 }
 

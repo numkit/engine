@@ -224,7 +224,7 @@ public:
     Value makeOnCleanup(const Value &task);
     void deleteHandleObject(const Value &obj);
     Value isValidHandleObject(const Value &obj) const;
-    bool hasPendingFinalizers() const noexcept { return !state_.finalizerPool.empty(); }
+    bool hasPendingFinalizers() const noexcept { return !state_.inHandleGc && !state_.finalizerPool.empty(); }
     void drainUnreferencedFinalizers();
     keel::usize collectHandleCycles();
     void deleteSingleHandleState(const keel::Arc<ObjectState> &st);

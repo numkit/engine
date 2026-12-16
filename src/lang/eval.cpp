@@ -16,8 +16,9 @@
 #include "lang/lang_internal.hpp"
 
 #include "engine/callback_builtin.hpp"
-#include "engine/engine_internal.hpp"
+#include "engine/engine_impl.hpp"
 #include "engine/environment.hpp"
+#include "engine/func_registry.hpp"
 #include <numkit/engine/engine.hpp>
 #include <numkit/value/value.hpp>
 #include <numkit/value/fn_handle.hpp>
@@ -113,7 +114,7 @@ void builtin_fwdCall(keel::ArrayRef<Value> args, keel::usize,
         const BuiltinClass *ctorCls = ctx.engine->findClass(fname);
         const bool clsHasCtor = (ctorCls && ctorCls->construct);
         auto *eng = static_cast<Engine *>(ctx.engine);
-        if (!done && !clsHasMethodFn && !clsHasCtor && !(eng && EngineAccess::hasUserFunction(*eng, fname))) {
+        if (!done && !clsHasMethodFn && !clsHasCtor && !(eng && engineImpl(*eng).funcs->hasUserFunction(fname))) {
             if (const ExternalFunc *ef = ctx.engine->findExternal(fname, ctx.env)) {
                 rs.resize(bufN);
                 (*ef)(callArgs, n, keel::MutArrayRef<Value>(rs.data(), bufN), ctx);
@@ -501,7 +502,7 @@ void registerEvalFamily(Engine &engine)
     engine.registerFunction("input",               &rt_input);
     engine.registerFunction("evalin",              &rt_evalin);
     engine.registerFunction("feval",               &builtin_feval);
-    EngineAccess::registerCallbackBuiltin(engine, "feval", keel::make_arc<FevalCallbackBuiltin>());
+    engineImpl(engine).funcs->registerCallbackBuiltin("feval", keel::make_arc<FevalCallbackBuiltin>());
     engine.registerFunction("__numkit_fwd_call__", &builtin_fwdCall);
     engine.registerFunction("str2num",             &builtin_str2num);
 }

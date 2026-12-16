@@ -7,7 +7,8 @@
 #include <numkit/engine/engine.hpp>
 #include <numkit/value/argcheck.hpp>
 #include <numkit/value/error.hpp>
-#include "engine/engine_internal.hpp"
+#include "engine/class_system.hpp"
+#include "engine/engine_impl.hpp"
 #include "lang/lang_internal.hpp"
 
 namespace numkit::lang {
@@ -17,8 +18,8 @@ namespace {
 struct BuiltinBypassGuard
 {
     Engine &eng;
-    explicit BuiltinBypassGuard(Engine &e) : eng(e) { EngineAccess::pushBuiltinBypass(eng); }
-    ~BuiltinBypassGuard() { EngineAccess::popBuiltinBypass(eng); }
+    explicit BuiltinBypassGuard(Engine &e) : eng(e) { engineImpl(eng).classes->pushBuiltinBypass(); }
+    ~BuiltinBypassGuard() { engineImpl(eng).classes->popBuiltinBypass(); }
     BuiltinBypassGuard(const BuiltinBypassGuard &) = delete;
     BuiltinBypassGuard &operator=(const BuiltinBypassGuard &) = delete;
 };
@@ -29,7 +30,7 @@ void builtinSubsref(keel::ArrayRef<Value> args, keel::usize nargout,
     argcheck::checkNargin(args.size(), 2u, 2u, "subsref");
     Engine &eng = coreEngine(ctx);
     const keel::usize nout = keel::min<keel::usize>(keel::max<keel::usize>(nargout, 1u), outs.size());
-    auto res = EngineAccess::evalSubsrefChain(eng, args[0], args[1], nout, /*bypassCustom=*/false, ctx.env);
+    auto res = engineImpl(eng).classes->evalSubsrefChain(args[0], args[1], nout, /*bypassCustom=*/false, ctx.env);
     for (keel::usize i = 0; i < res.size() && i < outs.size(); ++i)
         outs[i] = keel::move(res[i]);
 }
@@ -40,7 +41,7 @@ void builtinSubsasgn(keel::ArrayRef<Value> args, keel::usize,
     argcheck::checkNargin(args.size(), 3u, 3u, "subsasgn");
     Engine &eng = coreEngine(ctx);
     if (!outs.empty())
-        outs[0] = EngineAccess::evalSubsasgnChain(eng, args[0], args[1], args[2], /*bypassCustom=*/false, ctx.env);
+        outs[0] = engineImpl(eng).classes->evalSubsasgnChain(args[0], args[1], args[2], /*bypassCustom=*/false, ctx.env);
 }
 
 void builtinNumArgsFromSubscript(keel::ArrayRef<Value> args, keel::usize,
@@ -48,8 +49,8 @@ void builtinNumArgsFromSubscript(keel::ArrayRef<Value> args, keel::usize,
 {
     argcheck::checkNargin(args.size(), 3u, 3u, "numArgumentsFromSubscript");
     Engine &eng = coreEngine(ctx);
-    const keel::usize cnt = EngineAccess::evalNumArgsFromSubscript(
-        eng, args[0], args[1], args[2], /*bypassCustom=*/false, ctx.env);
+    const keel::usize cnt = engineImpl(eng).classes->evalNumArgsFromSubscript(
+        args[0], args[1], args[2], /*bypassCustom=*/false, ctx.env);
     if (!outs.empty())
         outs[0] = Value::scalar(keel::as<keel::f64>(cnt), eng.allocator());
 }

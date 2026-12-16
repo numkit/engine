@@ -12,8 +12,9 @@
 #include <keel/regex.h>
 #include <keel/string.h>
 
-#include "engine/engine_internal.hpp"
+#include "engine/engine_impl.hpp"
 #include "engine/environment.hpp"
+#include "engine/eval_driver.hpp"
 #include "lang/lang_internal.hpp"
 #include <numkit/engine/engine.hpp>
 #include <numkit/sys/host_hooks.hpp>
@@ -261,7 +262,7 @@ void rt_who(keel::ArrayRef<Value> args, keel::usize nargout,
 {
     argcheck::checkNargout(nargout, 1u, "who");
     auto *env = ctx.env;
-    EngineAccess::syncFrameToEnv(coreEngine(ctx), env);
+    engineImpl(coreEngine(ctx)).eval->syncFrameToEnv(env);
 
     if (!args.empty() && args[0].isText() && args[0].toString() == "-file") {
         auto vars = inspectFilteredMatVars(args, "who", "numkit:who:badFile", ctx);
@@ -318,7 +319,7 @@ void rt_whos(keel::ArrayRef<Value> args, keel::usize nargout,
 {
     argcheck::checkNargout(nargout, 1u, "whos");
     auto *env = ctx.env;
-    EngineAccess::syncFrameToEnv(coreEngine(ctx), env);
+    engineImpl(coreEngine(ctx)).eval->syncFrameToEnv(env);
 
     if (!args.empty() && args[0].isText() && args[0].toString() == "-file") {
         auto *mr = ctx.engine->allocator();

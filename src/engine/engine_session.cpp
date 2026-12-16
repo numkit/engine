@@ -1,7 +1,7 @@
 // src/engine/engine_session.cpp
 //
 // SessionContext domain methods (environments, attachments, fusion, JIT, timers,
-// IO, VFS, errors, cancellation) and temporary Wave-E3 EngineAccess bridge.
+// IO, VFS, errors, and cancellation.
 #include <keel/algo.h>
 #include <keel/array.h>
 #include <keel/core.h>
@@ -12,12 +12,12 @@
 #include <keel/string.h>
 #include <keel/time.h>
 
+#include "common/user_function.hpp"
 #include "compiler/compiler.hpp"
 #include "debug/debugger.hpp"
 #include "engine/callback_builtin.hpp"
 #include "engine/code_registry.hpp"
 #include "engine/engine_impl.hpp"
-#include "engine/engine_internal.hpp"
 #include "engine/environment.hpp"
 #include "engine/eval_driver.hpp"
 #include "engine/func_registry.hpp"
@@ -61,6 +61,13 @@ struct PlannedLoopCallbackBuiltin final : CallbackBuiltin
         return cont;
     }
 };
+
+bool hasPathSepOrColon(keel::StringRef p) noexcept
+{
+    return p.find('/') != keel::kInvalidIndex
+        || p.find('\\') != keel::kInvalidIndex
+        || p.find(':') != keel::kInvalidIndex;
+}
 
 } // namespace
 
@@ -605,77 +612,5 @@ void SessionContext::setDebugObserver(keel::Arc<DebugObserver> obs)
     else
         debug_->controller.reset();
 }
-
-// Temporary Wave-E3 EngineAccess bridge (deleted in Wave E4).
-BreakpointManager &EngineAccess::breakpoints(Engine &e) { return engineImpl(e).session->breakpoints(); }
-DebugController *EngineAccess::debugController(Engine &e) noexcept { return engineImpl(e).session->debugController(); }
-void EngineAccess::setDebugObserver(Engine &e, keel::Arc<DebugObserver> obs)
-{
-    engineImpl(e).session->setDebugObserver(keel::move(obs));
-}
-ExecStatus EngineAccess::debugResume(Engine &e, DebugAction action) { return engineImpl(e).eval->debugResume(action); }
-void EngineAccess::abortPausedExecution(Engine &e) noexcept
-{
-    if (engineImpl(e).vm)
-        engineImpl(e).vm->abortPausedExecution();
-}
-bool EngineAccess::stopOnError(const Engine &e) noexcept { return engineImpl(e).session->debugState().stopOnError; }
-void EngineAccess::setStopOnError(Engine &e, bool enabled) noexcept { engineImpl(e).session->debugState().stopOnError = enabled; }
-const keel::Array<DynamicHelpTopic> &EngineAccess::dynamicHelpTopics(const Engine &e) noexcept
-{
-    return engineImpl(e).session->state().dynamicHelpTopics;
-}
-keel::Array<keel::String> EngineAccess::externalFunctionNames(const Engine &e, keel::Allocator *alloc)
-{
-    return engineImpl(e).funcs->externalFunctionNames(alloc);
-}
-keel::Array<keel::String> EngineAccess::userFunctionNames(const Engine &e, keel::Allocator *alloc)
-{
-    return engineImpl(e).funcs->userFunctionNames(alloc);
-}
-bool EngineAccess::hasExternalFunction(const Engine &e, keel::StringRef name) noexcept
-{
-    return engineImpl(e).funcs->hasExternalFunction(name);
-}
-bool EngineAccess::hasUserFunction(const Engine &e, keel::StringRef name) noexcept
-{
-    return engineImpl(e).funcs->hasUserFunction(name);
-}
-void EngineAccess::syncFrameToEnv(Engine &e, Environment *env) { engineImpl(e).eval->syncFrameToEnv(env); }
-void EngineAccess::syncEnvRemovalsToFrame(Engine &e, Environment *env) { engineImpl(e).eval->syncEnvRemovalsToFrame(env); }
-void EngineAccess::markClearAll(Engine &e) { engineImpl(e).session->markClearAll(); }
-void EngineAccess::clearClassDefs(Engine &e) { engineImpl(e).classes->clearClassDefs(); }
-void EngineAccess::clearUserFunctions(Engine &e) { engineImpl(e).funcs->clearUserFunctions(); }
-void EngineAccess::clearAllPersistent(Engine &e) { engineImpl(e).funcs->clearAllPersistent(); }
-void EngineAccess::clearPersistentForFunc(Engine &e, keel::StringRef funcName)
-{
-    engineImpl(e).funcs->clearPersistentForFunc(funcName);
-}
-void EngineAccess::reinstallBuiltinSources(Engine &e) { engineImpl(e).reinstallBuiltinSources(); }
-void EngineAccess::setLastErrorStack(Engine &e, keel::Array<CallStackFrame> stack)
-{
-    engineImpl(e).session->setLastErrorStack(keel::move(stack));
-}
-void EngineAccess::setPendingThrowCause(Engine &e, const Value &cause)
-{
-    engineImpl(e).session->state().pendingThrowCause = cause;
-}
-Value EngineAccess::takePendingThrowCause(Engine &e)
-{
-    auto &ses = engineImpl(e).session->state();
-    Value out = keel::move(ses.pendingThrowCause);
-    ses.pendingThrowCause = Value();
-    return out;
-}
-const UserFunction *EngineAccess::lookupUserFunction(Engine &e, keel::StringRef name, const Environment *env)
-{
-    return engineImpl(e).mfiles->lookupUserFunction(name, env);
-}
-void EngineAccess::registerCallbackBuiltin(Engine &e, keel::StringRef name, keel::Arc<CallbackBuiltin> cb)
-{
-    engineImpl(e).funcs->registerCallbackBuiltin(name, keel::move(cb));
-}
-Compiler *EngineAccess::compilerPtr(Engine &e) noexcept { return engineImpl(e).compiler.get(); }
-const CodeRegistry *EngineAccess::codeRegistryPtr(const Engine &e) noexcept { return engineImpl(e).codeReg.get(); }
 
 } // namespace numkit

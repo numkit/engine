@@ -300,7 +300,7 @@ ExecStatus VmImpl::startExecutionOn(VmFiber &fib, const BytecodeChunk &chunk,
 
     if (auto *ctl = debugCtl()) {
         ctl->reset(initialAction);
-        StackFrame sf;
+        DebugCallFrame sf;
         sf.file = fib.frames.back().scriptFile.clone();
         sf.functionName = chunk.name.clone();
         sf.chunk = &chunk;

@@ -14,8 +14,6 @@
 namespace numkit {
 
 class Engine;
-class Environment;
-struct BytecodeChunk;
 
 enum class DebugAction : keel::u8 {
     Continue,
@@ -34,17 +32,6 @@ struct StackFrame
     keel::u16 line = 0;
     keel::u16 col = 0;
 
-    const BytecodeChunk *chunk = nullptr;
-    const Value *registers = nullptr;
-    Environment *env = nullptr;
-
-    struct VarEntry
-    {
-        keel::String name;
-        const Value *value;
-    };
-    keel::Array<VarEntry> variables() const;
-
     StackFrame clone(keel::Allocator *alloc = nullptr) const
     {
         StackFrame cp;
@@ -52,9 +39,6 @@ struct StackFrame
         cp.functionName = functionName.clone(alloc);
         cp.line = line;
         cp.col = col;
-        cp.chunk = chunk;
-        cp.registers = registers;
-        cp.env = env;
         return cp;
     }
 };
@@ -131,7 +115,6 @@ public:
 
 private:
     struct Impl;
-    Engine &engine_;
     keel::UniquePtr<Impl> impl_;
 };
 
