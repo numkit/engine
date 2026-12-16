@@ -26,7 +26,6 @@
 #include "engine/engine_internal.hpp"
 #include "lang/handlefn_helpers.hpp"
 #include "lang/lang_internal.hpp"
-#include "vm/vm.hpp"
 
 namespace numkit::lang {
 

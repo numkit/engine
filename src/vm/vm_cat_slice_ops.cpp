@@ -456,7 +456,7 @@ bool VM::execCallTransposedTry(const Instruction &I, Value *&R, CallFrame &frame
                         if (!findDynLocalVar(curChunk, frame, R, funcName)) {
                             const keel::u64    curEpoch = engine_.callCacheEpoch();
                             const Environment *scopeForImports = frame.isScriptFrame
-                                ? (inheritedScope_ ? inheritedScope_ : &engine_.workspaceEnv())
+                                ? &frameScriptEnv(frame)
                                 : frame.env.get();
                             const bool hasImports =
                                 scopeForImports && scopeForImports->hasAnyActiveImports();
@@ -471,7 +471,7 @@ bool VM::execCallTransposedTry(const Instruction &I, Value *&R, CallFrame &frame
                                 tc = resolvedFuncs[I.d].userChunk;
                             }
                             if (!tc) {
-                                if (const BytecodeChunk *found = findCompiledFunc(funcName)) {
+                                if (const BytecodeChunk *found = codeReg_.find(funcName)) {
                                     if (I.d >= keel::as<keel::i32>(resolvedFuncs.size()))
                                         resolvedFuncs.resize(I.d + 1);
                                     resolvedFuncs[I.d] = {found, nullptr, curEpoch};
@@ -479,7 +479,7 @@ bool VM::execCallTransposedTry(const Instruction &I, Value *&R, CallFrame &frame
                                 } else if (!engine_.findClass(funcName)) {
                                     if (auto *uf = engine_.lookupUserFunction(
                                             funcName, currentCallEnv())) {
-                                        const BytecodeChunk *mc = findCompiledFunc(uf->name);
+                                        const BytecodeChunk *mc = codeReg_.find(uf->name);
                                         if (!mc)
                                             mc = engine_.ensureClassMethodChunk(*uf);
                                         if (mc && !hasImports && originStable) {

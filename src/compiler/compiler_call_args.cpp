@@ -7,8 +7,9 @@
 #include <keel/array.h>
 #include "compiler/compiler.hpp"
 #include "compiler/compiler_internal.hpp"
+#include "engine/code_registry.hpp"
+#include "engine/environment.hpp"
 #include "engine/stack_guard.hpp"
-#include "vm/vm.hpp"
 #include <numkit/core/engine.hpp>
 #include <numkit/value/error.hpp>
 #include <numkit/value/fn_handle.hpp>
@@ -272,7 +273,7 @@ keel::u16 Compiler::compileAnonFunc(const ASTNode *node)
     }
     funcChunk.fileSubfuncs = fileSubfuncs_;
     funcChunk.isAnonymous = true;
-    compiledFuncs_.put(anonName.clone(), keel::make_arc<BytecodeChunk>(keel::move(funcChunk)));
+    codeReg_.putWorkspace(anonName.clone(), keel::make_arc<BytecodeChunk>(keel::move(funcChunk)));
 
     // Mirror-register the anon-fn into engine.userFuncs_ so that callbacks
     // routed through Engine::callFunctionHandle (engine-side) can find it

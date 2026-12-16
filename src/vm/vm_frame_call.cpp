@@ -247,7 +247,7 @@ void VM::pushCallFrame(const BytecodeChunk &funcChunk, const Value *args, keel::
     if (knownOwner != nullptr && knownOwner->get() == &funcChunk) {
         cf.chunkOwner = *knownOwner;
     } else if (!funcChunk.name.empty()) {
-        cf.chunkOwner = findCompiledFuncArc(funcChunk.name);
+        cf.chunkOwner = codeReg_.findArc(funcChunk.name);
         if (cf.chunkOwner.get() != &funcChunk)
             cf.chunkOwner = {};
     }

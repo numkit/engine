@@ -8,8 +8,8 @@
 #include <numkit/value/vm_fast.hpp>
 #include <numkit/value/text_format.hpp>
 #include <numkit/core/engine.hpp>
+#include "engine/code_registry.hpp"
 #include "engine/stack_guard.hpp"
-#include "vm/vm.hpp"
 #include "compiler/compiler_internal.hpp"
 
 
@@ -38,13 +38,9 @@ keel::u16 Compiler::compileFunctionDef(const ASTNode *node,
     uf.closureEnv = nullptr;
 
     auto funcChunkArc = keel::make_arc<BytecodeChunk>(keel::move(funcChunk));
-    if (scriptDepth_ > 0) {
-        scriptLocalCompiledFuncs_.put(node->strValue.clone(), keel::move(funcChunkArc));
-        engine_.adoptUserFunction(node->strValue, keel::move(uf), /*scriptScope=*/true);
-    } else {
-        compiledFuncs_.put(node->strValue.clone(), keel::move(funcChunkArc));
-        engine_.adoptUserFunction(node->strValue, keel::move(uf), /*scriptScope=*/false);
-    }
+    const bool inScript = codeReg_.inScriptScope();
+    codeReg_.putInCurrentScope(node->strValue.clone(), keel::move(funcChunkArc));
+    engine_.adoptUserFunction(node->strValue, keel::move(uf), /*scriptScope=*/inScript);
     return 0;
 }
 
@@ -112,13 +108,7 @@ void Compiler::registerFunctionAsImpl_(keel::StringRef qualifiedName,
     // embedded builtin .m sources). Force scriptDepth_ == 0 during compilation
     // so neither the function nor any nested functions inside it ever land in
     // scriptLocalCompiledFuncs_ when lazily loaded while a script is running.
-    struct GlobalScopeGuard
-    {
-        keel::i32 &depth;
-        keel::i32 saved;
-        explicit GlobalScopeGuard(keel::i32 &d) : depth(d), saved(d) { depth = 0; }
-        ~GlobalScopeGuard() { depth = saved; }
-    } globalGuard(scriptDepth_);
+    CodeRegistry::GlobalScopeGuard globalGuard(codeReg_);
 
     BytecodeChunk funcChunk;
     if (funcDef->strValue == qualifiedName) {
@@ -145,63 +135,13 @@ void Compiler::registerFunctionAsImpl_(keel::StringRef qualifiedName,
     uf.fileSubfuncs = fileSubfuncs_;
 
     auto funcChunkArc = keel::make_arc<BytecodeChunk>(keel::move(funcChunk));
-    compiledFuncs_.put(keel::String::from(qualifiedName), keel::move(funcChunkArc));
+    codeReg_.putWorkspace(keel::String::from(qualifiedName), keel::move(funcChunkArc));
     engine_.adoptUserFunction(qualifiedName, keel::move(uf), /*scriptScope=*/false);
-}
-
-void Compiler::setChunkOrigin(keel::StringRef qualifiedName,
-                              keel::StringRef fsName, keel::StringRef scriptDir,
-                              keel::StringRef scriptFile)
-{
-    auto stampMap = [&](CompiledFuncMap &tbl) {
-        const keel::String prefix = keel::format("{}>", qualifiedName);
-        for (auto [k, ch] : tbl) {
-            if (ch && (k == qualifiedName
-                || (k.size() > prefix.size() && k.starts_with(prefix)))) {
-                ch->originKnown = true;
-                ch->originFs.assign(fsName);
-                ch->originDir.assign(scriptDir);
-                ch->originFile.assign(scriptFile);
-            }
-        }
-    };
-    stampMap(compiledFuncs_);
-    stampMap(scriptLocalCompiledFuncs_);
-}
-
-void Compiler::eraseCompiledFunc(keel::StringRef name)
-{
-    compiledFuncs_.remove(name);
-    const keel::String prefix = keel::format("{}>", name);
-    keel::Array<keel::String> toRemove;
-    for (auto [k, ch] : compiledFuncs_) {
-        if (k.size() > prefix.size() && k.starts_with(prefix))
-            toRemove.push_back(k.clone());
-    }
-    for (const auto &k : toRemove)
-        compiledFuncs_.remove(k);
-}
-
-void Compiler::eraseCompiledFuncsForClass(keel::StringRef className)
-{
-    // Method chunks are keyed by their fully-qualified name "ClassName>method"
-    // (set in ensureClassMethodCompiled). Erase every such key so a redefined
-    // class recompiles fresh bodies rather than serving the stale cache — the
-    // root of "I rewrote the method but behaviour didn't change". Inherited
-    // methods keep their own "Base>method" keys and are untouched.
-    const keel::String prefix = keel::format("{}>", className);
-    keel::Array<keel::String> toRemove;
-    for (auto [k, ch] : compiledFuncs_) {
-        if (k.size() > prefix.size() && k.starts_with(prefix))
-            toRemove.push_back(k.clone());
-    }
-    for (const auto &k : toRemove)
-        compiledFuncs_.remove(k);
 }
 
 const BytecodeChunk *Compiler::ensureClassMethodCompiled(const UserFunction &uf)
 {
-    if (const BytecodeChunk *existing = findCompiled(uf.name))
+    if (const BytecodeChunk *existing = codeReg_.find(uf.name))
         return existing;
     ASTNode fn(NodeType::FUNCTION_DEF);
     fn.strValue = uf.name.clone();
@@ -226,44 +166,7 @@ const BytecodeChunk *Compiler::ensureClassMethodCompiled(const UserFunction &uf)
     chunk.originFs = uf.sourceFs.clone();
     chunk.originDir = uf.sourceDir.clone();
     chunk.originFile = uf.sourceFile.clone();
-    auto ins = compiledFuncs_.try_insert(uf.name.clone(), keel::make_arc<BytecodeChunk>(keel::move(chunk)));
-    return ins.value ? ins.value->get() : nullptr;
-}
-
-const BytecodeChunk *Compiler::findCompiled(keel::StringRef name) const
-{
-    if (const auto *c = scriptLocalCompiledFuncs_.get(name))
-        return c->get();
-    if (const auto *c = compiledFuncs_.get(name))
-        return c->get();
-    return nullptr;
-}
-
-void Compiler::beginScriptScope()
-{
-    savedScriptLocalCompiledFuncs_.push_back(keel::move(scriptLocalCompiledFuncs_));
-    scriptLocalCompiledFuncs_.clear();
-    ++scriptDepth_;
-}
-
-void Compiler::endScriptScope()
-{
-    if (scriptDepth_ == 0)
-        return;
-    --scriptDepth_;
-    if (savedScriptLocalCompiledFuncs_.empty()) {
-        scriptLocalCompiledFuncs_.clear();
-        return;
-    }
-    scriptLocalCompiledFuncs_ = keel::move(savedScriptLocalCompiledFuncs_.back());
-    savedScriptLocalCompiledFuncs_.pop_back();
-}
-
-void Compiler::promoteScriptLocalsToWorkspace()
-{
-    for (auto [k, ch] : scriptLocalCompiledFuncs_)
-        compiledFuncs_.put(k.clone(), keel::move(ch));
-    scriptLocalCompiledFuncs_.clear();
+    return codeReg_.tryInsertWorkspace(uf.name.clone(), keel::make_arc<BytecodeChunk>(keel::move(chunk)));
 }
 
 keel::String Compiler::disassemble(const BytecodeChunk &chunk)

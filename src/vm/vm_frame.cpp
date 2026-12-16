@@ -20,10 +20,16 @@
 
 namespace numkit {
 
-VM::VM(Engine &engine)
+VM::VM(Engine &engine, const CodeRegistry &codeReg)
     : engine_(engine)
+    , codeReg_(codeReg)
 {
     regStack_.resize(kInitialRegStackSize);
+}
+
+Environment &VM::frameScriptEnv(const CallFrame &f) const
+{
+    return f.scriptScope ? *f.scriptScope : engine_.workspaceEnv();
 }
 
 void VM::ensureRegStackCapacity(keel::usize needed)
@@ -84,6 +90,18 @@ bool VM::hasActiveFrameNamed(keel::StringRef funcName) const
 
 Value VM::execute(const BytecodeChunk &chunk, const Value *args, keel::usize nargs)
 {
+    return executeImpl(chunk, args, nargs, nullptr, nullptr);
+}
+
+Value VM::executeInScope(const BytecodeChunk &chunk, Environment *scope,
+                         keel::HashMap<keel::String, Value> *callerDynVars)
+{
+    return executeImpl(chunk, nullptr, 0, scope, callerDynVars);
+}
+
+Value VM::executeImpl(const BytecodeChunk &chunk, const Value *args, keel::usize nargs,
+                      Environment *scriptScope, keel::HashMap<keel::String, Value> *callerDynVars)
+{
     // Re-entrancy: a builtin invoked during dispatch (e.g. the `run`
     // builtin or any future eval-from-handler) may call back into
     // engine.eval(), which lands here while the outer chunk is mid-
@@ -141,7 +159,8 @@ Value VM::execute(const BytecodeChunk &chunk, const Value *args, keel::usize nar
         ExecuteGuard &operator=(const ExecuteGuard &) = delete;
     } guard(*this, reentrant, keel::move(outerState));
 
-    ExecStatus status = startExecution(chunk, args, nargs);
+    ExecStatus status = startExecutionImpl(chunk, args, nargs, DebugAction::StepInto,
+                                           scriptScope, callerDynVars);
 
     if (status == ExecStatus::Paused) {
         // Legacy API: convert pause to exception. Clean inner frames and
@@ -367,6 +386,13 @@ void VM::restorePausedState(keel::UniquePtr<PausedState> s)
 ExecStatus VM::startExecution(const BytecodeChunk &chunk, const Value *args, keel::usize nargs,
                               DebugAction initialAction)
 {
+    return startExecutionImpl(chunk, args, nargs, initialAction, nullptr, nullptr);
+}
+
+ExecStatus VM::startExecutionImpl(const BytecodeChunk &chunk, const Value *args, keel::usize nargs,
+                                  DebugAction initialAction, Environment *scriptScope,
+                                  keel::HashMap<keel::String, Value> *callerDynVars)
+{
     chunkCallCache_.clear();
     lastCallCacheChunk_ = nullptr;
     lastCallCacheMapSize_ = 0u;
@@ -411,20 +437,15 @@ ExecStatus VM::startExecution(const BytecodeChunk &chunk, const Value *args, kee
     cf.forStackBase = 0;
     cf.tryStackBase = 0;
     cf.isScriptFrame = true;
+    cf.scriptScope = scriptScope;
     cf.originDepth = engine_.scriptOriginDepth();
     if (chunk.originKnown) {
         cf.scriptFile = chunk.originFile.clone();
     } else if (const keel::String *sf = engine_.currentScriptFile()) {
         cf.scriptFile = sf->clone();
     }
-    // Scoped-eval read-side: caller's variable snapshot was attached
-    // via setNextFrameDynVars before this startExecution call. Plug it
-    // in so this top-level frame's ASSERT_DEF fallback resolves bare
-    // identifiers from the caller's scope.
-    if (nextFrameDynVars_) {
-        cf.dynVars = nextFrameDynVars_;
-        nextFrameDynVars_ = nullptr;  // single-shot
-    }
+    if (callerDynVars)
+        cf.dynVars = callerDynVars;
     frames_.push_back(keel::move(cf));
 
     // Debug: push top-level debug frame

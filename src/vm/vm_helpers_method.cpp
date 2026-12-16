@@ -53,7 +53,7 @@ bool VM::execCallNamedMultiSpan(keel::u16 outBase, keel::i32 funcIdx, keel::u16 
         Value *cargsPtr = (totalCargs <= 16u) ? smallCargs : (bigCargs.resize(totalCargs), bigCargs.data());
         for (keel::usize i = 0; i < NF; ++i) cargsPtr[i] = AB[i];
         for (keel::usize i = 0; i < ncaps; ++i) cargsPtr[NF + i] = fn_handle::capture(fh, i);
-        if (keel::Arc<BytecodeChunk> fcArc = findCompiledFuncArc(hName)) {
+        if (keel::Arc<BytecodeChunk> fcArc = codeReg_.findArc(hName)) {
             frame.ip = ip + 1;
             returnBuf_.clear();
             pushCallFrame(*fcArc, cargsPtr, totalCargs, 0, nout, true, outBase, nout,
@@ -74,7 +74,7 @@ bool VM::execCallNamedMultiSpan(keel::u16 outBase, keel::i32 funcIdx, keel::u16 
 
     const keel::u64 curEpoch = engine_.callCacheEpoch();
     const Environment *scopeForImports = frame.isScriptFrame
-        ? (inheritedScope_ ? inheritedScope_ : &engine_.workspaceEnv())
+        ? &frameScriptEnv(frame)
         : frame.env.get();
     const bool hasImports = scopeForImports && scopeForImports->hasAnyActiveImports();
     const bool originStable = chunk.originKnown
@@ -139,7 +139,7 @@ bool VM::execCallNamedMultiSpan(keel::u16 outBase, keel::i32 funcIdx, keel::u16 
         }
     }
 
-    if (keel::Arc<BytecodeChunk> foundArc = findCompiledFuncArc(funcName)) {
+    if (keel::Arc<BytecodeChunk> foundArc = codeReg_.findArc(funcName)) {
         const BytecodeChunk *found = foundArc.get();
         if (funcIdx >= keel::as<keel::i32>(resolvedFuncs.size()))
             resolvedFuncs.resize(funcIdx + 1);
@@ -152,7 +152,7 @@ bool VM::execCallNamedMultiSpan(keel::u16 outBase, keel::i32 funcIdx, keel::u16 
     }
 
     if (auto *uf = engine_.lookupUserFunction(funcName, currentCallEnv())) {
-        keel::Arc<BytecodeChunk> foundArc = findCompiledFuncArc(uf->name);
+        keel::Arc<BytecodeChunk> foundArc = codeReg_.findArc(uf->name);
         const BytecodeChunk *found = foundArc.get();
         if (!found)
             found = engine_.ensureClassMethodChunk(*uf);
@@ -320,8 +320,8 @@ bool VM::dispatchFuncHandle_(const Value &fh, const Value *userArgs, keel::usize
     for (const FuncHandleCacheSlot &slot : fhCache_) {
         if (slot.chunk != nullptr
             && slot.epoch == curEpoch
-            && slot.compiledMap == compiledFuncs_
-            && slot.scriptLocalMap == scriptLocalFuncs_
+            && slot.compiledMap == codeReg_.workspaceMapPtr()
+            && slot.scriptLocalMap == codeReg_.scriptLocalMapPtr()
             && slot.subfuncs == subfuncs
             && slot.name.as_ref() == funcName) {
             return pushChunk(*slot.chunk, slot.ownerArc ? &slot.ownerArc : nullptr);
@@ -332,14 +332,14 @@ bool VM::dispatchFuncHandle_(const Value &fh, const Value *userArgs, keel::usize
         FuncHandleCacheSlot &slot = fhCache_[fhCacheCursor_++ & 3u];
         slot.epoch = curEpoch;
         slot.subfuncs = subfuncs;
-        slot.compiledMap = compiledFuncs_;
-        slot.scriptLocalMap = scriptLocalFuncs_;
+        slot.compiledMap = codeReg_.workspaceMapPtr();
+        slot.scriptLocalMap = codeReg_.scriptLocalMapPtr();
         slot.name = keel::String::from(funcName);
         slot.chunk = fc;
         slot.ownerArc = keel::move(ownerArc);
     };
 
-    if (keel::Arc<BytecodeChunk> foundArc = findCompiledFuncArc(funcName)) {
+    if (keel::Arc<BytecodeChunk> foundArc = codeReg_.findArc(funcName)) {
         const BytecodeChunk *fc = foundArc.get();
         recordFhCache(fc, foundArc);
         return pushChunk(*fc, &foundArc);
@@ -349,12 +349,12 @@ bool VM::dispatchFuncHandle_(const Value &fh, const Value *userArgs, keel::usize
                                                /*includeCompiled=*/true);
     switch (res.kind) {
     case Engine::ResolvedHandle::Kind::CompiledChunk: {
-        keel::Arc<BytecodeChunk> arc = findCompiledFuncArc(res.chunk->name);
+        keel::Arc<BytecodeChunk> arc = codeReg_.findArc(res.chunk->name);
         recordFhCache(res.chunk, arc);
         return pushChunk(*res.chunk, arc ? &arc : nullptr);
     }
     case Engine::ResolvedHandle::Kind::UserFunc: {
-        keel::Arc<BytecodeChunk> foundArc = findCompiledFuncArc(res.userFunc->name);
+        keel::Arc<BytecodeChunk> foundArc = codeReg_.findArc(res.userFunc->name);
         const BytecodeChunk *found = foundArc.get();
         if (!found)
             found = engine_.ensureClassMethodChunk(*res.userFunc);

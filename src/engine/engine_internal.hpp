@@ -253,6 +253,7 @@ struct SessionState
 };
 
 class BreakpointManager;
+class CodeRegistry;
 class DebugController;
 class DebugObserver;
 struct CallbackBuiltin;
@@ -287,6 +288,7 @@ struct EngineAccess
     static const UserFunction *lookupUserFunction(Engine &e, keel::StringRef name, const Environment *env);
     static void registerCallbackBuiltin(Engine &e, keel::StringRef name, keel::Arc<CallbackBuiltin> cb);
     static Compiler *compilerPtr(Engine &e) noexcept;
+    static const CodeRegistry *codeRegistryPtr(const Engine &e) noexcept;
     static void pushPropAccessor(Engine &e, keel::StringRef name) { e.pushPropAccessor(name); }
     static void popPropAccessor(Engine &e) { e.popPropAccessor(); }
     static bool isPropAccessorActive(const Engine &e, keel::StringRef name) { return e.isPropAccessorActive(name); }

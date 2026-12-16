@@ -12,6 +12,7 @@
 #include <keel/array.h>
 
 #include "compiler/compiler.hpp"
+#include "engine/code_registry.hpp"
 #include "engine/engine_internal.hpp"
 #include "engine/environment.hpp"
 #include "vm/vm.hpp"
@@ -48,13 +49,13 @@ bool Engine::isUserCodeHandle(const Value &handle) const
         return false;
     keel::StringRef fn = fn_handle::nameRef(handle);
     if (lookupUserFunctionLocal(fn) != nullptr
-        || (compiler_ && compiler_->findCompiled(fn) != nullptr))
+        || (codeReg_ && codeReg_->find(fn) != nullptr))
         return true;
     const BytecodeChunk *curChunk = vm_ ? vm_->currentFrameView().chunk : nullptr;
     if (curChunk && curChunk->fileSubfuncs) {
         if (const keel::String *q = curChunk->fileSubfuncs->get(fn)) {
             return lookupUserFunctionLocal(*q) != nullptr
-                   || (compiler_ && compiler_->findCompiled(*q) != nullptr);
+                   || (codeReg_ && codeReg_->find(*q) != nullptr);
         }
     }
     return false;
@@ -298,8 +299,8 @@ void Engine::beginScript(const ASTNode *ast, keel::Arc<const keel::String> sourc
 {
     funcReg_->savedScriptLocalUserFuncs.push_back(keel::move(funcReg_->scriptLocalUserFuncs));
     funcReg_->scriptLocalUserFuncs.clear();
-    if (compiler_)
-        compiler_->beginScriptScope();
+    if (codeReg_)
+        codeReg_->beginScriptScope();
     bumpCallCacheEpoch();
     if (!ast)
         return;
@@ -332,8 +333,8 @@ void Engine::beginScript(const ASTNode *ast, keel::Arc<const keel::String> sourc
 
 void Engine::endScript()
 {
-    if (compiler_)
-        compiler_->endScriptScope();
+    if (codeReg_)
+        codeReg_->endScriptScope();
     bumpCallCacheEpoch();
     if (funcReg_->savedScriptLocalUserFuncs.empty()) {
         funcReg_->scriptLocalUserFuncs.clear();
@@ -348,8 +349,8 @@ void Engine::promoteScriptLocalsToWorkspace()
     for (auto [k, v] : funcReg_->scriptLocalUserFuncs)
         funcReg_->userFuncs.put(k.clone(), keel::move(v));
     funcReg_->scriptLocalUserFuncs.clear();
-    if (compiler_)
-        compiler_->promoteScriptLocalsToWorkspace();
+    if (codeReg_)
+        codeReg_->promoteScriptLocalsToWorkspace();
     bumpCallCacheEpoch();
 }
 

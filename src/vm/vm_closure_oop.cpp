@@ -144,8 +144,10 @@ void VM::exportTopLevelVariables()
 
 Environment *VM::currentCallEnv()
 {
-    if (frames_.empty() || frames_.back().isScriptFrame)
-        return inheritedScope_ ? inheritedScope_ : &engine_.workspaceEnv();
+    if (frames_.empty())
+        return &engine_.workspaceEnv();
+    if (frames_.back().isScriptFrame)
+        return &frameScriptEnv(frames_.back());
     auto &frame = frames_.back();
     if (!frame.env) {
         if (!envPool_.empty()) {
@@ -164,7 +166,7 @@ Environment *VM::currentCallEnv()
 Environment *VM::materializeFrameEnv(CallFrame &f, const Value *frameRegs)
 {
     if (f.isScriptFrame)
-        return f.env ? f.env.get() : (inheritedScope_ ? inheritedScope_ : &engine_.workspaceEnv());
+        return f.env ? f.env.get() : &frameScriptEnv(f);
     if (!f.env) {
         if (!envPool_.empty()) {
             f.env = keel::move(envPool_.back());
@@ -342,9 +344,7 @@ void VM::writeToFrameMatchingEnv(Environment *env, keel::StringRef name,
     for (keel::usize fi = frames_.size(); fi-- > 0;) {
         auto &f = frames_[fi];
         Environment *fEnv = f.env ? f.env.get()
-                                  : (f.isScriptFrame
-                                         ? (inheritedScope_ ? inheritedScope_ : &engine_.workspaceEnv())
-                                         : nullptr);
+                                  : (f.isScriptFrame ? &frameScriptEnv(f) : nullptr);
         if (fEnv != env) continue;
         if (f.chunk) {
             for (const auto &entry : f.chunk->varMap) {
@@ -401,7 +401,7 @@ void VM::syncFrameToEnv(Environment *env)
         if (!f.isScriptFrame && f.env.get() == env)
             materializeFrameEnv(f, f.R);
     }
-    if (env == &engine_.workspaceEnv() || env == inheritedScope_)
+    if (env == &engine_.workspaceEnv() || (!frames_.empty() && env == frames_[0].scriptScope))
         flushWorkspaceFrame();
 }
 
@@ -439,9 +439,7 @@ void VM::syncEnvRemovalsToFrame(Environment *env)
     for (keel::usize fi = frames_.size(); fi-- > 0;) {
         auto &f = frames_[fi];
         Environment *fEnv = f.env ? f.env.get()
-                                  : (f.isScriptFrame
-                                         ? (inheritedScope_ ? inheritedScope_ : &engine_.workspaceEnv())
-                                         : nullptr);
+                                  : (f.isScriptFrame ? &frameScriptEnv(f) : nullptr);
         if (fEnv == env)
             syncOne(f, f.R);
     }
@@ -477,7 +475,7 @@ void VM::flushWorkspaceFrame()
                                          /*isTopLevel=*/true);
     };
     if (!frames_.empty() && frames_[0].isScriptFrame) {
-        Environment &ws = inheritedScope_ ? *inheritedScope_ : engine_.workspaceEnv();
+        Environment &ws = frameScriptEnv(frames_[0]);
         flushOne(frames_[0], frames_[0].R, ws);
     }
     for (const PausedState *ps : activePausedStates_) {
@@ -497,9 +495,7 @@ keel::HashMap<keel::String, Value> VM::snapshotFrameVars(Environment *frameEnv)
     for (keel::usize fi = frames_.size(); fi-- > 0;) {
         const auto &f = frames_[fi];
         Environment *fEnv = f.env ? f.env.get()
-                                  : (f.isScriptFrame
-                                         ? (inheritedScope_ ? inheritedScope_ : &engine_.workspaceEnv())
-                                         : nullptr);
+                                  : (f.isScriptFrame ? &frameScriptEnv(f) : nullptr);
         if (fEnv == frameEnv) { match = &f; matchRegs = f.R; break; }
     }
     if (!match) {
@@ -575,7 +571,7 @@ bool VM::pushCallbackFrame(const Value &handle, keel::ArrayRef<Value> args, keel
     if (!uf)
         uf = engine_.lookupUserFunction(fhName, currentCallEnv());
     if (!uf) {
-        if (const BytecodeChunk *fc = findCompiledFunc(fhName)) {
+        if (const BytecodeChunk *fc = codeReg_.find(fhName)) {
             pushCallFrame(*fc, args.data(), args.size(), /*destReg=*/0, nargout,
                           /*isMulti=*/false, 0, 0, keel::StringRef{}, /*isCtor=*/false,
                           /*ctorSeed=*/nullptr, /*allowTieredJit=*/false);

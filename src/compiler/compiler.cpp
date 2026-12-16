@@ -5,21 +5,32 @@
 #include <keel/utf8.h>
 #include <keel/array.h>
 #include "compiler/compiler.hpp"
+#include "engine/environment.hpp"
 #include <numkit/value/error.hpp>
 #include <numkit/core/engine.hpp>
 #include "engine/stack_guard.hpp"
-#include "vm/vm.hpp"
 #include "compiler/compiler_internal.hpp"
 
 
 namespace numkit {
 
-Compiler::Compiler(Engine &engine)
+Compiler::Compiler(Engine &engine, CodeRegistry &codeReg)
     : engine_(engine)
+    , codeReg_(codeReg)
 {}
 
-BytecodeChunk Compiler::compile(const ASTNode *ast, keel::Arc<const keel::String> sourceCode)
+BytecodeChunk Compiler::compile(const ASTNode *ast, keel::Arc<const keel::String> sourceCode,
+                                const CompileContext &ctx)
 {
+    struct CtxGuard
+    {
+        const CompileContext *&slot;
+        const CompileContext *prev;
+        CtxGuard(const CompileContext *&s, const CompileContext *cur) noexcept
+            : slot(s), prev(s) { slot = cur; }
+        ~CtxGuard() noexcept { slot = prev; }
+    } ctxGuard(activeCtx_, &ctx);
+
     chunk_ = BytecodeChunk{};
     chunk_.name.assign("<script>");
     chunk_.sourceCode = keel::move(sourceCode);
@@ -105,13 +116,13 @@ void Compiler::preImportGlobals(const ASTNode *ast)
             continue; // already allocated
 
         Value *existing = nullptr;
-        if (engine_.vm_ && engine_.vm_->inheritedScope_) {
-            if (auto *dv = engine_.vm_->nextFrameDynVars()) {
-                if (Value *v = dv->get(name))
-                    existing = v;
+        if (activeCtx_ && activeCtx_->inheritedScope) {
+            if (activeCtx_->callerDynVars) {
+                if (const Value *v = activeCtx_->callerDynVars->get(name))
+                    existing = const_cast<Value *>(v);
             }
             if (!existing)
-                existing = engine_.vm_->inheritedScope_->get(name);
+                existing = activeCtx_->inheritedScope->get(name);
         } else {
             existing = engine_.getVariable(name);
         }

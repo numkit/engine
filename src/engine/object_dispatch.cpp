@@ -285,8 +285,6 @@ Value Engine::evalConstExpr(const ASTNode *expr)
     bodyBlock->children.push_back(keel::move(assignNode));
     fn.children.push_back(keel::move(bodyBlock));
     BytecodeChunk chunk = compiler_->compileFunction(&fn);
-    vm_->setCompiledFuncs(&compiler_->compiledFuncs(),
-                          &compiler_->scriptLocalCompiledFuncs());
     auto r = vm_->callReentrant(chunk, keel::ArrayRef<Value>{}, 1);
     return r.empty() ? Value::Empty : keel::move(r[0]);
 }

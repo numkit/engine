@@ -9,6 +9,7 @@
 #include <keel/string.h>
 #include "compiler/bytecode.hpp"
 #include "engine/callback_builtin.hpp"
+#include "engine/code_registry.hpp"
 #include "debug/debugger.hpp"
 #include "engine/environment.hpp"
 #include <numkit/core/types.hpp>
@@ -23,10 +24,12 @@ struct UserFunction;
 class VM
 {
 public:
-    explicit VM(Engine &engine);
+    VM(Engine &engine, const CodeRegistry &codeReg);
 
     // Legacy API: runs to completion, throws DebugStopException on pause
     Value execute(const BytecodeChunk &chunk, const Value *args = nullptr, keel::usize nargs = 0);
+    Value executeInScope(const BytecodeChunk &chunk, Environment *scope,
+                         keel::HashMap<keel::String, Value> *callerDynVars);
 
     // Debug-aware API: can return Paused (state preserved for resume)
     // initialAction controls the debugger's step mode at entry:
@@ -62,32 +65,6 @@ public:
     struct PausedState;
     keel::UniquePtr<PausedState> savePausedState();
     void restorePausedState(keel::UniquePtr<PausedState> state);
-
-    using CompiledFuncMap = keel::HashMap<keel::String, keel::Arc<BytecodeChunk>>;
-
-    void setCompiledFuncs(const CompiledFuncMap *funcs) { compiledFuncs_ = funcs; scriptLocalFuncs_ = nullptr; }
-    void setCompiledFuncs(const CompiledFuncMap *funcs, const CompiledFuncMap *scriptLocal) {
-        compiledFuncs_ = funcs;
-        scriptLocalFuncs_ = scriptLocal;
-    }
-
-    keel::Arc<BytecodeChunk> findCompiledFuncArc(keel::StringRef name) const
-    {
-        if (scriptLocalFuncs_)
-            if (const auto *c = scriptLocalFuncs_->get(name)) return *c;
-        if (compiledFuncs_)
-            if (const auto *c = compiledFuncs_->get(name)) return *c;
-        return {};
-    }
-
-    const BytecodeChunk *findCompiledFunc(keel::StringRef name) const
-    {
-        if (scriptLocalFuncs_)
-            if (const auto *c = scriptLocalFuncs_->get(name)) return c->get();
-        if (compiledFuncs_)
-            if (const auto *c = compiledFuncs_->get(name)) return c->get();
-        return nullptr;
-    }
 
     // After execute(), get exported variables for environment sync
     const keel::Array<keel::Pair<keel::String, Value>> &lastVarMap() const { return lastVarMap_; }
@@ -167,7 +144,6 @@ public:
     Environment *callerEnvAtDepth(keel::i32 n);
     void assignInCallerFrame(keel::i32 n, keel::StringRef name, const Value &val);
 
-    Environment *inheritedScope_ = nullptr;
     bool inReentrantEval_ = false;
 
     void setStopOnError(bool b) { stopOnError_ = b; }
@@ -206,20 +182,9 @@ public:
     keel::HashMap<keel::String, Value>
     snapshotFrameVars(Environment *frameEnv);
 
-    void setNextFrameDynVars(keel::HashMap<keel::String, Value> *dv)
-    {
-        nextFrameDynVars_ = dv;
-    }
-    keel::HashMap<keel::String, Value> *nextFrameDynVars() const
-    {
-        return nextFrameDynVars_;
-    }
-
 private:
     Engine &engine_;
-    keel::HashMap<keel::String, Value> *nextFrameDynVars_ = nullptr;
-    const CompiledFuncMap *compiledFuncs_ = nullptr;
-    const CompiledFuncMap *scriptLocalFuncs_ = nullptr;
+    const CodeRegistry &codeReg_;
 
     // Register stack — grows dynamically via ensureRegStackCapacity
     static constexpr keel::usize kInitialRegStackSize = 256 * 50;
@@ -253,6 +218,7 @@ private:
         bool packCsl = false;
 
         keel::HashMap<keel::String, Value> *dynVars = nullptr;
+        Environment *scriptScope = nullptr;
         keel::UniquePtr<Environment> env;
         keel::Array<keel::String> callerArgNames;
         keel::usize originDepth = 0;
@@ -343,8 +309,8 @@ private:
     struct FuncHandleCacheSlot {
         keel::u64 epoch = 0u;
         const keel::HashMap<keel::String, keel::String> *subfuncs = nullptr;
-        const CompiledFuncMap *compiledMap = nullptr;
-        const CompiledFuncMap *scriptLocalMap = nullptr;
+        const CodeRegistry::ChunkMap *compiledMap = nullptr;
+        const CodeRegistry::ChunkMap *scriptLocalMap = nullptr;
         keel::String name;
         const BytecodeChunk *chunk = nullptr;
         keel::Arc<BytecodeChunk> ownerArc;
@@ -377,6 +343,12 @@ private:
     keel::Array<Value> returnBuf_;
 
     // ── Core dispatch loop (non-recursive) ──────────────────
+    ExecStatus startExecutionImpl(const BytecodeChunk &chunk, const Value *args, keel::usize nargs,
+                                    DebugAction initialAction, Environment *scriptScope,
+                                    keel::HashMap<keel::String, Value> *callerDynVars);
+    Environment &frameScriptEnv(const CallFrame &f) const;
+    Value executeImpl(const BytecodeChunk &chunk, const Value *args, keel::usize nargs,
+                      Environment *scriptScope, keel::HashMap<keel::String, Value> *callerDynVars);
     ExecStatus dispatchLoop();
 
     void pushCallFrame(const BytecodeChunk &funcChunk, const Value *args, keel::usize nargs,

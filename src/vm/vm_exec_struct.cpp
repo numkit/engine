@@ -316,7 +316,7 @@ bool VM::execAssertDef(const Instruction &I, Value *&R, CallFrame &frame,
     auto resolved = engine_.resolveCallable(nn, currentCallEnv(),
                                             chunk.fileSubfuncs.get());
     if (resolved.kind == Engine::ResolvedCallable::Kind::UserFunc) {
-        const BytecodeChunk *found = findCompiledFunc(resolved.userFunc->name);
+        const BytecodeChunk *found = codeReg_.find(resolved.userFunc->name);
         if (!found)
             found = engine_.ensureClassMethodChunk(*resolved.userFunc);
         frame.ip = ip + 1;

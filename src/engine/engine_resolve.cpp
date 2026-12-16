@@ -14,6 +14,7 @@
 #include <numkit/core/engine.hpp>
 #include <numkit/core/plugin_loader.hpp>
 #include "compiler/compiler.hpp"
+#include "engine/code_registry.hpp"
 #include "engine/engine_internal.hpp"
 #include "engine/environment.hpp"
 
@@ -485,8 +486,8 @@ Engine::ResolvedHandle Engine::resolveFuncHandle(
                 return {ResolvedHandle::Kind::UserFunc, nullptr, sf, nullptr, nullptr};
         }
     }
-    if (includeCompiled && compiler_) {
-        if (const BytecodeChunk *fc = compiler_->findCompiled(name))
+    if (includeCompiled && codeReg_) {
+        if (const BytecodeChunk *fc = codeReg_->find(name))
             return {ResolvedHandle::Kind::CompiledChunk, fc, nullptr, nullptr, nullptr};
     }
     if (const UserFunction *uf = lookupUserFunctionLocal(name))

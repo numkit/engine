@@ -5,7 +5,6 @@
 #include <keel/array.h>
 #include "compiler/compiler.hpp"
 #include "compiler/compiler_internal.hpp"
-#include "vm/vm.hpp"
 #include <numkit/core/engine.hpp>
 #include <numkit/value/fn_handle.hpp>
 

@@ -8,8 +8,8 @@
 #include <keel/array.h>
 #include "compiler/compiler.hpp"
 #include "compiler/compiler_internal.hpp"
+#include "engine/environment.hpp"
 #include "engine/stack_guard.hpp"
-#include "vm/vm.hpp"
 #include <numkit/core/engine.hpp>
 #include <numkit/value/error.hpp>
 

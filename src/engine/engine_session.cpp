@@ -14,6 +14,7 @@
 #include "compiler/compiler.hpp"
 #include "debug/debugger.hpp"
 #include "engine/callback_builtin.hpp"
+#include "engine/code_registry.hpp"
 #include "engine/engine_internal.hpp"
 #include "engine/environment.hpp"
 #include "vm/vm.hpp"
@@ -228,8 +229,8 @@ void Engine::clearUserFunctions()
 {
     funcReg_->userFuncs.clear();
     clearAllPersistent();
-    if (compiler_)
-        compiler_->clearCompiledFuncs();
+    if (codeReg_)
+        codeReg_->clearWorkspace();
     bumpCallCacheEpoch();
 }
 
@@ -428,5 +429,6 @@ void EngineAccess::registerCallbackBuiltin(Engine &e, keel::StringRef name, keel
     e.registerCallbackBuiltin(name, keel::move(cb));
 }
 Compiler *EngineAccess::compilerPtr(Engine &e) noexcept { return e.compiler_.get(); }
+const CodeRegistry *EngineAccess::codeRegistryPtr(const Engine &e) noexcept { return e.codeReg_.get(); }
 
 } // namespace numkit

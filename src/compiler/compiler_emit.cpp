@@ -9,8 +9,8 @@
 #include <numkit/value/fn_handle.hpp>
 #include <numkit/value/string_ops.hpp>
 #include <numkit/core/engine.hpp>
+#include "engine/environment.hpp"
 #include "engine/stack_guard.hpp"
-#include "vm/vm.hpp"
 #include "compiler/compiler_internal.hpp"
 
 namespace numkit {

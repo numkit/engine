@@ -42,8 +42,6 @@ Value Engine::runOneChunk(const ASTNode *ast, keel::Arc<const keel::String> src)
     vm_->clearLastVarMap();
 
     auto chunk = compiler_->compile(ast, src);
-    vm_->setCompiledFuncs(&compiler_->compiledFuncs(),
-                          &compiler_->scriptLocalCompiledFuncs());
 
     // Register this chunk's OWN `global X` declarations (NOT the inherited
     // globalNames seed — iterating that would resurrect a global cleared
@@ -512,41 +510,29 @@ Value Engine::runAstInScope_(ASTNode *ast, const keel::Arc<const keel::String> &
         if (v.isUnset() || v.isDeleted()) return;
         callerSnapshot.try_insert(n.clone(), v);
     });
-    vm_->setNextFrameDynVars(callerSnapshot.empty() ? nullptr : &callerSnapshot);
+    keel::HashMap<keel::String, Value> *callerDynPtr =
+        callerSnapshot.empty() ? nullptr : &callerSnapshot;
 
-    Environment *prevInherited = vm_->inheritedScope_;
     bool prevClearAll = session_->clearAllCalled;
     struct ScopedEvalGuard {
         Engine *eng;
-        VM *vm;
-        Environment *prevInherited;
         bool prevClearAll;
         ~ScopedEvalGuard() {
-            if (vm) {
-                vm->setNextFrameDynVars(nullptr);
-                vm->inheritedScope_ = prevInherited;
-            }
             eng->session_->clearAllCalled = prevClearAll;
         }
-    } guard{this, vm_.get(), prevInherited, prevClearAll};
+    } guard{this, prevClearAll};
 
-    vm_->inheritedScope_ = scope;
     session_->clearAllCalled = false;
     vm_->clearLastVarMap();
 
-    auto chunk = compiler_->compile(ast, src);
-    vm_->setCompiledFuncs(&compiler_->compiledFuncs(),
-                          &compiler_->scriptLocalCompiledFuncs());
+    CompileContext cctx{scope, callerDynPtr};
+    auto chunk = compiler_->compile(ast, src, cctx);
 
     Value result;
     try {
-        result = vm_->execute(chunk);
-        vm_->setNextFrameDynVars(nullptr);
-        vm_->inheritedScope_ = prevInherited;
+        result = vm_->executeInScope(chunk, scope, callerDynPtr);
         syncVMToScope(scope);
     } catch (...) {
-        vm_->setNextFrameDynVars(nullptr);
-        vm_->inheritedScope_ = prevInherited;
         syncVMToScope(scope);
         throw;
     }

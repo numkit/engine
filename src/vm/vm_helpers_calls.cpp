@@ -190,7 +190,7 @@ keel::Optional<Value> VM::lookupDynamicVar(const BytecodeChunk &chunk, const Cal
             return *dvp;
     }
     if (frame.isScriptFrame) {
-        Environment &scopeEnv = inheritedScope_ ? *inheritedScope_ : engine_.workspaceEnv();
+        Environment &scopeEnv = frameScriptEnv(frame);
         if (const Value *wv = scopeEnv.get(name); wv && !wv->isUnset() && !wv->isDeleted())
             return *wv;
     } else if (frame.env) {
@@ -257,7 +257,7 @@ const Value *VM::findDynLocalVar(const BytecodeChunk &chunk, const CallFrame &fr
     }
     const Value *dynLocal = nullptr;
     if (frame.isScriptFrame) {
-        Environment &scopeEnv = inheritedScope_ ? *inheritedScope_ : engine_.workspaceEnv();
+        Environment &scopeEnv = frameScriptEnv(frame);
         dynLocal = scopeEnv.getLocal(name);
     } else if (frame.env) {
         dynLocal = frame.env->getLocal(name);
@@ -288,7 +288,7 @@ bool VM::execCallNamedSingleSpan(keel::u16 dstReg, keel::i32 funcIdx, keel::u16 
 
     const keel::u64 curEpoch = engine_.callCacheEpoch();
     const Environment *scopeForImports = frame.isScriptFrame
-        ? (inheritedScope_ ? inheritedScope_ : &engine_.workspaceEnv())
+        ? &frameScriptEnv(frame)
         : frame.env.get();
     const bool hasImports = scopeForImports && scopeForImports->hasAnyActiveImports();
     const bool originStable = chunk.originKnown
@@ -355,7 +355,7 @@ bool VM::execCallNamedSingleSpan(keel::u16 dstReg, keel::i32 funcIdx, keel::u16 
         }
     }
 
-    if (keel::Arc<BytecodeChunk> foundArc = findCompiledFuncArc(funcName)) {
+    if (keel::Arc<BytecodeChunk> foundArc = codeReg_.findArc(funcName)) {
         const BytecodeChunk *found = foundArc.get();
         if (funcIdx >= keel::as<keel::i32>(resolvedFuncs.size()))
             resolvedFuncs.resize(funcIdx + 1);
@@ -386,7 +386,7 @@ bool VM::execCallNamedSingleSpan(keel::u16 dstReg, keel::i32 funcIdx, keel::u16 
 
     // M-file lookup beats builtins.
     if (auto *uf = engine_.lookupUserFunction(funcName, currentCallEnv())) {
-        keel::Arc<BytecodeChunk> foundArc = findCompiledFuncArc(uf->name);
+        keel::Arc<BytecodeChunk> foundArc = codeReg_.findArc(uf->name);
         const BytecodeChunk *found = foundArc.get();
         if (!found)
             found = engine_.ensureClassMethodChunk(*uf);

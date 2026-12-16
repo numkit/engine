@@ -17,7 +17,7 @@
 
 #include "engine/callback_builtin.hpp"
 #include "engine/engine_internal.hpp"
-#include "vm/vm.hpp"
+#include "engine/environment.hpp"
 #include <numkit/core/engine.hpp>
 #include <numkit/value/value.hpp>
 #include <numkit/value/fn_handle.hpp>

@@ -18,6 +18,7 @@
 #include <numkit/core/parser.hpp>
 #include <numkit/value/error.hpp>
 #include "compiler/compiler.hpp"
+#include "engine/code_registry.hpp"
 #include "engine/engine_internal.hpp"
 
 namespace numkit {
@@ -206,8 +207,8 @@ void Engine::evictUserFunction_(keel::StringRef name)
         funcReg_->userFuncs.remove(sk);
         clearPersistentForFunc(sk);
     }
-    if (compiler_)
-        compiler_->eraseCompiledFunc(name);
+    if (codeReg_)
+        codeReg_->erase(name);
 }
 
 void Engine::rehashMFiles()

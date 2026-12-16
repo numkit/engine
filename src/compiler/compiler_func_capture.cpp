@@ -8,7 +8,7 @@
 #include <numkit/value/error.hpp>
 #include <numkit/core/engine.hpp>
 #include "engine/stack_guard.hpp"
-#include "vm/vm.hpp"
+#include "engine/code_registry.hpp"
 #include "compiler/compiler_internal.hpp"
 #include "frontend/scope_analysis.hpp"
 
@@ -362,13 +362,9 @@ BytecodeChunk Compiler::compileFunction(const ASTNode *funcDef,
             nuf.numUpvalueCaptures = info.upvalueNames.size();
 
             auto nestedChunkArc = keel::make_arc<BytecodeChunk>(keel::move(nestedChunk));
-            if (scriptDepth_ > 0) {
-                scriptLocalCompiledFuncs_.put(info.compiledName.clone(), keel::move(nestedChunkArc));
-                engine_.adoptUserFunction(info.compiledName, keel::move(nuf), /*scriptScope=*/true);
-            } else {
-                compiledFuncs_.put(info.compiledName.clone(), keel::move(nestedChunkArc));
-                engine_.adoptUserFunction(info.compiledName, keel::move(nuf), /*scriptScope=*/false);
-            }
+            const bool inScript = codeReg_.inScriptScope();
+            codeReg_.putInCurrentScope(info.compiledName.clone(), keel::move(nestedChunkArc));
+            engine_.adoptUserFunction(info.compiledName, keel::move(nuf), /*scriptScope=*/inScript);
         }
     }
 

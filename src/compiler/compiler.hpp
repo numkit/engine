@@ -15,17 +15,26 @@
 namespace numkit {
 
 class Engine;
+class Environment;
+class CodeRegistry;
 struct UserFunction; // defined in types.hpp; used by-reference here
+
+struct CompileContext
+{
+    Environment *inheritedScope = nullptr;
+    const keel::HashMap<keel::String, Value> *callerDynVars = nullptr;
+};
 
 class Compiler
 {
     friend class IndexContextGuard;
 
 public:
-    explicit Compiler(Engine &engine);
+    Compiler(Engine &engine, CodeRegistry &codeReg);
 
     BytecodeChunk compile(const ASTNode *ast,
-                          keel::Arc<const keel::String> sourceCode = nullptr);
+                          keel::Arc<const keel::String> sourceCode = nullptr,
+                          const CompileContext &ctx = {});
 
     // Compile a function definition into a BytecodeChunk
     BytecodeChunk compileFunction(const ASTNode *funcDef,
@@ -58,67 +67,13 @@ public:
                              keel::Arc<keel::HashMap<keel::String, keel::String>> fileSubfuncs = nullptr,
                              keel::Arc<const keel::String> sourceCode = nullptr);
 
-    // Stamp m-file provenance onto an already-registered chunk. The
-    // engine's m-file resolver compiles first and learns the concrete
-    // file from its search loop only afterwards.
-    void setChunkOrigin(keel::StringRef qualifiedName,
-                        keel::StringRef fsName, keel::StringRef scriptDir,
-                        keel::StringRef scriptFile);
-
     // Compile a classdef method / constructor body (reconstructed from its
-    // UserFunction) into the GLOBAL compiled-function table under `uf.name`
+    // UserFunction) into CodeRegistry under `uf.name`
     // ("Class>member"), returning the chunk. Idempotent. Unlike
     // registerFunctionAs this never lands in the script-local bucket —
     // classdef bodies persist with the class across evals. Lets the VM run
     // classdef method bodies as native frames.
     const BytecodeChunk *ensureClassMethodCompiled(const UserFunction &uf);
-
-    // Workspace-scope compiled functions. Populated by `function` at
-    using CompiledFuncMap = keel::HashMap<keel::String, keel::Arc<BytecodeChunk>>;
-
-    // the REPL or by anonymous-function allocation. Cleared by
-    // `clear all` / `clear functions` (see Engine::clearUserFunctions).
-    const CompiledFuncMap &compiledFuncs() const
-    {
-        return compiledFuncs_;
-    }
-    void clearCompiledFuncs() { compiledFuncs_.clear(); }
-    // Drop a single compiled chunk by name (used by rehash to invalidate just
-    // the reloaded m-file, not every compiled function), plus any nested chunks.
-    void eraseCompiledFunc(keel::StringRef name);
-    // Drop every compiled classdef-method chunk for `className` — keys of the
-    // form "ClassName>method" — so redefining the class recompiles its bodies
-    // from scratch instead of reusing stale cached chunks.
-    void eraseCompiledFuncsForClass(keel::StringRef className);
-
-    // Script-scope compiled functions. Populated by beginScriptScope
-    // via compileFunctionDef routing. NEVER cleared by
-    // clearCompiledFuncs — that's the whole point of keeping this
-    // bucket separate. Its lifetime is bounded by beginScriptScope /
-    // endScriptScope pairs.
-    const CompiledFuncMap &scriptLocalCompiledFuncs() const
-    {
-        return scriptLocalCompiledFuncs_;
-    }
-
-    // Unified lookup used by dispatch sites outside the compiler —
-    // tries script-scope first, then workspace-scope. Returns
-    // nullptr if unknown.
-    const BytecodeChunk *findCompiled(keel::StringRef name) const;
-
-    // Enter/leave a script-lexical scope. While inside, compiled
-    // FUNCTION_DEFs land in scriptLocalCompiledFuncs_ rather than
-    // the workspace map. Nestable — each pair push/pop an isolated
-    // bucket, so a recursive eval's inner script can't leak into
-    // the outer one.
-    void beginScriptScope();
-    void endScriptScope();
-    bool inScriptScope() const { return scriptDepth_ > 0; }
-
-    // Peer of Engine::promoteScriptLocalsToWorkspace: copy the
-    // script-scope compiled chunks into the workspace bucket so
-    // their VM dispatches keep resolving after the scope ends.
-    void promoteScriptLocalsToWorkspace();
 
     // Debug: dump bytecode
     static keel::String disassemble(const BytecodeChunk &chunk);
@@ -153,6 +108,8 @@ private:
     };
 
     Engine &engine_;
+    CodeRegistry &codeReg_;
+    const CompileContext *activeCtx_ = nullptr;
 
     // Current chunk being compiled
     BytecodeChunk chunk_;
@@ -248,17 +205,6 @@ private:
 
     // Current source location (updated before compiling each node)
     SourceLoc currentLoc_{};
-
-    // Compiled function table (persists across compile() calls) —
-    // workspace-scope (cleared by `clear all`/`clear functions`).
-    // Values are heap-allocated Arcs so HashMap rehashes never invalidate
-    // live CallFrame::chunk pointers or chunkCallCache_ keys on the VM stack.
-    CompiledFuncMap compiledFuncs_;
-
-    // Script-lexical compiled functions.
-    CompiledFuncMap scriptLocalCompiledFuncs_;
-    keel::Array<CompiledFuncMap> savedScriptLocalCompiledFuncs_;
-    keel::i32 scriptDepth_ = 0;
 
     keel::u16 varRegWrite(keel::StringRef name);
     keel::u16 varRegRead(keel::StringRef name);

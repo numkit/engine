@@ -14,6 +14,7 @@
 #include <numkit/value/error.hpp>
 #include <numkit/value/object.hpp>
 #include "compiler/compiler.hpp"
+#include "engine/code_registry.hpp"
 #include "engine/engine_internal.hpp"
 
 namespace numkit {
@@ -136,8 +137,8 @@ void Engine::unregisterClassDef(keel::StringRef name)
     }
     // Drop compiled method chunks ("Name>method") so rewritten bodies recompile
     // instead of serving the stale cache.
-    if (compiler_)
-        compiler_->eraseCompiledFuncsForClass(name);
+    if (codeReg_)
+        codeReg_->eraseForClass(name);
     clearPersistentForFunc(name);
     // Source AST kept for derived-class re-merge — drop it too (the cascade in
     // reregisterDerivedClasses holds its own Arc across this erase).

@@ -17,6 +17,7 @@
 #include <numkit/core/parser.hpp>
 #include <numkit/value/error.hpp>
 #include "compiler/compiler.hpp"
+#include "engine/code_registry.hpp"
 #include "engine/engine_internal.hpp"
 #include "engine/environment.hpp"
 
@@ -377,8 +378,8 @@ const UserFunction *Engine::resolveMFile_(keel::StringRef name)
             }
         }
         funcReg_->userFuncs.put(keel::String::from(name), keel::make_arc<UserFunction>(keel::move(func)));
-        if (compiler_)
-            compiler_->setChunkOrigin(name, rpFsName, scriptDir, rpPath);
+        if (codeReg_)
+            codeReg_->stampOrigin(name, rpFsName, scriptDir, rpPath);
 
         // Cache stat metadata for mtime-based invalidation.
         MFileCacheEntry e;
@@ -416,8 +417,8 @@ const UserFunction *Engine::resolveMFile_(keel::StringRef name)
             lf.sourceFile   = keel::String::from(rpPath);
             lf.fileSubfuncs = fileSubfuncs;
             funcReg_->userFuncs.put(subKey.clone(), keel::make_arc<UserFunction>(keel::move(lf)));
-            if (compiler_)
-                compiler_->setChunkOrigin(subKey, rpFsName, scriptDir, rpPath);
+            if (codeReg_)
+                codeReg_->stampOrigin(subKey, rpFsName, scriptDir, rpPath);
         }
 
         return lookupUserFunctionLocal(name);

@@ -7,8 +7,8 @@
 #include <keel/array.h>
 #include "compiler/compiler.hpp"
 #include "compiler/compiler_internal.hpp"
+#include "engine/environment.hpp"
 #include "engine/stack_guard.hpp"
-#include "vm/vm.hpp"
 #include <numkit/core/engine.hpp>
 #include <numkit/value/error.hpp>
 
@@ -302,11 +302,11 @@ keel::u16 Compiler::compileCall(const ASTNode *node)
     // Also check workspaceEnv (or scoped eval caller vars) for variables from previous eval() calls
     if (!isKnownVar && isTopLevel_ && !engine_.isReservedName(name)) {
         Value *existing = nullptr;
-        if (engine_.vm_ && engine_.vm_->inheritedScope_) {
-            if (auto *dv = engine_.vm_->nextFrameDynVars())
-                existing = dv->get(name);
+        if (activeCtx_ && activeCtx_->inheritedScope) {
+            if (activeCtx_->callerDynVars)
+                existing = const_cast<Value *>(activeCtx_->callerDynVars->get(name));
             if (!existing)
-                existing = engine_.vm_->inheritedScope_->get(name);
+                existing = activeCtx_->inheritedScope->get(name);
         } else {
             existing = engine_.getVariable(name);
         }

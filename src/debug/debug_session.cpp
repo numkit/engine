@@ -357,8 +357,6 @@ ExecStatus DebugSession::start(keel::StringRef code)
 
         auto *compiler = EngineAccess::compilerPtr(engine_);
         *impl_->chunk = compiler->compile(impl_->ast.get(), src);
-        engine_.vm_->setCompiledFuncs(&compiler->compiledFuncs(),
-                                      &compiler->scriptLocalCompiledFuncs());
 
         const bool stopErr = impl_->stopOnError || EngineAccess::stopOnError(engine_);
         engine_.vm_->setStopOnError(stopErr);

@@ -31,6 +31,7 @@ namespace numkit {
 class Environment;
 class EngineAttachment;
 class PluginLoader;
+class CodeRegistry;
 class Compiler;
 class VM;
 struct CallbackBuiltin;
@@ -408,8 +409,8 @@ private:
     void captureScriptOrigin(UserFunction &uf) const;
     void markClearAll();
     void resetClearAllFlag();
-    keel::u64 callCacheEpoch() const noexcept { return callCacheEpoch_; }
-    void bumpCallCacheEpoch() noexcept { ++callCacheEpoch_; }
+    keel::u64 callCacheEpoch() const noexcept;
+    void bumpCallCacheEpoch() noexcept;
     bool inScriptScope() const;
 
     void adoptBuiltinMSource_(keel::StringRef src);
@@ -464,8 +465,8 @@ private:
     keel::UniquePtr<DebugRuntimeState> debug_;
     FsContext fsCtx_;
     sys::RngContext rng_;
-    keel::u64 callCacheEpoch_ = 1;
     keel::Atomic<keel::i32> anonNameCounter_{0};
+    keel::UniquePtr<CodeRegistry> codeReg_;
     keel::UniquePtr<Compiler> compiler_;
     keel::UniquePtr<VM> vm_;
     keel::i32 maxRecursionDepth_ = 500;

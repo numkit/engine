@@ -20,6 +20,7 @@
 
 #include "compiler/compiler.hpp"
 #include "debug/debugger.hpp"
+#include "engine/code_registry.hpp"
 #include "engine/engine_internal.hpp"
 #include "engine/environment.hpp"
 #include "vm/vm.hpp"
@@ -54,10 +55,9 @@ Engine::Engine(keel::Allocator *mr)
     globalsEnv_ = keel::make_arc<Environment>();
     constantsEnv_ = keel::make_unique<Environment>(nullptr, globalsEnv_.get());
     workspaceEnv_ = keel::make_unique<Environment>(constantsEnv_.get(), globalsEnv_.get());
-    compiler_ = keel::make_unique<Compiler>(*this);
-    vm_ = keel::make_unique<VM>(*this);
-    vm_->setCompiledFuncs(&compiler_->compiledFuncs(),
-                          &compiler_->scriptLocalCompiledFuncs());
+    codeReg_ = keel::make_unique<CodeRegistry>();
+    compiler_ = keel::make_unique<Compiler>(*this, *codeReg_);
+    vm_ = keel::make_unique<VM>(*this, *codeReg_);
     pluginLoader_ = keel::make_unique<PluginLoader>(*this);
 
     reinstallConstants();
@@ -84,6 +84,7 @@ Engine::~Engine()
 
     vm_.reset();
     compiler_.reset();
+    codeReg_.reset();
     debug_.reset();
     workspaceEnv_.reset();
     constantsEnv_.reset();
@@ -221,6 +222,17 @@ void Engine::putScriptLocalUserFunction(keel::String key, keel::Arc<UserFunction
 bool Engine::inScriptScope() const
 {
     return !funcReg_->savedScriptLocalUserFuncs.empty();
+}
+
+keel::u64 Engine::callCacheEpoch() const noexcept
+{
+    return codeReg_ ? codeReg_->epoch() : 1u;
+}
+
+void Engine::bumpCallCacheEpoch() noexcept
+{
+    if (codeReg_)
+        codeReg_->bumpEpoch();
 }
 
 const keel::Arc<keel::HashMap<keel::String, Value>> &Engine::persistentBucketPtr(keel::StringRef funcName)
