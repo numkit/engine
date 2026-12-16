@@ -9,9 +9,9 @@
 #include <keel/string.h>
 #include "compiler/bytecode.hpp"
 #include "engine/callback_builtin.hpp"
-#include "engine/code_registry.hpp"
 #include "debug/debugger.hpp"
 #include "engine/environment.hpp"
+#include "vm/vm_host.hpp"
 #include <numkit/core/types.hpp>
 #include <numkit/value/error.hpp>
 #include <numkit/value/value.hpp>
@@ -183,8 +183,7 @@ public:
     snapshotFrameVars(Environment *frameEnv);
 
 private:
-    Engine &engine_;
-    const CodeRegistry &codeReg_;
+    VmHost host_;
 
     // Register stack — grows dynamically via ensureRegStackCapacity
     static constexpr keel::usize kInitialRegStackSize = 256 * 50;

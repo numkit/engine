@@ -21,15 +21,14 @@
 namespace numkit {
 
 VM::VM(Engine &engine, const CodeRegistry &codeReg)
-    : engine_(engine)
-    , codeReg_(codeReg)
+    : host_(engine, codeReg)
 {
     regStack_.resize(kInitialRegStackSize);
 }
 
 Environment &VM::frameScriptEnv(const CallFrame &f) const
 {
-    return f.scriptScope ? *f.scriptScope : engine_.workspaceEnv();
+    return f.scriptScope ? *f.scriptScope : host_.workspaceEnv();
 }
 
 void VM::ensureRegStackCapacity(keel::usize needed)
@@ -132,7 +131,7 @@ Value VM::executeImpl(const BytecodeChunk &chunk, const Value *args, keel::usize
             if (!vm.frames_.empty()) {
                 if (exportVars)
                     vm.exportTopLevelVariables();
-                vm.engine_.truncateScriptOrigins(vm.frames_.front().originDepth);
+                vm.host_.truncateScriptOrigins(vm.frames_.front().originDepth);
             }
             vm.frames_.clear();
             vm.forStack_.clear();
@@ -181,7 +180,7 @@ keel::Array<Value> VM::callReentrant(const BytecodeChunk &chunk, keel::ArrayRef<
     const keel::usize nUpvals = chunk.upvalueParamRegs.size();
     const bool va = !chunk.paramNames.empty() && chunk.paramNames.back() == "varargin";
     const keel::usize reqOuts = keel::max<keel::usize>(nargout, 1u);
-    if (!chunk.isAnonymous && engine_.hasTieredJitHook() && debugCtl() == nullptr
+    if (!chunk.isAnonymous && host_.hasTieredJitHook() && debugCtl() == nullptr
         && chunk.sourceCode && !chunk.sourceCode->empty()
         && ownerClass.empty() && !isCtor && ctorSeed == nullptr
         && !va && nUpvals == 0u && args.size() == keel::as<keel::usize>(chunk.numParams)
@@ -191,11 +190,11 @@ keel::Array<Value> VM::callReentrant(const BytecodeChunk &chunk, keel::ArrayRef<
         && (reqOuts <= 1u || chunk.returnNames.size() >= reqOuts)) {
         keel::Array<Value> jitOuts;
         jitOuts.resize(reqOuts);
-        const bool jitHit = engine_.tieredJitFastHook()
-            ? engine_.tieredJitFastHook()(engine_, chunk.name, chunk.sourceCode->as_ref(),
+        const bool jitHit = host_.tieredJitFastHook()
+            ? host_.tieredJitFastHook()(host_.engineForCallback(), chunk.name, chunk.sourceCode->as_ref(),
                                           chunk.sourceFingerprint(), args, nargout,
                                           keel::MutArrayRef<Value>(jitOuts.data(), reqOuts))
-            : engine_.tieredJitHook()(engine_, chunk.name, chunk.sourceCode->as_ref(),
+            : host_.tieredJitHook()(host_.engineForCallback(), chunk.name, chunk.sourceCode->as_ref(),
                                       args, nargout,
                                       keel::MutArrayRef<Value>(jitOuts.data(), reqOuts));
         if (jitHit) {
@@ -242,7 +241,7 @@ keel::Array<Value> VM::callReentrant(const BytecodeChunk &chunk, keel::ArrayRef<
             // Clean up any abandoned inner frames (exception / interrupt /
             // debug-stop unwind) so scriptOriginStack_ and frames_ never leak.
             if (!vm.frames_.empty()) {
-                vm.engine_.truncateScriptOrigins(vm.frames_.front().originDepth);
+                vm.host_.truncateScriptOrigins(vm.frames_.front().originDepth);
                 vm.frames_.clear();
                 vm.forStack_.clear();
                 vm.tryStack_.clear();
@@ -294,7 +293,7 @@ keel::UniquePtr<VM::PausedState> VM::savePausedState()
     for (keel::usize fi = 0; fi < frames_.size(); ++fi) {
         const auto &f = frames_[fi];
         if (!f.chunk) continue;
-        exportChunkGlobalsAndPersistents(engine_, *engine_.globalsEnv_, *f.chunk, f.R, f.nregs,
+        exportChunkGlobalsAndPersistents(host_, host_.globalsEnv(), *f.chunk, f.R, f.nregs,
                                          f.isScriptFrame);
     }
     auto s = keel::make_unique<PausedState>();
@@ -336,7 +335,7 @@ void VM::restorePausedState(keel::UniquePtr<PausedState> s)
     // their origin pushes before the outer's frames (whose pushes are still
     // on the stack) become current again.
     if (!frames_.empty())
-        engine_.truncateScriptOrigins(frames_.front().originDepth);
+        host_.truncateScriptOrigins(frames_.front().originDepth);
     inReentrantEval_ = s->wasReentrantEval;
     frames_ = keel::move(s->frames);
     forStack_ = keel::move(s->forStack);
@@ -361,7 +360,7 @@ void VM::restorePausedState(keel::UniquePtr<PausedState> s)
         auto &f = frames_[fi];
         f.R = &regStack_[f.regBase];
         if (f.chunk) {
-            importChunkGlobalsAndPersistents(engine_, *engine_.globalsEnv_, *f.chunk, f.R, f.nregs,
+            importChunkGlobalsAndPersistents(host_, host_.globalsEnv(), *f.chunk, f.R, f.nregs,
                                              f.isScriptFrame, /*seedMissing=*/false);
         }
     }
@@ -398,7 +397,7 @@ ExecStatus VM::startExecutionImpl(const BytecodeChunk &chunk, const Value *args,
     lastCallCacheMapSize_ = 0u;
     lastCallCacheVec_ = nullptr;
     if (!frames_.empty()) {
-        engine_.truncateScriptOrigins(frames_.front().originDepth);
+        host_.truncateScriptOrigins(frames_.front().originDepth);
     }
     frames_.clear();
     forStack_.clear();
@@ -438,10 +437,10 @@ ExecStatus VM::startExecutionImpl(const BytecodeChunk &chunk, const Value *args,
     cf.tryStackBase = 0;
     cf.isScriptFrame = true;
     cf.scriptScope = scriptScope;
-    cf.originDepth = engine_.scriptOriginDepth();
+    cf.originDepth = host_.scriptOriginDepth();
     if (chunk.originKnown) {
         cf.scriptFile = chunk.originFile.clone();
-    } else if (const keel::String *sf = engine_.currentScriptFile()) {
+    } else if (const keel::String *sf = host_.currentScriptFile()) {
         cf.scriptFile = sf->clone();
     }
     if (callerDynVars)
@@ -475,7 +474,7 @@ ExecStatus VM::resumeExecution()
         keel::UniquePtr<Error> ep = keel::move(pausedError_);
         pausedError_ = nullptr;
         if (!frames_.empty())
-            engine_.truncateScriptOrigins(frames_.front().originDepth);
+            host_.truncateScriptOrigins(frames_.front().originDepth);
         frames_.clear();
         forStack_.clear();
         tryStack_.clear();
@@ -499,7 +498,7 @@ ExecStatus VM::resumeExecution()
 
 DebugController *VM::debugCtl()
 {
-    return engine_.debug_ ? engine_.debug_->controller.get() : nullptr;
+    return host_.debugController();
 }
 
 } // namespace numkit

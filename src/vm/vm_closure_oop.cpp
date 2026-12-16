@@ -8,14 +8,13 @@
 #include <keel/smart_ptr.h>
 #include <keel/string.h>
 #include <numkit/core/engine.hpp>
-#include "engine/engine_internal.hpp"
 #include "vm/vm.hpp"
 #include "vm/vm_internal.hpp"
 #include <numkit/value/fn_handle.hpp>
 
 namespace numkit {
 
-void exportChunkGlobalsAndPersistents(Engine &engine, Environment &globalsEnv,
+void exportChunkGlobalsAndPersistents(VmHost &host, Environment &globalsEnv,
                                       const BytecodeChunk &chunk, const Value *R,
                                       keel::u32 nregs, bool isTopLevel)
 {
@@ -37,7 +36,7 @@ void exportChunkGlobalsAndPersistents(Engine &engine, Environment &globalsEnv,
         }
     }
     if (!isTopLevel && !chunk.persistentNames.empty()) {
-        auto &bucket = EngineAccess::persistentBucket(engine, chunk.name);
+        auto &bucket = host.persistentBucket( chunk.name);
         for (const auto &pname : chunk.persistentNames) {
             for (const auto &[vname, reg] : chunk.varMap) {
                 if (vname == pname && reg < nregs) {
@@ -53,7 +52,7 @@ void exportChunkGlobalsAndPersistents(Engine &engine, Environment &globalsEnv,
     }
 }
 
-void importChunkGlobalsAndPersistents(Engine &engine, Environment &globalsEnv,
+void importChunkGlobalsAndPersistents(VmHost &host, Environment &globalsEnv,
                                       const BytecodeChunk &chunk, Value *R,
                                       keel::u32 nregs, bool isTopLevel, bool seedMissing)
 {
@@ -71,7 +70,7 @@ void importChunkGlobalsAndPersistents(Engine &engine, Environment &globalsEnv,
         }
     }
     if (!isTopLevel && !chunk.persistentNames.empty()) {
-        auto &bucket = EngineAccess::persistentBucket(engine, chunk.name);
+        auto &bucket = host.persistentBucket( chunk.name);
         for (const auto &pname : chunk.persistentNames) {
             for (const auto &[vname, reg] : chunk.varMap) {
                 if (vname == pname && reg < nregs) {
@@ -134,7 +133,7 @@ void VM::exportTopLevelVariables()
         return;
     if (topFrame.isScriptFrame)
         rebuildLocalVarMap(lastVarMap_, *topFrame.chunk, topFrame.R, topFrame.nregs);
-    exportChunkGlobalsAndPersistents(engine_, *engine_.globalsEnv_, *topFrame.chunk, topFrame.R,
+    exportChunkGlobalsAndPersistents(host_, host_.globalsEnv(), *topFrame.chunk, topFrame.R,
                                      topFrame.nregs, topFrame.isScriptFrame);
 }
 
@@ -145,7 +144,7 @@ void VM::exportTopLevelVariables()
 Environment *VM::currentCallEnv()
 {
     if (frames_.empty())
-        return &engine_.workspaceEnv();
+        return &host_.workspaceEnv();
     if (frames_.back().isScriptFrame)
         return &frameScriptEnv(frames_.back());
     auto &frame = frames_.back();
@@ -153,11 +152,11 @@ Environment *VM::currentCallEnv()
         if (!envPool_.empty()) {
             frame.env = keel::move(envPool_.back());
             envPool_.pop_back();
-            frame.env->reset(&engine_.constantsEnv(), engine_.globalsEnv_.get());
+            frame.env->reset(&host_.constantsEnv(), &host_.globalsEnv());
         } else {
             frame.env = keel::make_unique<Environment>(
-                &engine_.constantsEnv(),
-                engine_.globalsEnv_.get());
+                &host_.constantsEnv(),
+                &host_.globalsEnv());
         }
     }
     return frame.env.get();
@@ -171,23 +170,23 @@ Environment *VM::materializeFrameEnv(CallFrame &f, const Value *frameRegs)
         if (!envPool_.empty()) {
             f.env = keel::move(envPool_.back());
             envPool_.pop_back();
-            f.env->reset(&engine_.constantsEnv(), engine_.globalsEnv_.get());
+            f.env->reset(&host_.constantsEnv(), &host_.globalsEnv());
         } else {
             f.env = keel::make_unique<Environment>(
-                &engine_.constantsEnv(),
-                engine_.globalsEnv_.get());
+                &host_.constantsEnv(),
+                &host_.globalsEnv());
         }
     }
     if (f.chunk && frameRegs) {
         if (!f.chunk->persistentNames.empty()) {
-            f.env->bindPersistentBucket(engine_.persistentBucketPtr(f.chunk->name));
+            f.env->bindPersistentBucket(host_.persistentBucketPtr(f.chunk->name));
             for (const auto &pname : f.chunk->persistentNames)
                 f.env->declarePersistent(pname);
         }
         for (const auto &gname : f.chunk->globalNames)
             f.env->declareGlobal(gname);
 
-        exportChunkGlobalsAndPersistents(engine_, *engine_.globalsEnv_, *f.chunk, frameRegs,
+        exportChunkGlobalsAndPersistents(host_, host_.globalsEnv(), *f.chunk, frameRegs,
                                          f.nregs, /*isTopLevel=*/false);
 
         keel::HashSet<keel::StringRef> gset;
@@ -199,7 +198,7 @@ Environment *VM::materializeFrameEnv(CallFrame &f, const Value *frameRegs)
         for (const auto &[vn, reg] : f.chunk->varMap) {
             if (gset.contains(vn.as_ref()) || pset.contains(vn.as_ref()))
                 continue;
-            if (!whoVisible(engine_, vn, *f.chunk) && vn != "nargin" && vn != "nargout")
+            if (!whoVisible(host_, vn, *f.chunk) && vn != "nargin" && vn != "nargout")
                 continue;
             Value v = readChunkVar(*f.chunk, frameRegs, f.nregs, vn, reg);
             if (!v.isUnset() && !v.isDeleted())
@@ -282,8 +281,8 @@ Environment *VM::callerEnvAtDepth(keel::i32 n)
             ++seen;
         }
     }
-    syncScriptFramesAbove(&engine_.workspaceEnv(), 0u, frames_.size(), frames_.data(), frames_.size(), nullptr);
-    return &engine_.workspaceEnv();
+    syncScriptFramesAbove(&host_.workspaceEnv(), 0u, frames_.size(), frames_.data(), frames_.size(), nullptr);
+    return &host_.workspaceEnv();
 }
 
 void VM::assignInCallerFrame(keel::i32 n, keel::StringRef name, const Value &val)
@@ -334,7 +333,7 @@ void VM::assignInCallerFrame(keel::i32 n, keel::StringRef name, const Value &val
         }
     }
     // Walked off user-function frames (e.g. n == 0 in a top-level script): write to base frame(s)
-    writeToFrameMatchingEnv(&engine_.workspaceEnv(), name, val);
+    writeToFrameMatchingEnv(&host_.workspaceEnv(), name, val);
 }
 
 void VM::writeToFrameMatchingEnv(Environment *env, keel::StringRef name,
@@ -363,7 +362,7 @@ void VM::writeToFrameMatchingEnv(Environment *env, keel::StringRef name,
         for (keel::usize fi = ps->frames.size(); fi-- > 0;) {
             auto &f = ps->frames[fi];
             Environment *fEnv = f.env ? f.env.get()
-                                      : (f.isScriptFrame ? &engine_.workspaceEnv() : nullptr);
+                                      : (f.isScriptFrame ? &host_.workspaceEnv() : nullptr);
             if (fEnv != env) continue;
             if (f.chunk && f.regBase + f.nregs <= ps->regSnapshot.size()) {
                 Value *psR = &ps->regSnapshot[f.regBase];
@@ -401,7 +400,7 @@ void VM::syncFrameToEnv(Environment *env)
         if (!f.isScriptFrame && f.env.get() == env)
             materializeFrameEnv(f, f.R);
     }
-    if (env == &engine_.workspaceEnv() || (!frames_.empty() && env == frames_[0].scriptScope))
+    if (env == &host_.workspaceEnv() || (!frames_.empty() && env == frames_[0].scriptScope))
         flushWorkspaceFrame();
 }
 
@@ -412,7 +411,7 @@ void VM::syncEnvRemovalsToFrame(Environment *env)
         if (!f.chunk || !regs) return;
         for (const auto &[vn, reg] : f.chunk->varMap) {
             if (reg >= f.nregs) continue;
-            if (engine_.isReservedName(vn) && !f.chunk->assignedVars.contains(vn))
+            if (host_.isReservedName(vn) && !f.chunk->assignedVars.contains(vn))
                 continue;
             if (vn == "nargin" || vn == "nargout")
                 continue;
@@ -449,7 +448,7 @@ void VM::syncEnvRemovalsToFrame(Environment *env)
         for (keel::usize fi = ps->frames.size(); fi-- > 0;) {
             auto &f = ps->frames[fi];
             Environment *fEnv = f.env ? f.env.get()
-                                      : (f.isScriptFrame ? &engine_.workspaceEnv() : nullptr);
+                                      : (f.isScriptFrame ? &host_.workspaceEnv() : nullptr);
             if (fEnv == env && f.regBase + f.nregs <= ps->regSnapshot.size())
                 syncOne(f, &ps->regSnapshot[f.regBase]);
         }
@@ -462,7 +461,7 @@ void VM::flushWorkspaceFrame()
         if (!f.chunk || !regs || f.env) return;
         for (const auto &entry : f.chunk->varMap) {
             if (entry.reg < f.nregs) {
-                if (!whoVisible(engine_, entry.name, *f.chunk))
+                if (!whoVisible(host_, entry.name, *f.chunk))
                     continue;
                 Value v = readChunkVar(*f.chunk, regs, f.nregs, entry.name, entry.reg);
                 if (!v.isUnset() && !v.isDeleted())
@@ -471,7 +470,7 @@ void VM::flushWorkspaceFrame()
                     ws.remove(entry.name);
             }
         }
-        exportChunkGlobalsAndPersistents(engine_, *engine_.globalsEnv_, *f.chunk, regs, f.nregs,
+        exportChunkGlobalsAndPersistents(host_, host_.globalsEnv(), *f.chunk, regs, f.nregs,
                                          /*isTopLevel=*/true);
     };
     if (!frames_.empty() && frames_[0].isScriptFrame) {
@@ -482,7 +481,7 @@ void VM::flushWorkspaceFrame()
         if (!ps || ps->frames.empty() || !ps->frames[0].isScriptFrame) continue;
         const auto &f0 = ps->frames[0];
         if (f0.regBase + f0.nregs <= ps->regSnapshot.size())
-            flushOne(f0, &ps->regSnapshot[f0.regBase], engine_.workspaceEnv());
+            flushOne(f0, &ps->regSnapshot[f0.regBase], host_.workspaceEnv());
     }
 }
 
@@ -505,7 +504,7 @@ keel::HashMap<keel::String, Value> VM::snapshotFrameVars(Environment *frameEnv)
             for (keel::usize fi = ps->frames.size(); fi-- > 0;) {
                 const auto &f = ps->frames[fi];
                 Environment *fEnv = f.env ? f.env.get()
-                                          : (f.isScriptFrame ? &engine_.workspaceEnv() : nullptr);
+                                          : (f.isScriptFrame ? &host_.workspaceEnv() : nullptr);
                 if (fEnv == frameEnv && f.regBase + f.nregs <= ps->regSnapshot.size()) {
                     match = &f;
                     matchRegs = &ps->regSnapshot[f.regBase];
@@ -564,14 +563,14 @@ bool VM::pushCallbackFrame(const Value &handle, keel::ArrayRef<Value> args, keel
     const UserFunction *uf = nullptr;
     if (!frames_.empty() && frames_.back().chunk && frames_.back().chunk->fileSubfuncs) {
         if (const keel::String *q = frames_.back().chunk->fileSubfuncs->get(fhName))
-            uf = engine_.lookupUserFunctionLocal(*q);
+            uf = host_.lookupUserFunctionLocal(*q);
     }
     if (!uf)
-        uf = engine_.lookupUserFunctionLocal(fhName);
+        uf = host_.lookupUserFunctionLocal(fhName);
     if (!uf)
-        uf = engine_.lookupUserFunction(fhName, currentCallEnv());
+        uf = host_.lookupUserFunction(fhName, currentCallEnv());
     if (!uf) {
-        if (const BytecodeChunk *fc = codeReg_.find(fhName)) {
+        if (const BytecodeChunk *fc = host_.code().find(fhName)) {
             pushCallFrame(*fc, args.data(), args.size(), /*destReg=*/0, nargout,
                           /*isMulti=*/false, 0, 0, keel::StringRef{}, /*isCtor=*/false,
                           /*ctorSeed=*/nullptr, /*allowTieredJit=*/false);
@@ -580,7 +579,7 @@ bool VM::pushCallbackFrame(const Value &handle, keel::ArrayRef<Value> args, keel
         }
         return false; // not user code — caller must use the synchronous path
     }
-    const BytecodeChunk *cc = engine_.ensureClassMethodChunk(*uf);
+    const BytecodeChunk *cc = host_.ensureClassMethodChunk(*uf);
     if (!cc)
         return false;
     pushCallFrame(*cc, args.data(), args.size(), /*destReg=*/0, nargout,

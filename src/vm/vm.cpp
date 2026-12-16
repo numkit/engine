@@ -85,29 +85,29 @@ enter_frame:
                 } else {
                     R[I.a] = cv;
                 }
-                if (wasHandle && engine_.hasPendingFinalizers()) {
+                if (wasHandle && host_.hasPendingFinalizers()) {
                     frames_.back().ip = ip + 1;
-                    engine_.drainUnreferencedFinalizers();
+                    host_.drainUnreferencedFinalizers();
                     goto enter_frame;
                 }
                 break;
             }
             case OpCode::LOAD_EMPTY: {
                 const bool wasHandle = R[I.a].isObject() && objects::isHandle(R[I.a]);
-                R[I.a] = (I.b != 0) ? Value() : Value::matrix(0, 0, ValueType::DOUBLE, engine_.mr_);
-                if (wasHandle && engine_.hasPendingFinalizers()) {
+                R[I.a] = (I.b != 0) ? Value() : Value::matrix(0, 0, ValueType::DOUBLE, host_.allocator());
+                if (wasHandle && host_.hasPendingFinalizers()) {
                     frames_.back().ip = ip + 1;
-                    engine_.drainUnreferencedFinalizers();
+                    host_.drainUnreferencedFinalizers();
                     goto enter_frame;
                 }
                 break;
             }
             case OpCode::LOAD_STRING: {
                 const bool wasHandle = R[I.a].isObject() && objects::isHandle(R[I.a]);
-                R[I.a] = Value::fromString(chunk.strings[I.d], engine_.mr_);
-                if (wasHandle && engine_.hasPendingFinalizers()) {
+                R[I.a] = Value::fromString(chunk.strings[I.d], host_.allocator());
+                if (wasHandle && host_.hasPendingFinalizers()) {
                     frames_.back().ip = ip + 1;
-                    engine_.drainUnreferencedFinalizers();
+                    host_.drainUnreferencedFinalizers();
                     goto enter_frame;
                 }
                 break;
@@ -124,9 +124,9 @@ enter_frame:
                 } else {
                     R[I.a] = R[I.b];
                 }
-                if (wasHandle && engine_.hasPendingFinalizers()) {
+                if (wasHandle && host_.hasPendingFinalizers()) {
                     frames_.back().ip = ip + 1;
-                    engine_.drainUnreferencedFinalizers();
+                    host_.drainUnreferencedFinalizers();
                     goto enter_frame;
                 }
                 break;
@@ -150,7 +150,7 @@ enter_frame:
                 R[I.a] = cells::collapseCsl(keel::move(R[I.b]));
                 break;
             case OpCode::COLON_ALL:
-                R[I.a] = Value::fromString(":", engine_.mr_);
+                R[I.a] = Value::fromString(":", host_.allocator());
                 break;
             case OpCode::LOAD_END:
                 execLoadEnd(I, R);
@@ -160,7 +160,7 @@ enter_frame:
             case OpCode::ADD:
                 if (isArithScalar(R[I.b]) && isArithScalar(R[I.c])) {
                     vm::setScalarFast(R[I.a], asScalar(R[I.b]) + asScalar(R[I.c]));
-                } else if (!tryInPlaceBinaryOp(R[I.a], OpCode::ADD, R[I.b], R[I.c], engine_.mr_)) {
+                } else if (!tryInPlaceBinaryOp(R[I.a], OpCode::ADD, R[I.b], R[I.c], host_.allocator())) {
                     { if (tryBinaryOpFrame(I.a, I.op, I.b, I.c, frame, ip)) goto enter_frame;
                           R[I.a] = binarySlowPath(I.op, R[I.b], R[I.c]); }
                 }
@@ -168,7 +168,7 @@ enter_frame:
             case OpCode::SUB:
                 if (isArithScalar(R[I.b]) && isArithScalar(R[I.c])) {
                     vm::setScalarFast(R[I.a], asScalar(R[I.b]) - asScalar(R[I.c]));
-                } else if (!tryInPlaceBinaryOp(R[I.a], OpCode::SUB, R[I.b], R[I.c], engine_.mr_)) {
+                } else if (!tryInPlaceBinaryOp(R[I.a], OpCode::SUB, R[I.b], R[I.c], host_.allocator())) {
                     { if (tryBinaryOpFrame(I.a, I.op, I.b, I.c, frame, ip)) goto enter_frame;
                           R[I.a] = binarySlowPath(I.op, R[I.b], R[I.c]); }
                 }
@@ -180,7 +180,7 @@ enter_frame:
                 }
                 if (isArithScalar(R[I.b]) && isArithScalar(R[I.c])) {
                     vm::setScalarFast(R[I.a], asScalar(R[I.b]) * asScalar(R[I.c]));
-                } else if (!tryInPlaceBinaryOp(R[I.a], OpCode::MUL, R[I.b], R[I.c], engine_.mr_)) {
+                } else if (!tryInPlaceBinaryOp(R[I.a], OpCode::MUL, R[I.b], R[I.c], host_.allocator())) {
                     { if (tryBinaryOpFrame(I.a, I.op, I.b, I.c, frame, ip)) goto enter_frame;
                           R[I.a] = binarySlowPath(I.op, R[I.b], R[I.c]); }
                 }
@@ -188,7 +188,7 @@ enter_frame:
             case OpCode::EMUL:
                 if (isArithScalar(R[I.b]) && isArithScalar(R[I.c])) {
                     vm::setScalarFast(R[I.a], asScalar(R[I.b]) * asScalar(R[I.c]));
-                } else if (!tryInPlaceBinaryOp(R[I.a], OpCode::EMUL, R[I.b], R[I.c], engine_.mr_)) {
+                } else if (!tryInPlaceBinaryOp(R[I.a], OpCode::EMUL, R[I.b], R[I.c], host_.allocator())) {
                     { if (tryBinaryOpFrame(I.a, I.op, I.b, I.c, frame, ip)) goto enter_frame;
                           R[I.a] = binarySlowPath(I.op, R[I.b], R[I.c]); }
                 }
@@ -196,7 +196,7 @@ enter_frame:
             case OpCode::RDIV:
                 if (isArithScalar(R[I.b]) && isArithScalar(R[I.c])) {
                     vm::setScalarFast(R[I.a], asScalar(R[I.b]) / asScalar(R[I.c]));
-                } else if (!tryInPlaceBinaryOp(R[I.a], OpCode::RDIV, R[I.b], R[I.c], engine_.mr_)) {
+                } else if (!tryInPlaceBinaryOp(R[I.a], OpCode::RDIV, R[I.b], R[I.c], host_.allocator())) {
                     { if (tryBinaryOpFrame(I.a, I.op, I.b, I.c, frame, ip)) goto enter_frame;
                           R[I.a] = binarySlowPath(I.op, R[I.b], R[I.c]); }
                 }
@@ -204,7 +204,7 @@ enter_frame:
             case OpCode::ERDIV:
                 if (isArithScalar(R[I.b]) && isArithScalar(R[I.c])) {
                     vm::setScalarFast(R[I.a], asScalar(R[I.b]) / asScalar(R[I.c]));
-                } else if (!tryInPlaceBinaryOp(R[I.a], OpCode::ERDIV, R[I.b], R[I.c], engine_.mr_)) {
+                } else if (!tryInPlaceBinaryOp(R[I.a], OpCode::ERDIV, R[I.b], R[I.c], host_.allocator())) {
                     { if (tryBinaryOpFrame(I.a, I.op, I.b, I.c, frame, ip)) goto enter_frame;
                           R[I.a] = binarySlowPath(I.op, R[I.b], R[I.c]); }
                 }
@@ -261,7 +261,7 @@ enter_frame:
                 if (I.d == 0 && isArithScalar(R[I.b]) && isArithScalar(R[I.c]) && isArithScalar(R[I.e])) {
                     keel::f64 prod = asScalar(R[I.c]) * asScalar(R[I.e]);
                     vm::setScalarFast(R[I.a], isAdd ? (asScalar(R[I.b]) + prod) : (asScalar(R[I.b]) - prod));
-                } else if (I.d == 0 && tryVectorMulAddSub(R[I.a], isAdd, false, R[I.b], R[I.c], R[I.e], engine_.mr_)) {
+                } else if (I.d == 0 && tryVectorMulAddSub(R[I.a], isAdd, false, R[I.b], R[I.c], R[I.e], host_.allocator())) {
                     // Handled by vector MulAdd fast path
                 } else {
                     execMulAddSubSlow(I, R);
@@ -274,7 +274,7 @@ enter_frame:
                 if (isArithScalar(R[I.b]) && isArithScalar(R[I.c]) && isArithScalar(R[I.e])) {
                     keel::f64 prod = asScalar(R[I.c]) * asScalar(R[I.e]);
                     vm::setScalarFast(R[I.a], isAdd ? (asScalar(R[I.b]) + prod) : (asScalar(R[I.b]) - prod));
-                } else if (!tryVectorMulAddSub(R[I.a], isAdd, true, R[I.b], R[I.c], R[I.e], engine_.mr_)) {
+                } else if (!tryVectorMulAddSub(R[I.a], isAdd, true, R[I.b], R[I.c], R[I.e], host_.allocator())) {
                     Value prod = binarySlowPath(OpCode::EMUL, R[I.c], R[I.e]);
                     R[I.a] = binarySlowPath(isAdd ? OpCode::ADD : OpCode::SUB, R[I.b], prod);
                 }
@@ -405,14 +405,14 @@ enter_frame:
             // ── Control flow ─────────────────────────────────────
             case OpCode::JMP:
                 if (I.d < 0)
-                    engine_.checkCancelled();
+                    host_.checkCancelled();
                 ip += I.d;
                 continue;
             case OpCode::JMP_TRUE:
                 if (vm::isLogicalScalar(R[I.a])) {
                     if (vm::isLogicalTrue(R[I.a])) {
                         if (I.d < 0)
-                            engine_.checkCancelled();
+                            host_.checkCancelled();
                         ip += I.d;
                         continue;
                     }
@@ -424,7 +424,7 @@ enter_frame:
                 }
                 if (R[I.a].toBool()) {
                     if (I.d < 0)
-                        engine_.checkCancelled();
+                        host_.checkCancelled();
                     ip += I.d;
                     continue;
                 }
@@ -433,7 +433,7 @@ enter_frame:
                 if (vm::isLogicalScalar(R[I.a])) {
                     if (vm::isLogicalFalse(R[I.a])) {
                         if (I.d < 0)
-                            engine_.checkCancelled();
+                            host_.checkCancelled();
                         ip += I.d;
                         continue;
                     }
@@ -442,13 +442,13 @@ enter_frame:
                 if (R[I.a].isEmpty() && !R[I.a].isUnset()
                     && (R[I.a].isNumeric() || R[I.a].isLogical() || R[I.a].isChar())) {
                     if (I.d < 0)
-                        engine_.checkCancelled();
+                        host_.checkCancelled();
                     ip += I.d;
                     continue;
                 }
                 if (!R[I.a].toBool()) {
                     if (I.d < 0)
-                        engine_.checkCancelled();
+                        host_.checkCancelled();
                     ip += I.d;
                     continue;
                 }
@@ -471,7 +471,7 @@ enter_frame:
                 auto &fs = forStack_.back();
                 fs.index++;
                 if (fs.index < fs.count) {
-                    engine_.checkCancelled();
+                    host_.checkCancelled();
                     forSetVar(R[I.a], fs);
                     ip += I.d;
                     continue;

@@ -22,8 +22,8 @@ void VM::pushCallFrame(const BytecodeChunk &funcChunk, const Value *args, keel::
                        bool packCsl,
                        const keel::Arc<BytecodeChunk> *knownOwner)
 {
-    engine_.checkCancelled();
-    const keel::i32 maxRec = engine_.maxRecursionDepth();
+    host_.checkCancelled();
+    const keel::i32 maxRec = host_.maxRecursionDepth();
     if (callDepth() >= maxRec)
         throw numkit::Error(
             keel::format("Maximum recursion depth ({}) exceeded", maxRec).c_str(),
@@ -58,7 +58,7 @@ void VM::pushCallFrame(const BytecodeChunk &funcChunk, const Value *args, keel::
 
     // Tiered Native JIT fast-path: intercept pure user functions & file-private
     // subfunctions when a TieredJitHook is attached and no debugger is active.
-    if (allowTieredJit && !funcChunk.isAnonymous && engine_.hasTieredJitHook()
+    if (allowTieredJit && !funcChunk.isAnonymous && host_.hasTieredJitHook()
         && !frames_.empty() && debugCtl() == nullptr
         && funcChunk.sourceCode && !funcChunk.sourceCode->empty()
         && ownerClass.empty() && !isCtor && ctorSeed == nullptr
@@ -72,13 +72,13 @@ void VM::pushCallFrame(const BytecodeChunk &funcChunk, const Value *args, keel::
         keel::Array<Value> bigOuts;
         Value *outsPtr = (reqOuts <= 8) ? smallOuts : (bigOuts.resize(reqOuts), bigOuts.data());
         const keel::usize effNargout = isMulti ? keel::as<keel::usize>(nout) : nargout;
-        const bool jitHit = engine_.tieredJitFastHook()
-            ? engine_.tieredJitFastHook()(engine_, funcChunk.name, funcChunk.sourceCode->as_ref(),
+        const bool jitHit = host_.tieredJitFastHook()
+            ? host_.tieredJitFastHook()(host_.engineForCallback(), funcChunk.name, funcChunk.sourceCode->as_ref(),
                                           funcChunk.sourceFingerprint(),
                                           keel::ArrayRef<Value>(argsPtr, pc),
                                           effNargout,
                                           keel::MutArrayRef<Value>(outsPtr, reqOuts))
-            : engine_.tieredJitHook()(engine_, funcChunk.name, funcChunk.sourceCode->as_ref(),
+            : host_.tieredJitHook()(host_.engineForCallback(), funcChunk.name, funcChunk.sourceCode->as_ref(),
                                       keel::ArrayRef<Value>(argsPtr, pc),
                                       effNargout,
                                       keel::MutArrayRef<Value>(outsPtr, reqOuts));
@@ -87,7 +87,7 @@ void VM::pushCallFrame(const BytecodeChunk &funcChunk, const Value *args, keel::
             R_                = caller.R;
             if (isMulti) {
                 if (packCsl) {
-                    Value csl = cells::createCsl(reqOuts, engine_.mr_);
+                    Value csl = cells::createCsl(reqOuts, host_.allocator());
                     for (keel::usize i = 0; i < reqOuts; ++i)
                         cells::cslAtMut(csl, i) = keel::move(outsPtr[i]);
                     caller.R[outBase] = keel::move(csl);
@@ -115,8 +115,8 @@ void VM::pushCallFrame(const BytecodeChunk &funcChunk, const Value *args, keel::
     if (va) {
         const keel::usize required = funcChunk.numParams - 1;
         vaCell = userNargs > required
-                     ? cells::create(1, userNargs - required, engine_.mr_)
-                     : cells::create(0, 0, engine_.mr_);
+                     ? cells::create(1, userNargs - required, host_.allocator())
+                     : cells::create(0, 0, host_.allocator());
         for (keel::usize i = required; i < userNargs; ++i)
             cells::atMut(vaCell, i - required) = args[i];
     }
@@ -125,8 +125,8 @@ void VM::pushCallFrame(const BytecodeChunk &funcChunk, const Value *args, keel::
     if (hasArgExtra) {
         const keel::usize fixed = keel::as<keel::usize>(funcChunk.argumentsFixedParams);
         extraArgsCell = userNargs > fixed
-                            ? cells::create(1, userNargs - fixed, engine_.mr_)
-                            : cells::create(0, 0, engine_.mr_);
+                            ? cells::create(1, userNargs - fixed, host_.allocator())
+                            : cells::create(0, 0, host_.allocator());
         for (keel::usize i = fixed; i < userNargs; ++i)
             cells::atMut(extraArgsCell, i - fixed) = args[i];
     }
@@ -198,14 +198,14 @@ void VM::pushCallFrame(const BytecodeChunk &funcChunk, const Value *args, keel::
     if (!frames_.empty()) {
         const auto &cf0 = frames_.back();
         if (cf0.chunk && (!cf0.chunk->globalNames.empty() || !cf0.chunk->persistentNames.empty())) {
-            exportChunkGlobalsAndPersistents(engine_, *engine_.globalsEnv_, *cf0.chunk, cf0.R,
+            exportChunkGlobalsAndPersistents(host_, host_.globalsEnv(), *cf0.chunk, cf0.R,
                                              cf0.nregs, cf0.isScriptFrame);
         }
     }
 
     // Import global and persistent variables (seed [] if uninitialized)
     if (!funcChunk.globalNames.empty() || !funcChunk.persistentNames.empty()) {
-        importChunkGlobalsAndPersistents(engine_, *engine_.globalsEnv_, funcChunk, newR, nregs,
+        importChunkGlobalsAndPersistents(host_, host_.globalsEnv(), funcChunk, newR, nregs,
                                          /*isTopLevel=*/false, /*seedMissing=*/true);
     }
 
@@ -228,17 +228,17 @@ void VM::pushCallFrame(const BytecodeChunk &funcChunk, const Value *args, keel::
     // origin (command-window-born function) masks the caller's file.
     // originDepth is captured before the push; every removal path
     // truncates back to it.
-    const keel::usize originDepth = engine_.scriptOriginDepth();
+    const keel::usize originDepth = host_.scriptOriginDepth();
     if (funcChunk.originKnown) {
-        const keel::String *curOrigin = engine_.currentScriptOrigin();
-        const keel::String *curDir = engine_.currentScriptDir();
-        const keel::String *curFile = engine_.currentScriptFile();
+        const keel::String *curOrigin = host_.currentScriptOrigin();
+        const keel::String *curDir = host_.currentScriptDir();
+        const keel::String *curFile = host_.currentScriptFile();
         const bool sameOrigin = originDepth > 0u
             && ((curOrigin ? curOrigin->as_ref() : keel::StringRef{}) == funcChunk.originFs.as_ref())
             && ((curDir ? curDir->as_ref() : keel::StringRef{}) == funcChunk.originDir.as_ref())
             && ((curFile ? curFile->as_ref() : keel::StringRef{}) == funcChunk.originFile.as_ref());
         if (!sameOrigin)
-            engine_.pushScriptOrigin(funcChunk.originFs, funcChunk.originDir,
+            host_.pushScriptOrigin(funcChunk.originFs, funcChunk.originDir,
                                      funcChunk.originFile);
     }
 
@@ -247,7 +247,7 @@ void VM::pushCallFrame(const BytecodeChunk &funcChunk, const Value *args, keel::
     if (knownOwner != nullptr && knownOwner->get() == &funcChunk) {
         cf.chunkOwner = *knownOwner;
     } else if (!funcChunk.name.empty()) {
-        cf.chunkOwner = codeReg_.findArc(funcChunk.name);
+        cf.chunkOwner = host_.code().findArc(funcChunk.name);
         if (cf.chunkOwner.get() != &funcChunk)
             cf.chunkOwner = {};
     }
@@ -270,7 +270,7 @@ void VM::pushCallFrame(const BytecodeChunk &funcChunk, const Value *args, keel::
     cf.packCsl = packCsl;
     cf.originDepth = originDepth;
     if (!funcChunk.originKnown) {
-        if (const keel::String *sf = engine_.currentScriptFile())
+        if (const keel::String *sf = host_.currentScriptFile())
             cf.scriptFile = sf->clone();
     }
     cf.callerArgNames = keel::move(callerArgNames);
@@ -320,7 +320,7 @@ void VM::popCallFrame(Value retVal)
     const keel::u16 destReg = frame.destReg;
 
     if (frame.chunk && (!frame.chunk->globalNames.empty() || !frame.chunk->persistentNames.empty())) {
-        exportChunkGlobalsAndPersistents(engine_, *engine_.globalsEnv_, *frame.chunk, frame.R,
+        exportChunkGlobalsAndPersistents(host_, host_.globalsEnv(), *frame.chunk, frame.R,
                                          frame.nregs, isScriptFrame);
     }
 
@@ -344,7 +344,7 @@ void VM::popCallFrame(Value retVal)
     tryStack_.resize(keel::min(tryStack_.size(), frame.tryStackBase));
 
     frames_.pop_back();
-    engine_.truncateScriptOrigins(originDepth);
+    host_.truncateScriptOrigins(originDepth);
 
     if (cont) {
         R_ = frames_.empty() ? nullptr : frames_.back().R;
@@ -356,7 +356,7 @@ void VM::popCallFrame(Value retVal)
         CallFrame &caller = frames_.back();
         R_ = caller.R;
         if (caller.chunk && (!caller.chunk->globalNames.empty() || !caller.chunk->persistentNames.empty())) {
-            importChunkGlobalsAndPersistents(engine_, *engine_.globalsEnv_, *caller.chunk, caller.R,
+            importChunkGlobalsAndPersistents(host_, host_.globalsEnv(), *caller.chunk, caller.R,
                                              caller.nregs, caller.isScriptFrame,
                                              /*seedMissing=*/false);
         }
@@ -370,7 +370,7 @@ void VM::popCallFrame(Value retVal)
                 throw numkit::Error("Too many output arguments.");
             }
             if (packCsl) {
-                Value csl = cells::createCsl(nout, engine_.mr_);
+                Value csl = cells::createCsl(nout, host_.allocator());
                 if (!returnBuf_.empty()) {
                     for (keel::usize i = 0; i < nout && i < returnBuf_.size(); ++i)
                         cells::cslAtMut(csl, i) = keel::move(returnBuf_[i]);
@@ -396,15 +396,15 @@ void VM::popCallFrame(Value retVal)
         R_ = nullptr;
         lastResult_ = keel::move(retVal);
     }
-    if (!isScriptFrame && engine_.hasPendingFinalizers()) {
+    if (!isScriptFrame && host_.hasPendingFinalizers()) {
         if (frames_.empty()) {
             Value savedLast = keel::move(lastResult_);
             keel::Array<Value> savedBuf = keel::move(returnBuf_);
-            engine_.drainUnreferencedFinalizers();
+            host_.drainUnreferencedFinalizers();
             lastResult_ = keel::move(savedLast);
             returnBuf_ = keel::move(savedBuf);
         } else {
-            engine_.drainUnreferencedFinalizers();
+            host_.drainUnreferencedFinalizers();
         }
     }
 }
@@ -441,7 +441,7 @@ void VM::forSetVar(Value &varReg, const ForState &fs)
             return;
         }
         keel::usize rows = fs.rows;
-        auto col = Value::matrix(rows, 1, ValueType::DOUBLE, engine_.mr_);
+        auto col = Value::matrix(rows, 1, ValueType::DOUBLE, host_.allocator());
         keel::f64 *dst = col.dataMut<keel::f64>();
         const keel::f64 *src = fs.data + fs.index * rows;
         for (keel::usize r = 0; r < rows; ++r)
@@ -453,11 +453,11 @@ void VM::forSetVar(Value &varReg, const ForState &fs)
     // Unified path for all other ValueTypes (SINGLE, INT8..UINT64, COMPLEX,
     // LOGICAL, CHAR, CELL, STRING, STRUCT, OBJECT) and N-D arrays.
     if (fs.rows == 1) {
-        varReg = elemAt(fs.range, fs.index, engine_.mr_);
+        varReg = elemAt(fs.range, fs.index, host_.allocator());
         return;
     }
     keel::usize colIdx = fs.index;
-    varReg = indexGet2D(fs.range, nullptr, fs.rows, &colIdx, 1, engine_.mr_);
+    varReg = indexGet2D(fs.range, nullptr, fs.rows, &colIdx, 1, host_.allocator());
 }
 
 } // namespace numkit

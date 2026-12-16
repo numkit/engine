@@ -16,7 +16,7 @@
 #include <keel/smart_ptr.h>
 #include <keel/string.h>
 #include "vm/vm.hpp"
-#include "engine/engine_internal.hpp"
+#include "engine/runtime_utils.hpp"
 #include <numkit/value/error.hpp>
 #include <numkit/core/engine.hpp>
 #include <numkit/value/index.hpp>
@@ -24,7 +24,7 @@
 #include <numkit/value/object.hpp>
 #include <numkit/value/cell_ops.hpp>
 #include <numkit/value/struct_ops.hpp>
-#include "engine/engine_internal.hpp"
+#include "engine/runtime_utils.hpp"
 #include "vm/vm_internal.hpp"
 
 
@@ -80,12 +80,12 @@ Value VM::binarySlowPath(OpCode op, const Value &lhs, const Value &rhs)
     // `ops` before the numeric builtin path (throws if no overload).
     if (opStr && (lhs.isObject() || rhs.isObject())) {
         Value out;
-        if (engine_.tryObjectBinaryOp(opStr, lhs, rhs, currentCallEnv(), out))
+        if (host_.tryObjectBinaryOp(opStr, lhs, rhs, currentCallEnv(), out))
             return out;
     }
     if (opStr) {
-        if (const auto *fn = engine_.session_->binaryOpFns.get(opStr); fn && *fn)
-            return (*fn)(lhs, rhs, engine_.mr_);
+        if (const auto fn = host_.findBinaryOpFn(opStr))
+            return fn(lhs, rhs, host_.allocator());
     }
     throw numkit::Error("VM: unsupported binary op");
 }
@@ -96,12 +96,12 @@ Value VM::unarySlowPath(OpCode op, const Value &operand)
     // OBJECT unary operator overloading — before the numeric builtin path.
     if (opStr && operand.isObject()) {
         Value out;
-        if (engine_.tryObjectUnaryOp(opStr, operand, currentCallEnv(), out))
+        if (host_.tryObjectUnaryOp(opStr, operand, currentCallEnv(), out))
             return out;
     }
     if (opStr) {
-        if (const auto *fn = engine_.session_->unaryOpFns.get(opStr); fn && *fn)
-            return (*fn)(operand, engine_.mr_);
+        if (const auto fn = host_.findUnaryOpFn(opStr))
+            return fn(operand, host_.allocator());
     }
     throw numkit::Error("VM: unsupported unary op");
 }
@@ -117,7 +117,7 @@ bool VM::tryBinaryOpFrame(keel::u16 dst, OpCode op, keel::u16 lhsReg, keel::u16 
         return false;
     keel::String ownerClass;
     const BytecodeChunk *cc =
-        engine_.resolveBinaryOpChunk(opStr, R[lhsReg], R[rhsReg], ownerClass);
+        host_.resolveBinaryOpChunk(opStr, R[lhsReg], R[rhsReg], ownerClass);
     if (!cc)
         return false; // no user overload / uncompilable → caller's slow path
     Value argbuf[2] = {R[lhsReg], R[rhsReg]}; // operator params ARE the operands
@@ -136,7 +136,7 @@ bool VM::tryUnaryOpFrame(keel::u16 dst, OpCode op, keel::u16 operandReg,
     if (!opStr)
         return false;
     keel::String ownerClass;
-    const BytecodeChunk *cc = engine_.resolveUnaryOpChunk(opStr, R[operandReg], ownerClass);
+    const BytecodeChunk *cc = host_.resolveUnaryOpChunk(opStr, R[operandReg], ownerClass);
     if (!cc)
         return false;
     Value argbuf[1] = {R[operandReg]};
@@ -161,7 +161,7 @@ bool VM::tryObjectSubsrefFrameObj(const Value &self, keel::u16 dst, keel::ArrayR
         return false;
     keel::String ownerClass;
     keel::Array<Value> args;
-    const BytecodeChunk *cc = engine_.resolveSubsrefChunk(self, idx, ownerClass, args);
+    const BytecodeChunk *cc = host_.resolveSubsrefChunk(self, idx, ownerClass, args);
     if (!cc)
         return false;
     frame.ip = ip + 1;
@@ -178,7 +178,7 @@ bool VM::tryObjectSubsasgnFrame(keel::u16 objReg, keel::ArrayRef<Value> idxAndVa
         return false;
     keel::String ownerClass;
     keel::Array<Value> args;
-    const BytecodeChunk *cc = engine_.resolveSubsasgnChunk(R[objReg], idxAndVal, ownerClass, args);
+    const BytecodeChunk *cc = host_.resolveSubsasgnChunk(R[objReg], idxAndVal, ownerClass, args);
     if (!cc)
         return false;
     // subsasgn returns the modified object → write back into the object register
@@ -197,7 +197,7 @@ bool VM::tryObjectSubsStructFrame(const Value &self, keel::u16 dstOrRootReg, con
         return false;
     keel::String ownerClass;
     keel::Array<Value> args;
-    const BytecodeChunk *cc = engine_.resolveSubsStructChunk(
+    const BytecodeChunk *cc = host_.resolveSubsStructChunk(
         self, S, isAssign, rhsVal, ownerClass, args);
     if (!cc)
         return false;
@@ -212,7 +212,7 @@ VM::DispatchStep VM::execObjChainSubs(const Instruction &I, Value *R,
 {
     const keel::usize nlinks = keel::as<keel::usize>(I.d);
     const bool isAssign = (I.e != 0u);
-    Value S = structs::createArray(1u, nlinks, engine_.mr_);
+    Value S = structs::createArray(1u, nlinks, host_.allocator());
     for (keel::usize k = 0; k < nlinks; ++k) {
         structs::setField(S, k, "type", R[I.c + 2u * k]);
         structs::setField(S, k, "subs", R[I.c + 2u * k + 1u]);
@@ -222,9 +222,9 @@ VM::DispatchStep VM::execObjChainSubs(const Instruction &I, Value *R,
     if (tryObjectSubsStructFrame(R[I.b], I.a, S, isAssign, rhsVal, nout, frame, ip))
         return DispatchStep::EnterFrame;
     if (isAssign) {
-        R[I.a] = engine_.evalSubsasgnChain(R[I.b], S, rhsVal, /*bypassCustom=*/false, currentCallEnv());
+        R[I.a] = host_.evalSubsasgnChain(R[I.b], S, rhsVal, /*bypassCustom=*/false, currentCallEnv());
     } else {
-        auto res = engine_.evalSubsrefChain(R[I.b], S, nout, /*bypassCustom=*/false, currentCallEnv());
+        auto res = host_.evalSubsrefChain(R[I.b], S, nout, /*bypassCustom=*/false, currentCallEnv());
         R[I.a] = res.empty() ? Value() : keel::move(res[0]);
     }
     return DispatchStep::Next;
@@ -237,12 +237,12 @@ bool VM::execFieldGet(keel::u16 dstReg, keel::u16 objReg, keel::StringRef fname,
         if (!isDeletedHandleAllowedMethod(fname))
             ensureValidHandleObject(R[objReg]);
         const keel::StringRef cn = objects::classNameRef(R[objReg]);
-        if (!engine_.shouldBypassCustomSubs(cn)) {
-            if (const BuiltinClass *cls = engine_.findClass(cn); cls && cls->subsref) {
-                Value s = buildSubsStruct(".", {Value::fromString(fname, engine_.mr_)}, engine_.mr_);
+        if (!host_.shouldBypassCustomSubs(cn)) {
+            if (const BuiltinClass *cls = host_.findClass(cn); cls && cls->subsref) {
+                Value s = buildSubsStruct(".", {Value::fromString(fname, host_.allocator())}, host_.allocator());
                 if (tryObjectSubsStructFrame(R[objReg], dstReg, s, false, Value(), 1, frame, ip))
                     return true;
-                auto res = engine_.evalSubsrefChain(R[objReg], s, 1u, false, currentCallEnv());
+                auto res = host_.evalSubsrefChain(R[objReg], s, 1u, false, currentCallEnv());
                 R[dstReg] = res.empty() ? Value() : keel::move(res[0]);
                 return false;
             }
@@ -250,27 +250,27 @@ bool VM::execFieldGet(keel::u16 dstReg, keel::u16 objReg, keel::StringRef fname,
         const keel::usize n = objects::count(R[objReg]);
         if (n != 1) {
             if (n == 0) {
-                R[dstReg] = cells::createCsl(0, engine_.mr_);
+                R[dstReg] = cells::createCsl(0, host_.allocator());
                 return false;
             }
-            Value csl = cells::createCsl(n, engine_.mr_);
+            Value csl = cells::createCsl(n, host_.allocator());
             for (keel::usize i = 0; i < n; ++i) {
-                Value elem = objects::subArray(R[objReg], keel::ArrayRef<keel::usize>(&i, 1), engine_.mr_);
-                cells::cslAtMut(csl, i) = engine_.objectPropGet(elem, fname, currentCallEnv());
+                Value elem = objects::subArray(R[objReg], keel::ArrayRef<keel::usize>(&i, 1), host_.allocator());
+                cells::cslAtMut(csl, i) = host_.objectPropGet(elem, fname, currentCallEnv());
             }
             R[dstReg] = keel::move(csl);
             return false;
         }
-        if (const UserFunction *g = engine_.classGetter(cn, fname)) {
-            if (const BytecodeChunk *gc = engine_.ensureClassMethodChunk(*g)) {
-                engine_.enforcePropGetAccess(cn, fname);
+        if (const UserFunction *g = host_.classGetter(cn, fname)) {
+            if (const BytecodeChunk *gc = host_.ensureClassMethodChunk(*g)) {
+                host_.enforcePropGetAccess(cn, fname);
                 Value selfBuf = R[objReg];
                 frame.ip = ip + 1;
                 pushCallFrame(*gc, &selfBuf, 1, dstReg, 1, false, 0, 0, cn, /*isCtor=*/false);
                 return true;
             }
         }
-        R[dstReg] = engine_.objectPropGet(R[objReg], fname, currentCallEnv());
+        R[dstReg] = host_.objectPropGet(R[objReg], fname, currentCallEnv());
         return false;
     }
     if (!R[objReg].isStruct())
@@ -280,7 +280,7 @@ bool VM::execFieldGet(keel::u16 dstReg, keel::u16 objReg, keel::StringRef fname,
         if (n == 0 && !structs::hasField(R[objReg], fname))
             throw numkit::Error(
                 keel::format("Reference to non-existent field '{}'", fname).c_str());
-        Value csl = cells::createCsl(n, engine_.mr_);
+        Value csl = cells::createCsl(n, host_.allocator());
         for (keel::usize i = 0; i < n; ++i) {
             const auto &m = structs::arrayElem(R[objReg], i);
             const Value *vp = m.get(fname);
@@ -303,9 +303,9 @@ void VM::execFieldGetOrCreate(keel::u16 dstReg, keel::u16 objReg, keel::StringRe
                               Value *R)
 {
     if (R[objReg].isObject()) {
-        const BuiltinClass *cls = engine_.findClass(objects::classNameRef(R[objReg]));
+        const BuiltinClass *cls = host_.findClass(objects::classNameRef(R[objReg]));
         if (cls && cls->propGet) {
-            CallContext ctx{&engine_, currentCallEnv()};
+            CallContext ctx{&host_.engineForCallback(), currentCallEnv()};
             Value out;
             if (cls->propGet(R[objReg], fname, out, ctx)) {
                 R[dstReg] = keel::move(out);
@@ -330,18 +330,18 @@ bool VM::execFieldSet(keel::u16 objReg, keel::u16 valReg, keel::StringRef fname,
     if (R[objReg].isObject()) {
         ensureValidHandleObject(R[objReg]);
         const keel::StringRef cn = objects::classNameRef(R[objReg]);
-        if (!engine_.shouldBypassCustomSubs(cn)) {
-            if (const BuiltinClass *cls = engine_.findClass(cn); cls && cls->subsasgn) {
-                Value s = buildSubsStruct(".", {Value::fromString(fname, engine_.mr_)}, engine_.mr_);
+        if (!host_.shouldBypassCustomSubs(cn)) {
+            if (const BuiltinClass *cls = host_.findClass(cn); cls && cls->subsasgn) {
+                Value s = buildSubsStruct(".", {Value::fromString(fname, host_.allocator())}, host_.allocator());
                 if (tryObjectSubsStructFrame(R[objReg], objReg, s, true, R[valReg], 1, frame, ip))
                     return true;
-                R[objReg] = engine_.evalSubsasgnChain(R[objReg], s, R[valReg], false, currentCallEnv());
+                R[objReg] = host_.evalSubsasgnChain(R[objReg], s, R[valReg], false, currentCallEnv());
                 return false;
             }
         }
-        if (const UserFunction *s = engine_.classSetter(cn, fname)) {
-            if (const BytecodeChunk *sc = engine_.ensureClassMethodChunk(*s)) {
-                engine_.enforcePropSetAccess(cn, fname);
+        if (const UserFunction *s = host_.classSetter(cn, fname)) {
+            if (const BytecodeChunk *sc = host_.ensureClassMethodChunk(*s)) {
+                host_.enforcePropSetAccess(cn, fname);
                 Value argbuf[2] = {R[objReg], R[valReg]};
                 if (!s->returns.empty()) {
                     frame.ip = ip + 1;
@@ -352,7 +352,7 @@ bool VM::execFieldSet(keel::u16 objReg, keel::u16 valReg, keel::StringRef fname,
                 return false;
             }
         }
-        engine_.objectPropSet(R[objReg], fname, R[valReg], currentCallEnv());
+        host_.objectPropSet(R[objReg], fname, R[valReg], currentCallEnv());
         return false;
     }
     if (R[objReg].isEmpty())

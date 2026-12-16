@@ -13,7 +13,7 @@
 #include <numkit/value/object.hpp>
 #include <numkit/value/cell_ops.hpp>
 #include <numkit/value/struct_ops.hpp>
-#include "engine/engine_internal.hpp"
+#include "engine/runtime_utils.hpp"
 #include "vm/vm_internal.hpp"
 
 namespace numkit {
@@ -32,7 +32,7 @@ bool VM::execCallNamedMultiSpan(keel::u16 outBase, keel::i32 funcIdx, keel::u16 
             if (outPtr[i].isUnset())
                 throw numkit::Error("Too many output arguments.");
         if (packCsl) {
-            Value csl = cells::createCsl(nout, engine_.mr_);
+            Value csl = cells::createCsl(nout, host_.allocator());
             for (keel::usize i = 0; i < nout; ++i)
                 cells::cslAtMut(csl, i) = keel::move(outPtr[i]);
             R[outBase] = keel::move(csl);
@@ -53,18 +53,18 @@ bool VM::execCallNamedMultiSpan(keel::u16 outBase, keel::i32 funcIdx, keel::u16 
         Value *cargsPtr = (totalCargs <= 16u) ? smallCargs : (bigCargs.resize(totalCargs), bigCargs.data());
         for (keel::usize i = 0; i < NF; ++i) cargsPtr[i] = AB[i];
         for (keel::usize i = 0; i < ncaps; ++i) cargsPtr[NF + i] = fn_handle::capture(fh, i);
-        if (keel::Arc<BytecodeChunk> fcArc = codeReg_.findArc(hName)) {
+        if (keel::Arc<BytecodeChunk> fcArc = host_.code().findArc(hName)) {
             frame.ip = ip + 1;
             returnBuf_.clear();
             pushCallFrame(*fcArc, cargsPtr, totalCargs, 0, nout, true, outBase, nout,
                           {}, false, nullptr, true, packCsl, &fcArc);
             return true;
         }
-        if (const ExternalFunc *fp = engine_.findExternal(hName, currentCallEnv())) {
+        if (const ExternalFunc *fp = host_.findExternal(hName, currentCallEnv())) {
             Value smallOb[8];
             keel::Array<Value> bigOb;
             Value *obPtr = (nout <= 8) ? smallOb : (bigOb.resize(nout), bigOb.data());
-            CallContext ctx{&engine_, currentCallEnv()};
+            CallContext ctx{&host_.engineForCallback(), currentCallEnv()};
             (*fp)(keel::ArrayRef<Value>(cargsPtr, NF), nout,
                   keel::MutArrayRef<Value>(obPtr, nout), ctx);
             writeMultiOutputs(obPtr);
@@ -72,14 +72,14 @@ bool VM::execCallNamedMultiSpan(keel::u16 outBase, keel::i32 funcIdx, keel::u16 
         }
     }
 
-    const keel::u64 curEpoch = engine_.callCacheEpoch();
+    const keel::u64 curEpoch = host_.callCacheEpoch();
     const Environment *scopeForImports = frame.isScriptFrame
         ? &frameScriptEnv(frame)
         : frame.env.get();
     const bool hasImports = scopeForImports && scopeForImports->hasAnyActiveImports();
     const bool originStable = chunk.originKnown
-        || !engine_.currentScriptDir()
-        || engine_.currentScriptDir()->empty();
+        || !host_.currentScriptDir()
+        || host_.currentScriptDir()->empty();
 
     const bool firstArgIsObj = (NF >= 1 && AB[0].isObject());
     if (!firstArgIsObj
@@ -101,7 +101,7 @@ bool VM::execCallNamedMultiSpan(keel::u16 outBase, keel::i32 funcIdx, keel::u16 
             Value smallOut[8];
             keel::Array<Value> bigOut;
             Value *outPtr = (nout <= 8) ? smallOut : (bigOut.resize(nout), bigOut.data());
-            CallContext ctx{&engine_, currentCallEnv()};
+            CallContext ctx{&host_.engineForCallback(), currentCallEnv()};
             (*ce.extFunc)(keel::ArrayRef<Value>(AB, NF), nout,
                           keel::MutArrayRef<Value>(outPtr, nout), ctx);
             writeMultiOutputs(outPtr);
@@ -112,12 +112,12 @@ bool VM::execCallNamedMultiSpan(keel::u16 outBase, keel::i32 funcIdx, keel::u16 
     // OBJECT function-form multi-output: [a,b] = m(obj, ...).
     // A class method on the dominant (first) object beats global/path functions.
     if (firstArgIsObj) {
-        const BuiltinClass *cls = engine_.findClass(objects::classNameRef(AB[0]));
+        const BuiltinClass *cls = host_.findClass(objects::classNameRef(AB[0]));
         if (cls) {
             if (const auto *mfp = cls->methodFns.get(funcName)) {
-                const BytecodeChunk *mc = engine_.ensureClassMethodChunk(**mfp);
+                const BytecodeChunk *mc = host_.ensureClassMethodChunk(**mfp);
                 if (mc) {
-                    engine_.enforceMethodAccess(objects::classNameRef(AB[0]), funcName);
+                    host_.enforceMethodAccess(objects::classNameRef(AB[0]), funcName);
                     frame.ip = ip + 1;
                     returnBuf_.clear();
                     pushCallFrame(*mc, AB, NF, 0, nout, true, outBase, nout,
@@ -131,7 +131,7 @@ bool VM::execCallNamedMultiSpan(keel::u16 outBase, keel::i32 funcIdx, keel::u16 
                 Value smallOut[8];
                 keel::Array<Value> bigOut;
                 Value *outPtr = (nout <= 8) ? smallOut : (bigOut.resize(nout), bigOut.data());
-                CallContext ctx{&engine_, currentCallEnv()};
+                CallContext ctx{&host_.engineForCallback(), currentCallEnv()};
                 (*mfn)(self, rest, nout, keel::MutArrayRef<Value>(outPtr, nout), ctx);
                 writeMultiOutputs(outPtr);
                 return false;
@@ -139,7 +139,7 @@ bool VM::execCallNamedMultiSpan(keel::u16 outBase, keel::i32 funcIdx, keel::u16 
         }
     }
 
-    if (keel::Arc<BytecodeChunk> foundArc = codeReg_.findArc(funcName)) {
+    if (keel::Arc<BytecodeChunk> foundArc = host_.code().findArc(funcName)) {
         const BytecodeChunk *found = foundArc.get();
         if (funcIdx >= keel::as<keel::i32>(resolvedFuncs.size()))
             resolvedFuncs.resize(funcIdx + 1);
@@ -151,11 +151,11 @@ bool VM::execCallNamedMultiSpan(keel::u16 outBase, keel::i32 funcIdx, keel::u16 
         return true;
     }
 
-    if (auto *uf = engine_.lookupUserFunction(funcName, currentCallEnv())) {
-        keel::Arc<BytecodeChunk> foundArc = codeReg_.findArc(uf->name);
+    if (auto *uf = host_.lookupUserFunction(funcName, currentCallEnv())) {
+        keel::Arc<BytecodeChunk> foundArc = host_.code().findArc(uf->name);
         const BytecodeChunk *found = foundArc.get();
         if (!found)
-            found = engine_.ensureClassMethodChunk(*uf);
+            found = host_.ensureClassMethodChunk(*uf);
         if (!hasImports && originStable && uf->name == funcName) {
             if (funcIdx >= keel::as<keel::i32>(resolvedFuncs.size()))
                 resolvedFuncs.resize(funcIdx + 1);
@@ -170,7 +170,7 @@ bool VM::execCallNamedMultiSpan(keel::u16 outBase, keel::i32 funcIdx, keel::u16 
     }
 
     if (!packCsl && !hasImports && NF >= 1u && funcName == "feval" && AB[0].isFuncHandle()) {
-        if (originStable && !firstArgIsObj && !engine_.findClass(funcName)) {
+        if (originStable && !firstArgIsObj && !host_.findClass(funcName)) {
             if (funcIdx >= keel::as<keel::i32>(resolvedFuncs.size()))
                 resolvedFuncs.resize(funcIdx + 1);
             resolvedFuncs[funcIdx] = {nullptr, nullptr, curEpoch, {}, true};
@@ -179,10 +179,10 @@ bool VM::execCallNamedMultiSpan(keel::u16 outBase, keel::i32 funcIdx, keel::u16 
                                    outBase, nout, true, R, frame, ip);
     }
 
-    if (const ExternalFunc *fnPtr = engine_.findExternal(funcName, currentCallEnv())) {
+    if (const ExternalFunc *fnPtr = host_.findExternal(funcName, currentCallEnv())) {
         if (!hasImports && originStable && !firstArgIsObj
-            && !engine_.callbackBuiltin(funcName)
-            && !engine_.findClass(funcName)) {
+            && !host_.callbackBuiltin(funcName)
+            && !host_.findClass(funcName)) {
             if (funcIdx >= keel::as<keel::i32>(resolvedFuncs.size()))
                 resolvedFuncs.resize(funcIdx + 1);
             resolvedFuncs[funcIdx] = {nullptr, fnPtr, curEpoch};
@@ -190,7 +190,7 @@ bool VM::execCallNamedMultiSpan(keel::u16 outBase, keel::i32 funcIdx, keel::u16 
         Value smallOut[8];
         keel::Array<Value> bigOut;
         Value *outPtr = (nout <= 8) ? smallOut : (bigOut.resize(nout), bigOut.data());
-        CallContext ctx{&engine_, currentCallEnv()};
+        CallContext ctx{&host_.engineForCallback(), currentCallEnv()};
         (*fnPtr)(keel::ArrayRef<Value>(AB, NF), nout,
                  keel::MutArrayRef<Value>(outPtr, nout), ctx);
         writeMultiOutputs(outPtr);
@@ -198,7 +198,7 @@ bool VM::execCallNamedMultiSpan(keel::u16 outBase, keel::i32 funcIdx, keel::u16 
     }
 
     throw numkit::Error(
-        engine_.formatUndefinedFunctionError(
+        host_.formatUndefinedFunctionError(
             funcName, keel::format("Undefined function or variable '{}'.", funcName)),
         0, 0, "", "", "numkit:UndefinedFunction");
 }
@@ -244,7 +244,7 @@ bool VM::execCallIndirectSpan(const Value &target, keel::u16 dstReg, const Value
                 return true;
             Value out;
             Value selfCopy = target;
-            if (engine_.tryObjectSubsref(selfCopy, keel::ArrayRef<Value>(idx.data(), na), 1,
+            if (host_.tryObjectSubsref(selfCopy, keel::ArrayRef<Value>(idx.data(), na), 1,
                                          out, currentCallEnv())) {
                 R[dstReg] = keel::move(out);
                 return false;
@@ -255,12 +255,12 @@ bool VM::execCallIndirectSpan(const Value &target, keel::u16 dstReg, const Value
         const Value &mv = target;
         if (na == 1) {
             auto idxs = resolveIndices(AB[0], objects::count(mv));
-            R[dstReg] = objects::subArray(mv, idxs, engine_.mr_);
+            R[dstReg] = objects::subArray(mv, idxs, host_.allocator());
         } else if (na == 2) {
             auto rids = resolveIndices(AB[0], mv.dims().rows());
             auto cids = resolveIndices(AB[1], mv.dims().cols());
             R[dstReg] = indexGet2D(mv, rids.data(), rids.size(), cids.data(), cids.size(),
-                                   engine_.mr_);
+                                   host_.allocator());
         } else {
             const keel::i32 nd = keel::as<keel::i32>(na);
             keel::Array<keel::Array<keel::usize>> lists;
@@ -275,7 +275,7 @@ bool VM::execCallIndirectSpan(const Value &target, keel::u16 dstReg, const Value
                 ptrs[i] = lists[i].data();
                 counts[i] = lists[i].size();
             }
-            R[dstReg] = indexGetND(mv, ptrs.data(), counts.data(), nd, engine_.mr_);
+            R[dstReg] = indexGetND(mv, ptrs.data(), counts.data(), nd, host_.allocator());
         }
         return false;
     } else {
@@ -313,15 +313,15 @@ bool VM::dispatchFuncHandle_(const Value &fh, const Value *userArgs, keel::usize
         return true;
     };
 
-    const keel::u64 curEpoch = engine_.callCacheEpoch();
+    const keel::u64 curEpoch = host_.callCacheEpoch();
     const auto *subfuncs = (frame.chunk && frame.chunk->fileSubfuncs)
                                ? frame.chunk->fileSubfuncs.get()
                                : nullptr;
     for (const FuncHandleCacheSlot &slot : fhCache_) {
         if (slot.chunk != nullptr
             && slot.epoch == curEpoch
-            && slot.compiledMap == codeReg_.workspaceMapPtr()
-            && slot.scriptLocalMap == codeReg_.scriptLocalMapPtr()
+            && slot.compiledMap == host_.code().workspaceMapPtr()
+            && slot.scriptLocalMap == host_.code().scriptLocalMapPtr()
             && slot.subfuncs == subfuncs
             && slot.name.as_ref() == funcName) {
             return pushChunk(*slot.chunk, slot.ownerArc ? &slot.ownerArc : nullptr);
@@ -332,43 +332,43 @@ bool VM::dispatchFuncHandle_(const Value &fh, const Value *userArgs, keel::usize
         FuncHandleCacheSlot &slot = fhCache_[fhCacheCursor_++ & 3u];
         slot.epoch = curEpoch;
         slot.subfuncs = subfuncs;
-        slot.compiledMap = codeReg_.workspaceMapPtr();
-        slot.scriptLocalMap = codeReg_.scriptLocalMapPtr();
+        slot.compiledMap = host_.code().workspaceMapPtr();
+        slot.scriptLocalMap = host_.code().scriptLocalMapPtr();
         slot.name = keel::String::from(funcName);
         slot.chunk = fc;
         slot.ownerArc = keel::move(ownerArc);
     };
 
-    if (keel::Arc<BytecodeChunk> foundArc = codeReg_.findArc(funcName)) {
+    if (keel::Arc<BytecodeChunk> foundArc = host_.code().findArc(funcName)) {
         const BytecodeChunk *fc = foundArc.get();
         recordFhCache(fc, foundArc);
         return pushChunk(*fc, &foundArc);
     }
 
-    const auto res = engine_.resolveFuncHandle(funcName, currentCallEnv(), subfuncs,
+    const auto res = host_.resolveFuncHandle(funcName, currentCallEnv(), subfuncs,
                                                /*includeCompiled=*/true);
     switch (res.kind) {
-    case Engine::ResolvedHandle::Kind::CompiledChunk: {
-        keel::Arc<BytecodeChunk> arc = codeReg_.findArc(res.chunk->name);
+    case VmResolvedHandle::Kind::CompiledChunk: {
+        keel::Arc<BytecodeChunk> arc = host_.code().findArc(res.chunk->name);
         recordFhCache(res.chunk, arc);
         return pushChunk(*res.chunk, arc ? &arc : nullptr);
     }
-    case Engine::ResolvedHandle::Kind::UserFunc: {
-        keel::Arc<BytecodeChunk> foundArc = codeReg_.findArc(res.userFunc->name);
+    case VmResolvedHandle::Kind::UserFunc: {
+        keel::Arc<BytecodeChunk> foundArc = host_.code().findArc(res.userFunc->name);
         const BytecodeChunk *found = foundArc.get();
         if (!found)
-            found = engine_.ensureClassMethodChunk(*res.userFunc);
+            found = host_.ensureClassMethodChunk(*res.userFunc);
         recordFhCache(found, foundArc);
         return pushChunk(*found, foundArc ? &foundArc : nullptr);
     }
-    case Engine::ResolvedHandle::Kind::External: {
+    case VmResolvedHandle::Kind::External: {
         const keel::usize bufN = isMulti
             ? keel::as<keel::usize>(nout)
             : keel::max<keel::usize>(keel::as<keel::usize>(nout), keel::usize{1u});
         Value smallOut[8];
         keel::Array<Value> bigOut;
         Value *outPtr = (bufN <= 8u) ? smallOut : (bigOut.resize(bufN), bigOut.data());
-        CallContext ctx{&engine_, currentCallEnv()};
+        CallContext ctx{&host_.engineForCallback(), currentCallEnv()};
         (*res.extFunc)(keel::ArrayRef<Value>(argsPtr, totalArgs), nout,
                        keel::MutArrayRef<Value>(outPtr, bufN), ctx);
         if (isMulti) {
@@ -382,17 +382,17 @@ bool VM::dispatchFuncHandle_(const Value &fh, const Value *userArgs, keel::usize
         }
         return false;
     }
-    case Engine::ResolvedHandle::Kind::ClassCtor: {
+    case VmResolvedHandle::Kind::ClassCtor: {
         if (isMulti && nout > 1)
             throw numkit::Error("Too many output arguments.");
-        CallContext ctx{&engine_, currentCallEnv()};
+        CallContext ctx{&host_.engineForCallback(), currentCallEnv()};
         Value obj = res.builtinClass->construct(
             keel::ArrayRef<Value>(argsPtr, totalArgs), ctx);
         if (!isMulti || nout > 0)
             frames_.back().R[outBase] = keel::move(obj);
         return false;
     }
-    case Engine::ResolvedHandle::Kind::None:
+    case VmResolvedHandle::Kind::None:
         break;
     }
     throw numkit::Error(
@@ -413,13 +413,13 @@ bool VM::execCallIndirectMulti(const Instruction &I, Value *R,
                                    outBase, nout, /*isMulti=*/true, R, frame, ip);
     }
     if (R[fhReg].isObject()) {
-        const BuiltinClass *cls = engine_.findClass(objects::classNameRef(R[fhReg]));
+        const BuiltinClass *cls = host_.findClass(objects::classNameRef(R[fhReg]));
         if (cls && cls->subsref) {
             keel::Array<Value> argsBuf(na);
             for (keel::usize i = 0; i < na; ++i)
                 argsBuf[i] = R[argBase + i];
             keel::Array<Value> outBuf(nout);
-            CallContext ctx{&engine_, currentCallEnv()};
+            CallContext ctx{&host_.engineForCallback(), currentCallEnv()};
             cls->subsref(R[fhReg], keel::ArrayRef<Value>(argsBuf.data(), na), nout,
                          keel::MutArrayRef<Value>(outBuf.data(), nout), ctx);
             for (keel::usize i = 0; i < nout; ++i)
@@ -443,7 +443,7 @@ bool VM::execCallMethod(const Instruction &I, Value *R,
     keel::usize argN = splat.size();
     if (obj.isObject()) {
         const keel::StringRef clsName = objects::classNameRef(obj);
-        const keel::u64 curEpoch = engine_.callCacheEpoch();
+        const keel::u64 curEpoch = host_.callCacheEpoch();
         if (frame.ownerClass.empty()) {
             for (const MethodCacheSlot &ms : methodCache_) {
                 if (ms.chunk != nullptr
@@ -469,12 +469,12 @@ bool VM::execCallMethod(const Instruction &I, Value *R,
         const bool allowDeleted = isDeletedHandleAllowedMethod(mname);
         if (!allowDeleted)
             ensureValidHandleObject(obj);
-        const BuiltinClass *cls = engine_.findClass(clsName);
+        const BuiltinClass *cls = host_.findClass(clsName);
         if (cls) {
             if (const auto *mfp = cls->methodFns.get(mname)) {
-                const BytecodeChunk *mc = engine_.ensureClassMethodChunk(**mfp);
+                const BytecodeChunk *mc = host_.ensureClassMethodChunk(**mfp);
                 if (mc) {
-                    engine_.enforceMethodAccess(clsName, mname);
+                    host_.enforceMethodAccess(clsName, mname);
                     if (frame.ownerClass.empty()) {
                         MethodCacheSlot &ms = methodCache_[methodCacheCursor_++ & 3u];
                         ms.epoch = curEpoch;
@@ -501,14 +501,14 @@ bool VM::execCallMethod(const Instruction &I, Value *R,
                 Value self = obj;
                 keel::ArrayRef<Value> args(argPtr, argN);
                 Value out[1];
-                CallContext ctx{&engine_, currentCallEnv()};
+                CallContext ctx{&host_.engineForCallback(), currentCallEnv()};
                 (*mfn)(self, args, 1, keel::MutArrayRef<Value>(out, 1), ctx);
                 R[I.a] = keel::move(out[0]);
                 return false;
             }
         }
         Value out;
-        CallContext ctx{&engine_, currentCallEnv()};
+        CallContext ctx{&host_.engineForCallback(), currentCallEnv()};
         if (!cls || !cls->propGet || !cls->propGet(obj, mname, out, ctx))
             throw numkit::Error(
                 keel::format("No appropriate property '{}' for class '{}'",
@@ -543,7 +543,7 @@ bool VM::execCallMethodMulti(const Instruction &I, Value *R,
     const Value *argPtr = splat.data();
     keel::usize argN = splat.size();
     const keel::StringRef clsName = objects::classNameRef(obj);
-    const keel::u64 curEpoch = engine_.callCacheEpoch();
+    const keel::u64 curEpoch = host_.callCacheEpoch();
     if (frame.ownerClass.empty()) {
         for (const MethodCacheSlot &ms : methodCache_) {
             if (ms.chunk != nullptr
@@ -570,12 +570,12 @@ bool VM::execCallMethodMulti(const Instruction &I, Value *R,
     const bool allowDeleted = isDeletedHandleAllowedMethod(mname);
     if (!allowDeleted)
         ensureValidHandleObject(obj);
-    const BuiltinClass *cls = engine_.findClass(clsName);
+    const BuiltinClass *cls = host_.findClass(clsName);
     if (cls) {
         if (const auto *mfp = cls->methodFns.get(mname)) {
-            const BytecodeChunk *mc = engine_.ensureClassMethodChunk(**mfp);
+            const BytecodeChunk *mc = host_.ensureClassMethodChunk(**mfp);
             if (mc) {
-                engine_.enforceMethodAccess(clsName, mname);
+                host_.enforceMethodAccess(clsName, mname);
                 if (frame.ownerClass.empty()) {
                     MethodCacheSlot &ms = methodCache_[methodCacheCursor_++ & 3u];
                     ms.epoch = curEpoch;
@@ -609,7 +609,7 @@ bool VM::execCallMethodMulti(const Instruction &I, Value *R,
     Value self = obj;
     keel::ArrayRef<Value> args(argPtr, argN);
     keel::Array<Value> outBuf(nout);
-    CallContext ctx{&engine_, currentCallEnv()};
+    CallContext ctx{&host_.engineForCallback(), currentCallEnv()};
     (*mfn)(self, args, nout, keel::MutArrayRef<Value>(outBuf.data(), nout), ctx);
     for (keel::u16 i = 0; i < nout; ++i)
         if (outBuf[i].isUnset())

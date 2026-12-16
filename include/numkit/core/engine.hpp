@@ -34,6 +34,7 @@ class PluginLoader;
 class CodeRegistry;
 class Compiler;
 class VM;
+class VmHost;
 struct CallbackBuiltin;
 struct BytecodeChunk;
 struct FunctionRegistryState;
@@ -304,7 +305,7 @@ public:
 
 private:
     friend class Compiler;
-    friend class VM;
+    friend class VmHost;
     friend class DebugSession;
     friend class ReactiveSession;
     friend struct EngineAccess;

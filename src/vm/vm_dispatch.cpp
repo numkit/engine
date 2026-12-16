@@ -47,7 +47,7 @@ void VM::execMulTransposed(const Instruction &I, Value *R)
     const bool plainA = va.isNumeric() || va.isLogical() || va.isChar();
     const bool plainB = vb.isNumeric() || vb.isLogical() || vb.isChar();
     if (plainA && plainB) {
-        R[I.a] = engine_.callMtimesTransposed(va, trA, vb, trB, engine_.mr_);
+        R[I.a] = host_.callMtimesTransposed(va, trA, vb, trB, host_.allocator());
     } else {
         Value lhs = (trA == 1u) ? unarySlowPath(OpCode::TRANSPOSE, va)
                   : (trA == 2u) ? unarySlowPath(OpCode::CTRANSPOSE, va)
@@ -97,7 +97,7 @@ void VM::execEqIdentical(const Instruction &I, Value *R)
                 const keel::f64 db = vb.isComplex() ? vb.toComplexScalar().real() : vb.toScalar();
                 matched = (da == db);
             } else if (va.dims() == vb.dims()) {
-                keel::ArenaTemp scratch = keel::get_scratch(engine_.mr_);
+                keel::ArenaTemp scratch = keel::get_scratch(host_.allocator());
                 const auto da = coerce::viewDouble(va, scratch);
                 const auto db = coerce::viewDouble(vb, scratch);
                 matched = true;
@@ -115,7 +115,7 @@ void VM::execEqIdentical(const Instruction &I, Value *R)
 
 bool VM::execFuseEwise(const Instruction &I, Value *R)
 {
-    if (!engine_.fusionEnabled() || debugCtl() != nullptr)
+    if (!host_.fusionEnabled() || debugCtl() != nullptr)
         return false;
     Value fout;
     bool canHint = vm::hasHeap(R[I.a]) && vm::heapRefCount(R[I.a]) == 1;
@@ -127,10 +127,10 @@ bool VM::execFuseEwise(const Instruction &I, Value *R)
     if (canHint)
         fout = keel::move(R[I.a]);
     const bool ok = (I.d < 0)
-        ? engine_.execTreeFusion(keel::as<keel::usize>(-(I.d + 1)), &R[I.b], I.c, fout, engine_.mr_)
-        : engine_.fusionRules()[keel::as<keel::usize>(I.d)].execute(&R[I.b], I.c, fout, engine_.mr_);
+        ? host_.execTreeFusion(keel::as<keel::usize>(-(I.d + 1)), &R[I.b], I.c, fout, host_.allocator())
+        : host_.fusionRules()[keel::as<keel::usize>(I.d)].execute(&R[I.b], I.c, fout, host_.allocator());
     if (ok) {
-        engine_.noteFusionHit();
+        host_.noteFusionHit();
         R[I.a] = keel::move(fout);
         return true;
     }
@@ -161,7 +161,7 @@ bool VM::execForInit(const Instruction &I, Value *R)
             fs.data = fs.range.data<keel::f64>();
     }
     if (fs.count == 0) {
-        R[I.a] = Value::matrix(0, 0, ValueType::DOUBLE, engine_.mr_);
+        R[I.a] = Value::matrix(0, 0, ValueType::DOUBLE, host_.allocator());
         return true;
     }
     forStack_.push_back(keel::move(fs));
@@ -184,7 +184,7 @@ bool VM::execRowGet(const Instruction &I, Value *R, CallFrame &frame, const Inst
             return false;
         }
         if (cols == 0) {
-            R[I.a] = Value::matrixUninit(1, 0, ValueType::DOUBLE, engine_.mr_);
+            R[I.a] = Value::matrixUninit(1, 0, ValueType::DOUBLE, host_.allocator());
             return false;
         }
         auto copyRow = [&](keel::f64 *out) {
@@ -201,7 +201,7 @@ bool VM::execRowGet(const Instruction &I, Value *R, CallFrame &frame, const Inst
             copyRow(vm::doubleDataMutFast(dstVal));
             return false;
         }
-        Value res = Value::matrixUninit(1, cols, ValueType::DOUBLE, engine_.mr_);
+        Value res = Value::matrixUninit(1, cols, ValueType::DOUBLE, host_.allocator());
         copyRow(vm::doubleDataMutFast(res));
         R[I.a] = keel::move(res);
         return false;
@@ -224,7 +224,7 @@ bool VM::execColGet(const Instruction &I, Value *R, CallFrame &frame, const Inst
             return false;
         }
         if (rows == 0) {
-            R[I.a] = Value::matrixUninit(0, 1, ValueType::DOUBLE, engine_.mr_);
+            R[I.a] = Value::matrixUninit(0, 1, ValueType::DOUBLE, host_.allocator());
             return false;
         }
         Value &dstVal = R[I.a];
@@ -238,7 +238,7 @@ bool VM::execColGet(const Instruction &I, Value *R, CallFrame &frame, const Inst
                            rows * sizeof(keel::f64));
             return false;
         }
-        R[I.a] = makeSliceView(mv, Dims(rows, 1u), col * rows, engine_.mr_);
+        R[I.a] = makeSliceView(mv, Dims(rows, 1u), col * rows, host_.allocator());
         return false;
     }
     return execColGetSlow(I, R, frame, ip);
@@ -261,7 +261,7 @@ bool VM::execIndexSet2D(const Instruction &I, Value *R, CallFrame &frame, const 
         }
         keel::usize newR = keel::max(d.rows(), r + 1);
         keel::usize newC = keel::max(d.cols(), c + 1);
-        resize2D(R[I.a], newR, newC, engine_.mr_);
+        resize2D(R[I.a], newR, newC, host_.allocator());
         vm::doubleDataMutFast(R[I.a])[vm::heapDims(R[I.a]).sub2ind(r, c)] = vm::scalarVal(val);
         return false;
     }
@@ -293,7 +293,7 @@ bool VM::execRowSet(const Instruction &I, Value *R, CallFrame &frame, const Inst
             }
         }
     }
-    Value colonVal = Value::fromString(":", engine_.mr_);
+    Value colonVal = Value::fromString(":", host_.allocator());
     return execIndexSet2DValues(I.a, R[I.b], colonVal, R[I.c], R, frame, ip);
 }
 
@@ -319,7 +319,7 @@ bool VM::execColSet(const Instruction &I, Value *R, CallFrame &frame, const Inst
             }
         }
     }
-    Value colonVal = Value::fromString(":", engine_.mr_);
+    Value colonVal = Value::fromString(":", host_.allocator());
     return execIndexSet2DValues(I.a, colonVal, R[I.b], R[I.c], R, frame, ip);
 }
 
@@ -446,8 +446,8 @@ VM::DispatchStep VM::execColdOpcode(const Instruction &I, const Instruction *&ip
         bool match = false;
         if (R[I.a].isObject()) {
             const keel::StringRef cn = objects::classNameRef(R[I.a]);
-            if (!engine_.shouldBypassCustomSubs(cn)) {
-                const BuiltinClass *cls = engine_.findClass(cn);
+            if (!host_.shouldBypassCustomSubs(cn)) {
+                const BuiltinClass *cls = host_.findClass(cn);
                 if (cls && ((I.b != 0u) ? (cls->subsasgn ? true : false) : (cls->subsref ? true : false)))
                     match = true;
             }
@@ -508,14 +508,14 @@ VM::DispatchStep VM::execColdOpcode(const Instruction &I, const Instruction *&ip
         } else {
             cnt = sub.numel();
         }
-        R[I.a] = Value::scalar(keel::as<keel::f64>(cnt), engine_.mr_);
+        R[I.a] = Value::scalar(keel::as<keel::f64>(cnt), host_.allocator());
         return DispatchStep::Next;
     }
     case OpCode::CSL_FIELD_COUNT: {
         const Value &obj = R[I.b];
         const keel::usize cnt = obj.isStruct() ? obj.numel()
                                                : (obj.isObject() ? objects::count(obj) : 1u);
-        R[I.a] = Value::scalar(keel::as<keel::f64>(cnt), engine_.mr_);
+        R[I.a] = Value::scalar(keel::as<keel::f64>(cnt), host_.allocator());
         return DispatchStep::Next;
     }
     case OpCode::CALL_METHOD:
@@ -553,9 +553,9 @@ VM::DispatchStep VM::execColdOpcode(const Instruction &I, const Instruction *&ip
     case OpCode::CLEAR_VAR: {
         const bool wasHandle = R[I.a].isObject() && objects::isHandle(R[I.a]);
         R[I.a] = Value::deleted();
-        if (wasHandle && engine_.hasPendingFinalizers()) {
+        if (wasHandle && host_.hasPendingFinalizers()) {
             frame.ip = ip + 1;
-            engine_.drainUnreferencedFinalizers();
+            host_.drainUnreferencedFinalizers();
             return DispatchStep::EnterFrame;
         }
         return DispatchStep::Next;

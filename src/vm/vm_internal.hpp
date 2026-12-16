@@ -7,6 +7,7 @@
 #include <keel/format.h>
 #include <keel/string.h>
 #include "compiler/bytecode.hpp"
+#include "vm/vm_host.hpp"
 #include <numkit/value/error.hpp>
 #include <numkit/core/engine.hpp>
 #include <numkit/core/types.hpp>
@@ -101,10 +102,10 @@ inline keel::usize checkedIndex(keel::f64 idx, keel::usize numel)
 
 // Visibility rule for `who`/`whos` over a chunk's register file: hide
 // reserved names unless the chunk has actually assigned them.
-inline bool whoVisible(const Engine &engine, keel::StringRef name,
+inline bool whoVisible(const VmHost &host, keel::StringRef name,
                        const BytecodeChunk &chunk)
 {
-    if (!engine.isReservedName(name))
+    if (!host.isReservedName(name))
         return true;
     return chunk.assignedVars.contains(name);
 }
@@ -188,10 +189,10 @@ inline SplatArgs splatCallArgs(const Value *R, keel::u16 base, keel::u16 n)
     return r;
 }
 
-void exportChunkGlobalsAndPersistents(Engine &engine, Environment &globalsEnv,
+void exportChunkGlobalsAndPersistents(VmHost &host, Environment &globalsEnv,
                                       const BytecodeChunk &chunk, const Value *R,
                                       keel::u32 nregs, bool isTopLevel);
-void importChunkGlobalsAndPersistents(Engine &engine, Environment &globalsEnv,
+void importChunkGlobalsAndPersistents(VmHost &host, Environment &globalsEnv,
                                       const BytecodeChunk &chunk, Value *R,
                                       keel::u32 nregs, bool isTopLevel, bool seedMissing);
 void rebuildLocalVarMap(keel::Array<keel::Pair<keel::String, Value>> &out,

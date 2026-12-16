@@ -22,7 +22,6 @@
 #include <numkit/value/shape_ops.hpp>
 #include <numkit/value/object.hpp>
 #include <numkit/value/struct_ops.hpp>
-#include "engine/engine_internal.hpp"
 #include "vm/vm_internal.hpp"
 
 
@@ -129,20 +128,20 @@ void VM::execCallBuiltin(const Instruction &I, Value *R)
     const char *fname = fastBuiltinName(bid);
     if (fname) {
         if (na >= 1 && R[argBase].isObject()) {
-            const BuiltinClass *cls = engine_.findClass(objects::classNameRef(R[argBase]));
+            const BuiltinClass *cls = host_.findClass(objects::classNameRef(R[argBase]));
             if (cls) {
                 if (const auto *mfn = cls->methods.get(fname)) {
                     Value self = R[argBase];
                     keel::ArrayRef<Value> rest((na > 1) ? &R[argBase + 1] : nullptr, na - 1);
                     Value out[1];
-                    CallContext ctx{&engine_, currentCallEnv()};
+                    CallContext ctx{&host_.engineForCallback(), currentCallEnv()};
                     (*mfn)(self, rest, 1, keel::MutArrayRef<Value>(out, 1), ctx);
                     R[I.a] = keel::move(out[0]);
                     return;
                 }
             }
         }
-        const ExternalFunc *fnPtr = engine_.findExternal(
+        const ExternalFunc *fnPtr = host_.findExternal(
             fname, currentCallEnv());
         if (fnPtr) {
             keel::ArrayRef<Value> as(&R[argBase], na);
@@ -159,7 +158,7 @@ void VM::execCallBuiltin(const Instruction &I, Value *R)
             if (canHint)
                 ob[0] = keel::move(R[I.a]);
             keel::MutArrayRef<Value> os(ob, 1);
-            CallContext ctx{&engine_, currentCallEnv()};
+            CallContext ctx{&host_.engineForCallback(), currentCallEnv()};
             (*fnPtr)(as, 1, os, ctx);
             R[I.a] = keel::move(ob[0]);
             return;
@@ -286,14 +285,14 @@ bool VM::execCallNamedSingleSpan(keel::u16 dstReg, keel::i32 funcIdx, keel::u16 
         return execCallIndirectSpan(target, dstReg, AB, NF, R, frame, ip);
     }
 
-    const keel::u64 curEpoch = engine_.callCacheEpoch();
+    const keel::u64 curEpoch = host_.callCacheEpoch();
     const Environment *scopeForImports = frame.isScriptFrame
         ? &frameScriptEnv(frame)
         : frame.env.get();
     const bool hasImports = scopeForImports && scopeForImports->hasAnyActiveImports();
     const bool originStable = chunk.originKnown
-        || !engine_.currentScriptDir()
-        || engine_.currentScriptDir()->empty();
+        || !host_.currentScriptDir()
+        || host_.currentScriptDir()->empty();
 
     // Try resolved inline cache first (skip when first arg is an object
     // so a class method beats a same-named global function).
@@ -320,7 +319,7 @@ bool VM::execCallNamedSingleSpan(keel::u16 dstReg, keel::i32 funcIdx, keel::u16 
             if (canHint)
                 ob[0] = keel::move(R[dstReg]);
             keel::MutArrayRef<Value> os(ob, 1);
-            CallContext ctx{&engine_, currentCallEnv()};
+            CallContext ctx{&host_.engineForCallback(), currentCallEnv()};
             (*ce.extFunc)(as, nargout_val, os, ctx);
             R = frames_.back().R;
             R[dstReg] = keel::move(ob[0]);
@@ -331,12 +330,12 @@ bool VM::execCallNamedSingleSpan(keel::u16 dstReg, keel::i32 funcIdx, keel::u16 
     // OBJECT function-form: m(obj, ...) where obj's class has method m
     // beats a same-named global/path function (matches the reference engine).
     if (firstArgIsObj) {
-        const BuiltinClass *cls = engine_.findClass(objects::classNameRef(AB[0]));
+        const BuiltinClass *cls = host_.findClass(objects::classNameRef(AB[0]));
         if (cls) {
             if (const auto *mfp = cls->methodFns.get(funcName)) {
-                const BytecodeChunk *mc = engine_.ensureClassMethodChunk(**mfp);
+                const BytecodeChunk *mc = host_.ensureClassMethodChunk(**mfp);
                 if (mc) {
-                    engine_.enforceMethodAccess(objects::classNameRef(AB[0]), funcName);
+                    host_.enforceMethodAccess(objects::classNameRef(AB[0]), funcName);
                     frame.ip = ip + 1;
                     pushCallFrame(*mc, AB, NF, dstReg, nargout_val, false, 0, 0,
                                   (*mfp)->ownerClass, false);
@@ -347,7 +346,7 @@ bool VM::execCallNamedSingleSpan(keel::u16 dstReg, keel::i32 funcIdx, keel::u16 
                 Value self = AB[0];
                 keel::ArrayRef<Value> rest((NF > 1) ? &AB[1] : nullptr, NF - 1);
                 Value out[1];
-                CallContext ctx{&engine_, currentCallEnv()};
+                CallContext ctx{&host_.engineForCallback(), currentCallEnv()};
                 (*mfn)(self, rest, nargout_val, keel::MutArrayRef<Value>(out, 1), ctx);
                 R[dstReg] = keel::move(out[0]);
                 return false;
@@ -355,7 +354,7 @@ bool VM::execCallNamedSingleSpan(keel::u16 dstReg, keel::i32 funcIdx, keel::u16 
         }
     }
 
-    if (keel::Arc<BytecodeChunk> foundArc = codeReg_.findArc(funcName)) {
+    if (keel::Arc<BytecodeChunk> foundArc = host_.code().findArc(funcName)) {
         const BytecodeChunk *found = foundArc.get();
         if (funcIdx >= keel::as<keel::i32>(resolvedFuncs.size()))
             resolvedFuncs.resize(funcIdx + 1);
@@ -367,11 +366,11 @@ bool VM::execCallNamedSingleSpan(keel::u16 dstReg, keel::i32 funcIdx, keel::u16 
     }
 
     // OBJECT: ClassName(args) constructs an instance when the name is a registered class.
-    if (const BuiltinClass *cls = engine_.findClass(funcName); cls && cls->construct) {
-        engine_.enforceCtorAccess(funcName);
-        if (const UserFunction *cuf = engine_.classCtor(funcName)) {
-            if (const BytecodeChunk *cc = engine_.ensureClassMethodChunk(*cuf)) {
-                Value seed = engine_.makeDefaultInstance(funcName);
+    if (const BuiltinClass *cls = host_.findClass(funcName); cls && cls->construct) {
+        host_.enforceCtorAccess(funcName);
+        if (const UserFunction *cuf = host_.classCtor(funcName)) {
+            if (const BytecodeChunk *cc = host_.ensureClassMethodChunk(*cuf)) {
+                Value seed = host_.makeDefaultInstance(funcName);
                 frame.ip = ip + 1;
                 pushCallFrame(*cc, AB, NF, dstReg, nargout_val,
                               false, 0, 0, funcName, /*isCtor=*/true, &seed);
@@ -379,17 +378,17 @@ bool VM::execCallNamedSingleSpan(keel::u16 dstReg, keel::i32 funcIdx, keel::u16 
             }
         }
         keel::ArrayRef<Value> as(AB, NF);
-        CallContext ctx{&engine_, currentCallEnv()};
+        CallContext ctx{&host_.engineForCallback(), currentCallEnv()};
         R[dstReg] = cls->construct(as, ctx);
         return false;
     }
 
     // M-file lookup beats builtins.
-    if (auto *uf = engine_.lookupUserFunction(funcName, currentCallEnv())) {
-        keel::Arc<BytecodeChunk> foundArc = codeReg_.findArc(uf->name);
+    if (auto *uf = host_.lookupUserFunction(funcName, currentCallEnv())) {
+        keel::Arc<BytecodeChunk> foundArc = host_.code().findArc(uf->name);
         const BytecodeChunk *found = foundArc.get();
         if (!found)
-            found = engine_.ensureClassMethodChunk(*uf);
+            found = host_.ensureClassMethodChunk(*uf);
         if (!hasImports && originStable && uf->name == funcName) {
             if (funcIdx >= keel::as<keel::i32>(resolvedFuncs.size()))
                 resolvedFuncs.resize(funcIdx + 1);
@@ -402,10 +401,10 @@ bool VM::execCallNamedSingleSpan(keel::u16 dstReg, keel::i32 funcIdx, keel::u16 
         return true;
     }
 
-    CallbackBuiltin *cb = engine_.callbackBuiltin(funcName);
+    CallbackBuiltin *cb = host_.callbackBuiltin(funcName);
     if (cb) {
         if (NF >= 1u && !hasImports && funcName == "feval" && AB[0].isFuncHandle()) {
-            if (originStable && !firstArgIsObj && !engine_.findClass(funcName)) {
+            if (originStable && !firstArgIsObj && !host_.findClass(funcName)) {
                 if (funcIdx >= keel::as<keel::i32>(resolvedFuncs.size()))
                     resolvedFuncs.resize(funcIdx + 1);
                 resolvedFuncs[funcIdx] = {nullptr, nullptr, curEpoch, {}, true};
@@ -415,7 +414,7 @@ bool VM::execCallNamedSingleSpan(keel::u16 dstReg, keel::i32 funcIdx, keel::u16 
         }
         keel::ArrayRef<Value> as(AB, NF);
         auto outBox = keel::make_arc<Value>();
-        if (auto inner = cb->tryStart(as, nargout_val, outBox.get(), engine_)) {
+        if (auto inner = cb->tryStart(as, nargout_val, outBox.get(), host_.engineForCallback())) {
             auto cont = keel::make_arc<RegDestContinuation>(
                 keel::move(inner), keel::move(outBox), frame.regBase + dstReg);
             frame.ip = ip + 1;
@@ -426,8 +425,8 @@ bool VM::execCallNamedSingleSpan(keel::u16 dstReg, keel::i32 funcIdx, keel::u16 
         }
     }
 
-    if (const ExternalFunc *fnPtr = engine_.findExternal(funcName, currentCallEnv())) {
-        if (!cb && !hasImports && originStable && !firstArgIsObj && !engine_.findClass(funcName)) {
+    if (const ExternalFunc *fnPtr = host_.findExternal(funcName, currentCallEnv())) {
+        if (!cb && !hasImports && originStable && !firstArgIsObj && !host_.findClass(funcName)) {
             if (funcIdx >= keel::as<keel::i32>(resolvedFuncs.size()))
                 resolvedFuncs.resize(funcIdx + 1);
             resolvedFuncs[funcIdx] = {nullptr, fnPtr, curEpoch};
@@ -441,7 +440,7 @@ bool VM::execCallNamedSingleSpan(keel::u16 dstReg, keel::i32 funcIdx, keel::u16 
         if (canHint)
             ob[0] = keel::move(R[dstReg]);
         keel::MutArrayRef<Value> os(ob, 1);
-        CallContext ctx{&engine_, currentCallEnv()};
+        CallContext ctx{&host_.engineForCallback(), currentCallEnv()};
         (*fnPtr)(as, nargout_val, os, ctx);
         R = frames_.back().R;
         R[dstReg] = keel::move(ob[0]);
@@ -486,7 +485,7 @@ bool VM::execCallNamedSingleSpan(keel::u16 dstReg, keel::i32 funcIdx, keel::u16 
     }
 
     throw numkit::Error(
-        engine_.formatUndefinedFunctionError(
+        host_.formatUndefinedFunctionError(
             funcName, keel::format("Undefined function or variable '{}'.", funcName)),
         0, 0, "", "", "numkit:UndefinedFunction");
 }

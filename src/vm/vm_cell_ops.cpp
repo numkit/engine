@@ -24,7 +24,7 @@
 #include <numkit/value/cell_ops.hpp>
 #include <numkit/value/coercions.hpp>
 
-#include "engine/engine_internal.hpp"
+#include "engine/runtime_utils.hpp"
 #include "vm/vm_internal.hpp"
 
 namespace numkit {
@@ -35,7 +35,7 @@ bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Inst
     switch (I.op) {
             case OpCode::CELL_LITERAL: {
                 keel::u16 base = I.b, count = I.c;
-                auto cell = cells::create(count == 0 ? 0 : 1, count, engine_.mr_);
+                auto cell = cells::create(count == 0 ? 0 : 1, count, host_.allocator());
                 for (keel::u16 i = 0; i < count; ++i) {
                     cells::atMut(cell, i) = R[base + i];
                 }
@@ -45,43 +45,43 @@ bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Inst
             case OpCode::CELL_APPEND_FLATTEN: {
                 Value &acc = R[I.a];
                 if (!acc.isCell())
-                    acc = cells::create(1, 0, engine_.mr_);
+                    acc = cells::create(1, 0, host_.allocator());
                 keel::usize       n    = acc.numel();
                 const Value &elem = R[I.b];
                 if (elem.isCsl()) {
                     keel::usize m = cells::cslCount(elem);
                     if (m > 0) {
                         keel::usize lastCoord = n + m - 1;
-                        cells::growTo(acc, &lastCoord, 1, engine_.mr_);
+                        cells::growTo(acc, &lastCoord, 1, host_.allocator());
                         for (keel::usize j = 0; j < m; ++j)
                             cells::atMut(acc, n + j) = cells::cslAt(elem, j);
                     }
                 } else {
                     keel::usize lastCoord = n;
-                    cells::growTo(acc, &lastCoord, 1, engine_.mr_);
+                    cells::growTo(acc, &lastCoord, 1, host_.allocator());
                     cells::atMut(acc, n) = elem;
                 }
                 break;
             }
             case OpCode::CELL_GET: {
                 if (R[I.b].isObject()) {
-                    const BuiltinClass *cls = engine_.findClass(objects::classNameRef(R[I.b]));
+                    const BuiltinClass *cls = host_.findClass(objects::classNameRef(R[I.b]));
                     if (cls) {
                         if (const auto *bgFn = cls->methods.get("__brace_get")) {
                             Value self = R[I.b];
                             Value args[1] = {R[I.c]};
                             Value out[1];
-                            CallContext ctx{&engine_, currentCallEnv()};
+                            CallContext ctx{&host_.engineForCallback(), currentCallEnv()};
                             (*bgFn)(self, keel::ArrayRef<Value>(args, 1), 1,
                                     keel::MutArrayRef<Value>(out, 1), ctx);
                             R[I.a] = keel::move(out[0]);
                             break;
                         }
-                        if (cls->subsref && !engine_.shouldBypassCustomSubs(objects::classNameRef(R[I.b]))) {
-                            Value s = buildSubsStruct("{}", {R[I.c]}, engine_.mr_);
+                        if (cls->subsref && !host_.shouldBypassCustomSubs(objects::classNameRef(R[I.b]))) {
+                            Value s = buildSubsStruct("{}", {R[I.c]}, host_.allocator());
                             if (tryObjectSubsStructFrame(R[I.b], I.a, s, false, Value(), 1, frame, ip))
                                 return true;
-                            auto res = engine_.evalSubsrefChain(R[I.b], s, 1u, false, currentCallEnv());
+                            auto res = host_.evalSubsrefChain(R[I.b], s, 1u, false, currentCallEnv());
                             R[I.a] = res.empty() ? Value() : keel::move(res[0]);
                             break;
                         }
@@ -93,7 +93,7 @@ bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Inst
                 const Value &sub  = R[I.c];
                 auto readSlot = [&](keel::usize idx) -> Value {
                     const Value &v = cells::at(cell, idx);
-                    return v.isUnset() ? Value::matrix(0, 0, ValueType::DOUBLE, engine_.mr_) : v;
+                    return v.isUnset() ? Value::matrix(0, 0, ValueType::DOUBLE, host_.allocator()) : v;
                 };
                 if (vm::isDoubleScalar(sub)) {
                     R[I.a] = readSlot(checkedScalarIndex(vm::scalarVal(sub)));
@@ -116,29 +116,29 @@ bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Inst
                 keel::usize coords[Dims::kMaxRank];
                 for (keel::i32 k = 0; k < nargs; ++k)
                     coords[k] = checkedScalarIndex(R[I.c + k].toScalar());
-                keel::usize linear = cells::growTo(cell, coords, nargs, engine_.allocator());
+                keel::usize linear = cells::growTo(cell, coords, nargs, host_.allocator());
                 R[I.a] = cells::at(cell, linear);
                 break;
             }
             case OpCode::CELL_GET_2D: {
                 if (R[I.b].isObject()) {
-                    const BuiltinClass *cls = engine_.findClass(objects::classNameRef(R[I.b]));
+                    const BuiltinClass *cls = host_.findClass(objects::classNameRef(R[I.b]));
                     if (cls) {
                         if (const auto *bgFn = cls->methods.get("__brace_get")) {
                             Value self = R[I.b];
                             Value args[2] = {R[I.c], R[I.e]};
                             Value out[1];
-                            CallContext ctx{&engine_, currentCallEnv()};
+                            CallContext ctx{&host_.engineForCallback(), currentCallEnv()};
                             (*bgFn)(self, keel::ArrayRef<Value>(args, 2), 1,
                                     keel::MutArrayRef<Value>(out, 1), ctx);
                             R[I.a] = keel::move(out[0]);
                             break;
                         }
-                        if (cls->subsref && !engine_.shouldBypassCustomSubs(objects::classNameRef(R[I.b]))) {
-                            Value s = buildSubsStruct("{}", {R[I.c], R[I.e]}, engine_.mr_);
+                        if (cls->subsref && !host_.shouldBypassCustomSubs(objects::classNameRef(R[I.b]))) {
+                            Value s = buildSubsStruct("{}", {R[I.c], R[I.e]}, host_.allocator());
                             if (tryObjectSubsStructFrame(R[I.b], I.a, s, false, Value(), 1, frame, ip))
                                 return true;
-                            auto res = engine_.evalSubsrefChain(R[I.b], s, 1u, false, currentCallEnv());
+                            auto res = host_.evalSubsrefChain(R[I.b], s, 1u, false, currentCallEnv());
                             R[I.a] = res.empty() ? Value() : keel::move(res[0]);
                             break;
                         }
@@ -151,7 +151,7 @@ bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Inst
                 const Value &csub = R[I.e];
                 auto readSlot2D = [&](keel::usize idx) -> Value {
                     const Value &v = cells::at(cell, idx);
-                    return v.isUnset() ? Value::matrix(0, 0, ValueType::DOUBLE, engine_.mr_) : v;
+                    return v.isUnset() ? Value::matrix(0, 0, ValueType::DOUBLE, host_.allocator()) : v;
                 };
                 if (vm::isDoubleScalar(rsub) && vm::isDoubleScalar(csub)) {
                     keel::usize r = checkedScalarIndex(vm::scalarVal(rsub));
@@ -180,7 +180,7 @@ bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Inst
                 keel::u16 outBase = I.a, nout = I.e;
                 for (keel::u16 i = 0; i < nout && i < indices.size(); ++i) {
                     const Value &v = cells::at(R[I.b], indices[i]);
-                    R[outBase + i] = v.isUnset() ? Value::matrix(0, 0, ValueType::DOUBLE, engine_.mr_) : v;
+                    R[outBase + i] = v.isUnset() ? Value::matrix(0, 0, ValueType::DOUBLE, host_.allocator()) : v;
                 }
                 break;
             }
@@ -196,7 +196,7 @@ bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Inst
                     for (keel::usize r : rowIdx) {
                         if (k >= nout) break;
                         const Value &v = cells::at(cell, cell.dims().sub2ind(r, c));
-                        R[outBase + k++] = v.isUnset() ? Value::matrix(0, 0, ValueType::DOUBLE, engine_.mr_) : v;
+                        R[outBase + k++] = v.isUnset() ? Value::matrix(0, 0, ValueType::DOUBLE, host_.allocator()) : v;
                     }
                     if (k >= nout) break;
                 }
@@ -204,21 +204,21 @@ bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Inst
             }
             case OpCode::CELL_SET: {
                 if (R[I.a].isObject()) {
-                    const BuiltinClass *cls = engine_.findClass(objects::classNameRef(R[I.a]));
+                    const BuiltinClass *cls = host_.findClass(objects::classNameRef(R[I.a]));
                     if (cls) {
                         if (const auto *bsFn = cls->methods.get("__brace_set")) {
                             Value args[2] = {R[I.b], R[I.c]};
                             Value out[1];
-                            CallContext ctx{&engine_, currentCallEnv()};
+                            CallContext ctx{&host_.engineForCallback(), currentCallEnv()};
                             (*bsFn)(R[I.a], keel::ArrayRef<Value>(args, 2), 0,
                                     keel::MutArrayRef<Value>(out, 1), ctx);
                             break;
                         }
-                        if (cls->subsasgn && !engine_.shouldBypassCustomSubs(objects::classNameRef(R[I.a]))) {
-                            Value s = buildSubsStruct("{}", {R[I.b]}, engine_.mr_);
+                        if (cls->subsasgn && !host_.shouldBypassCustomSubs(objects::classNameRef(R[I.a]))) {
+                            Value s = buildSubsStruct("{}", {R[I.b]}, host_.allocator());
                             if (tryObjectSubsStructFrame(R[I.a], I.a, s, true, R[I.c], 1, frame, ip))
                                 return true;
-                            R[I.a] = engine_.evalSubsasgnChain(R[I.a], s, R[I.c], false, currentCallEnv());
+                            R[I.a] = host_.evalSubsasgnChain(R[I.a], s, R[I.c], false, currentCallEnv());
                             break;
                         }
                     }
@@ -231,7 +231,7 @@ bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Inst
                 if (R[I.b].isLogical() || isColonSub || !R[I.b].isScalar()) {
                     keel::usize maxLen = R[I.a].numel();
                     if (!R[I.b].isLogical() && !isColonSub) {
-                        keel::ArenaTemp scratch = keel::get_scratch(engine_.mr_);
+                        keel::ArenaTemp scratch = keel::get_scratch(host_.allocator());
                         const auto idxVals = coerce::viewDouble(R[I.b], scratch);
                         for (keel::f64 raw : idxVals) {
                             keel::usize idx = checkedScalarIndex(raw);
@@ -240,7 +240,7 @@ bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Inst
                         }
                         if (maxLen > R[I.a].numel()) {
                             keel::usize lastCoord = maxLen - 1;
-                            cells::growTo(R[I.a], &lastCoord, 1, engine_.mr_);
+                            cells::growTo(R[I.a], &lastCoord, 1, host_.allocator());
                         }
                     }
                     auto indices = resolveIndices(R[I.b], R[I.a].numel());
@@ -257,7 +257,7 @@ bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Inst
                 }
                 keel::usize i = checkedScalarIndex(R[I.b].toScalar());
                 if (i >= R[I.a].numel())
-                    cells::growTo(R[I.a], &i, 1, engine_.mr_);
+                    cells::growTo(R[I.a], &i, 1, host_.allocator());
                 const Value &rhs = R[I.c];
                 Value assignVal;
                 if (rhs.isCsl()) {
@@ -281,21 +281,21 @@ bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Inst
             }
             case OpCode::CELL_SET_2D: {
                 if (R[I.a].isObject()) {
-                    const BuiltinClass *cls = engine_.findClass(objects::classNameRef(R[I.a]));
+                    const BuiltinClass *cls = host_.findClass(objects::classNameRef(R[I.a]));
                     if (cls) {
                         if (const auto *bsFn = cls->methods.get("__brace_set")) {
                             Value args[3] = {R[I.b], R[I.c], R[I.e]};
                             Value out[1];
-                            CallContext ctx{&engine_, currentCallEnv()};
+                            CallContext ctx{&host_.engineForCallback(), currentCallEnv()};
                             (*bsFn)(R[I.a], keel::ArrayRef<Value>(args, 3), 0,
                                     keel::MutArrayRef<Value>(out, 1), ctx);
                             break;
                         }
-                        if (cls->subsasgn && !engine_.shouldBypassCustomSubs(objects::classNameRef(R[I.a]))) {
-                            Value s = buildSubsStruct("{}", {R[I.b], R[I.c]}, engine_.mr_);
+                        if (cls->subsasgn && !host_.shouldBypassCustomSubs(objects::classNameRef(R[I.a]))) {
+                            Value s = buildSubsStruct("{}", {R[I.b], R[I.c]}, host_.allocator());
                             if (tryObjectSubsStructFrame(R[I.a], I.a, s, true, R[I.e], 1, frame, ip))
                                 return true;
-                            R[I.a] = engine_.evalSubsasgnChain(R[I.a], s, R[I.e], false, currentCallEnv());
+                            R[I.a] = host_.evalSubsasgnChain(R[I.a], s, R[I.e], false, currentCallEnv());
                             break;
                         }
                     }
@@ -309,7 +309,7 @@ bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Inst
                 keel::usize nr = R[I.a].dims().rows(), nc = R[I.a].dims().cols();
                 if (r + 1 > nr || c + 1 > nc) {
                     keel::usize newR = keel::max(nr, r + 1), newC = keel::max(nc, c + 1);
-                    auto grown = cells::create(newR, newC, engine_.mr_);
+                    auto grown = cells::create(newR, newC, host_.allocator());
                     for (keel::usize cc = 0; cc < nc; ++cc)
                         for (keel::usize rr = 0; rr < nr; ++rr)
                             cells::atMut(grown, cc * newR + rr) = cells::at(R[I.a], cc * nr + rr);
@@ -339,7 +339,7 @@ bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Inst
                     keel::usize p = checkedScalarIndex(R[base + 2].toScalar());
                     keel::usize idx = R[I.b].dims().sub2ind(r, c, p);
                     const Value &v = cells::at(R[I.b], idx);
-                    R[I.a] = v.isUnset() ? Value::matrix(0, 0, ValueType::DOUBLE, engine_.mr_) : v;
+                    R[I.a] = v.isUnset() ? Value::matrix(0, 0, ValueType::DOUBLE, host_.allocator()) : v;
                 } else {
                     // General ND (≥4): column-major linear index from
                     // per-axis subscripts using actual dim(i).
@@ -351,7 +351,7 @@ bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Inst
                         stride *= d.dim(i);
                     }
                     const Value &v = cells::at(R[I.b], idx);
-                    R[I.a] = v.isUnset() ? Value::matrix(0, 0, ValueType::DOUBLE, engine_.mr_) : v;
+                    R[I.a] = v.isUnset() ? Value::matrix(0, 0, ValueType::DOUBLE, host_.allocator()) : v;
                 }
                 break;
             }
@@ -414,7 +414,7 @@ bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Inst
                         }
                     }
                     if (grow)
-                        resizeND(R[I.a], need.data(), newNd, engine_.mr_);
+                        resizeND(R[I.a], need.data(), newNd, host_.allocator());
                     const auto &d = R[I.a].dims();
                     keel::usize idx = 0, stride = 1;
                     for (keel::u16 i = 0; i < ndims; ++i) {

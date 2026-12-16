@@ -25,7 +25,6 @@
 #include <numkit/value/tensor_ops.hpp>
 #include <numkit/value/cell_ops.hpp>
 #include <numkit/value/coercions.hpp>
-#include "engine/engine_internal.hpp"
 #include "vm/vm_internal.hpp"
 
 
@@ -75,7 +74,7 @@ void VM::execIndirectIndexSpan(const Value &mv, keel::u16 dstReg, const Value *A
     if (mv.isObject()) {
         Value selfCopy = mv;
         Value out;
-        if (engine_.tryObjectSubsref(selfCopy, keel::ArrayRef<Value>(AB, na), 1,
+        if (host_.tryObjectSubsref(selfCopy, keel::ArrayRef<Value>(AB, na), 1,
                                      out, currentCallEnv())) {
             R[dstReg] = keel::move(out);
             return;
@@ -85,13 +84,13 @@ void VM::execIndirectIndexSpan(const Value &mv, keel::u16 dstReg, const Value *A
         const Value &ix = AB[0];
         if (mv.isCell()) {
             if (ix.isChar() && ix.numel() == 1 && ix.data<char>()[0] == ':') {
-                Value col = cells::create(mv.numel(), 1u, engine_.mr_);
+                Value col = cells::create(mv.numel(), 1u, host_.allocator());
                 for (keel::usize i = 0u; i < mv.numel(); ++i)
                     cells::atMut(col, i) = cells::at(mv, i);
                 R[dstReg] = keel::move(col);
             } else {
                 auto indices = resolveIndices(ix, mv.numel());
-                R[dstReg] = indexGet(mv, indices.data(), indices.size(), engine_.mr_);
+                R[dstReg] = indexGet(mv, indices.data(), indices.size(), host_.allocator());
             }
         } else if (ix.isChar() && ix.numel() == 1 && ix.data<char>()[0] == ':') {
             // BUG #14: scalar(:) on a tag-stored value (e.g. `true(:)`,
@@ -104,18 +103,18 @@ void VM::execIndirectIndexSpan(const Value &mv, keel::u16 dstReg, const Value *A
             if (mv.isScalar()) {
                 R[dstReg] = mv;
             } else if (mv.numel() == 0) {
-                R[dstReg] = Value::matrix(0, 1, mv.type(), engine_.mr_);
+                R[dstReg] = Value::matrix(0, 1, mv.type(), host_.allocator());
             } else {
-                R[dstReg] = numkit::coerce::narrowComplex(reshape2D(mv, mv.numel(), 1, engine_.mr_), engine_.mr_);
+                R[dstReg] = numkit::coerce::narrowComplex(reshape2D(mv, mv.numel(), 1, host_.allocator()), host_.allocator());
             }
         } else if (mv.isScalar() && vm::isDoubleScalar(ix)) {
             checkedIndex(vm::scalarVal(ix), 1);
             R[dstReg] = mv;
         } else if (vm::isDoubleScalar(ix)) {
             keel::usize i = checkedIndex(vm::scalarVal(ix), mv.numel());
-            R[dstReg] = elemAt(mv, i, engine_.mr_);
+            R[dstReg] = elemAt(mv, i, host_.allocator());
         } else if (ix.isLogical()) {
-            R[dstReg] = logicalIndex(mv, ix.logicalSpan().data(), ix.numel(), engine_.mr_);
+            R[dstReg] = logicalIndex(mv, ix.logicalSpan().data(), ix.numel(), host_.allocator());
         } else {
             // General index vector — resolveIndices handles all numeric/char
             // index types (int*, single, char codes) and validates
@@ -123,7 +122,7 @@ void VM::execIndirectIndexSpan(const Value &mv, keel::u16 dstReg, const Value *A
             // (Raw doubleData() threw "Not a double array" on e.g. A(int32(2))
             // and silently truncated fractional indices.)
             auto indices = resolveIndices(ix, mv.numel());
-            Value res = indexGet(mv, indices.data(), indices.size(), engine_.mr_);
+            Value res = indexGet(mv, indices.data(), indices.size(), host_.allocator());
             const bool mvIsNonScalarVec = !mv.dims().is3D() && mv.dims().ndim() == 2
                 && ((mv.dims().rows() == 1 && mv.dims().cols() > 1)
                     || (mv.dims().cols() == 1 && mv.dims().rows() > 1));
@@ -131,7 +130,7 @@ void VM::execIndirectIndexSpan(const Value &mv, keel::u16 dstReg, const Value *A
                 && (ix.dims().rows() == 1 || ix.dims().cols() == 1);
             if (indices.size() > 1 && (!mvIsNonScalarVec || !ixIsVec)) {
                 if (res.dims().rows() != ix.dims().rows() || res.dims().cols() != ix.dims().cols())
-                    res = reshape2D(res, ix.dims().rows(), ix.dims().cols(), engine_.mr_);
+                    res = reshape2D(res, ix.dims().rows(), ix.dims().cols(), host_.allocator());
             }
             R[dstReg] = keel::move(res);
         }
@@ -145,7 +144,7 @@ void VM::execIndirectIndexSpan(const Value &mv, keel::u16 dstReg, const Value *A
         auto colIds = ResolvedSubscript::resolve(ci, colDim);
         R[dstReg] = indexGet2D(mv, rowIds.data(), rowIds.count,
                                colIds.data(), colIds.count,
-                               engine_.mr_);
+                               host_.allocator());
     } else if (na == 3) {
         if (mv.isCell()) {
             keel::usize r = (keel::usize) AB[0].toScalar() - 1;
@@ -159,7 +158,7 @@ void VM::execIndirectIndexSpan(const Value &mv, keel::u16 dstReg, const Value *A
             R[dstReg] = indexGet3D(mv, rowIds.data(), rowIds.count,
                                    colIds.data(), colIds.count,
                                    pageIds.data(), pageIds.count,
-                                   engine_.mr_);
+                                   host_.allocator());
         }
     } else {
         // ND indexing fallback for na >= 4. CELL handled by indexGetND.
@@ -176,7 +175,7 @@ void VM::execIndirectIndexSpan(const Value &mv, keel::u16 dstReg, const Value *A
             idxPtrs[i] = idxLists[i].data();
             idxCounts[i] = idxLists[i].size();
         }
-        R[dstReg] = indexGetND(mv, idxPtrs.data(), idxCounts.data(), nd, engine_.mr_);
+        R[dstReg] = indexGetND(mv, idxPtrs.data(), idxCounts.data(), nd, host_.allocator());
     }
 }
 
@@ -191,17 +190,17 @@ void VM::execDisplay(const Instruction &I, Value *R, const BytecodeChunk &chunk)
             if (elem.isUnset())
                 continue;
             if (elem.isObject())
-                engine_.displayObject(name, elem);
+                host_.displayObject(name, elem);
             else
-                engine_.outputText(formatDisplay(elem, name, engine_.displayFormat()));
+                host_.outputText(formatDisplay(elem, name, host_.displayFormat()));
         }
         return;
     }
     if (R[I.a].isObject()) {
-        engine_.displayObject(name, R[I.a]); // honours class disp/display override
+        host_.displayObject(name, R[I.a]); // honours class disp/display override
         return;
     }
-    engine_.outputText(formatDisplay(R[I.a], name, engine_.displayFormat()));
+    host_.outputText(formatDisplay(R[I.a], name, host_.displayFormat()));
 }
 
 void VM::execWho(const Instruction &I, Value *R, const BytecodeChunk &chunk)
@@ -215,7 +214,7 @@ void VM::execWho(const Instruction &I, Value *R, const BytecodeChunk &chunk)
     const CallFrame *curFrame = frames_.empty() ? nullptr : &frames_.back();
     if (I.b == 0) {
         for (const auto &[vn, reg] : chunk.varMap) {
-            if (reg < chunk.numRegisters && whoVisible(engine_, vn, chunk)) {
+            if (reg < chunk.numRegisters && whoVisible(host_, vn, chunk)) {
                 Value rv = readChunkVar(chunk, R, chunk.numRegisters, vn, reg);
                 if (!rv.isUnset() && !rv.isDeleted())
                     addName(vn);
@@ -267,7 +266,7 @@ void VM::execWho(const Instruction &I, Value *R, const BytecodeChunk &chunk)
             os.append("  ");
         }
         os.append("\n\n");
-        engine_.outputText(os);
+        host_.outputText(os);
     }
 }
 
@@ -277,7 +276,7 @@ void VM::execWhos(const Instruction &I, Value *R, const BytecodeChunk &chunk)
     const CallFrame *curFrame = frames_.empty() ? nullptr : &frames_.back();
     if (I.b == 0) {
         for (const auto &[vn, reg] : chunk.varMap) {
-            if (reg < chunk.numRegisters && whoVisible(engine_, vn, chunk)) {
+            if (reg < chunk.numRegisters && whoVisible(host_, vn, chunk)) {
                 Value rv = readChunkVar(chunk, R, chunk.numRegisters, vn, reg);
                 if (!rv.isUnset() && !rv.isDeleted())
                     liveVals.put(vn.clone(), keel::move(rv));
@@ -375,7 +374,7 @@ void VM::execWhos(const Instruction &I, Value *R, const BytecodeChunk &chunk)
             os.push_back('\n');
         }
         os.push_back('\n');
-        engine_.outputText(os);
+        host_.outputText(os);
     }
 }
 

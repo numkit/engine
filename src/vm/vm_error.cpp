@@ -7,7 +7,6 @@
 #include <keel/string.h>
 #include "compiler/bytecode.hpp"
 #include "debug/debugger.hpp"
-#include "engine/engine_internal.hpp"
 #include <numkit/core/engine.hpp>
 #include "vm/vm.hpp"
 #include <numkit/value/error.hpp>
@@ -68,7 +67,7 @@ bool VM::dispatchTryCatch(const char *msg, const char *identifier)
 
     // Capture the call stack BEFORE unwinding frames to the catch handler.
     // If an inner re-entrant call already captured the deeper stack, preserve it.
-    keel::Array<CallStackFrame> stack = engine_.takeLastErrorStack();
+    keel::Array<CallStackFrame> stack = host_.takeLastErrorStack();
     if (stack.empty())
         stack = captureCallStack();
 
@@ -79,13 +78,13 @@ bool VM::dispatchTryCatch(const char *msg, const char *identifier)
     while (frames_.size() > th.frameIndex + 1) {
         CallFrame &f = frames_.back();
         if (f.chunk) {
-            exportChunkGlobalsAndPersistents(engine_, *engine_.globalsEnv_, *f.chunk, f.R, f.nregs,
+            exportChunkGlobalsAndPersistents(host_, host_.globalsEnv(), *f.chunk, f.R, f.nregs,
                                              f.isScriptFrame);
         }
         // Drop the unwound frames' provenance pushes: the lowest unwound
         // frame's originDepth is the cut point — entries below it belong to
         // surviving frames or non-VM scopes (the run() builtin).
-        engine_.truncateScriptOrigins(f.originDepth);
+        host_.truncateScriptOrigins(f.originDepth);
         // Pop debug frame
         if (auto *ctl = debugCtl())
             ctl->popFrame();
@@ -101,8 +100,8 @@ bool VM::dispatchTryCatch(const char *msg, const char *identifier)
         regStackTop_ = f.regBase;
         frames_.pop_back();
         R_ = frames_.empty() ? nullptr : frames_.back().R;
-        if (engine_.hasPendingFinalizers())
-            engine_.drainUnreferencedFinalizers();
+        if (host_.hasPendingFinalizers())
+            host_.drainUnreferencedFinalizers();
     }
 
     // Restore for-loop stack to the state at TRY_BEGIN
@@ -113,19 +112,19 @@ bool VM::dispatchTryCatch(const char *msg, const char *identifier)
     CallFrame &frame = frames_.back();
     R_ = frame.R;
     if (frame.chunk) {
-        importChunkGlobalsAndPersistents(engine_, *engine_.globalsEnv_, *frame.chunk, frame.R,
+        importChunkGlobalsAndPersistents(host_, host_.globalsEnv(), *frame.chunk, frame.R,
                                          frame.nregs, frame.isScriptFrame, /*seedMissing=*/false);
     }
 
-    engine_.recordLastError(msg, identifier, stack.as_ref());
+    host_.recordLastError(msg, identifier, stack.as_ref());
     Value exObj = makeMExceptionObject(msg, identifier, stack.as_ref(), keel::default_allocator());
-    Value cause = EngineAccess::takePendingThrowCause(engine_);
+    Value cause = host_.takePendingThrowCause();
     if (!cause.isUnset() && cause.isCell()) {
         if (auto *st = objects::stateMut(exObj))
             st->props.put(keel::String("cause", keel::default_allocator()), cause);
-        Value le = engine_.lastError();
+        Value le = host_.lastError();
         structs::fieldMut(le, "cause") = keel::move(cause);
-        engine_.setLastError(le);
+        host_.setLastError(le);
     }
     frame.R[th.exReg] = keel::move(exObj);
     frame.ip = th.catchIp;
@@ -260,12 +259,12 @@ keel::String VM::describeInstruction(const Instruction &instr,
 
 void VM::enrichError(Error &mle, const Instruction *ip, const BytecodeChunk &chunk)
 {
-    if (engine_.lastErrorStack().empty())
-        engine_.setLastErrorStack(captureCallStack());
+    if (host_.lastErrorStack().empty())
+        host_.setLastErrorStack(captureCallStack());
     keel::StringRef id = mle.identifier().empty()
                              ? keel::StringRef("numkit:error")
                              : mle.identifier().as_ref();
-    engine_.recordLastError(mle.what(), id, engine_.lastErrorStack().as_ref());
+    host_.recordLastError(mle.what(), id, host_.lastErrorStack().as_ref());
     keel::usize instrIdx = keel::as<keel::usize>(ip - chunk.code.data());
     if (instrIdx < chunk.sourceMap.size() && chunk.sourceMap[instrIdx].line > 0) {
         mle.attachIfMissing(chunk.sourceMap[instrIdx].line,
@@ -279,9 +278,9 @@ Error VM::buildEnrichedError(const keel::Exception &ex,
                                const Instruction *ip,
                                const BytecodeChunk &chunk)
 {
-    if (engine_.lastErrorStack().empty())
-        engine_.setLastErrorStack(captureCallStack());
-    engine_.recordLastError(ex.what(), "numkit:error", engine_.lastErrorStack().as_ref());
+    if (host_.lastErrorStack().empty())
+        host_.setLastErrorStack(captureCallStack());
+    host_.recordLastError(ex.what(), "numkit:error", host_.lastErrorStack().as_ref());
     keel::usize instrIdx = keel::as<keel::usize>(ip - chunk.code.data());
     if (instrIdx < chunk.sourceMap.size() && chunk.sourceMap[instrIdx].line > 0) {
         keel::String context = describeInstruction(*ip, chunk);

@@ -179,7 +179,7 @@ bool VM::tryExecTiledSliceLoop(const BytecodeChunk &chunk,
         return false;
     }
 
-    engine_.checkCancelled();
+    host_.checkCancelled();
 
     const SliceMode mode = plan.mode;
     const keel::u16 vReg = plan.vReg;
@@ -226,7 +226,7 @@ bool VM::tryExecTiledSliceLoop(const BytecodeChunk &chunk,
                 && vm::heapDims(R[r]).cols() == vecOutCols) {
                 outVecPtrs[vs] = vm::doubleDataMutFast(R[r]);
             } else {
-                R[r] = Value::matrixUninit(vecOutRows, vecOutCols, ValueType::DOUBLE, engine_.mr_);
+                R[r] = Value::matrixUninit(vecOutRows, vecOutCols, ValueType::DOUBLE, host_.allocator());
                 outVecPtrs[vs] = vm::doubleDataMutFast(R[r]);
             }
         }

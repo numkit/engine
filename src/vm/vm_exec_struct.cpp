@@ -7,7 +7,7 @@
 #include <keel/optional.h>
 #include <keel/string.h>
 #include "vm/vm.hpp"
-#include "engine/engine_internal.hpp"
+#include "engine/runtime_utils.hpp"
 #include <numkit/value/error.hpp>
 #include <numkit/core/engine.hpp>
 #include <numkit/value/index.hpp>
@@ -74,10 +74,10 @@ void VM::execStructAndUpvalOp(const Instruction &I, Value *R,
         keel::usize idx = checkedScalarIndex(R[I.b].toScalar());
         Value &obj = R[I.a];
         if (obj.isObject()) {
-            engine_.objectElemPropSet(obj, idx, fname, R[I.c], currentCallEnv());
+            host_.objectElemPropSet(obj, idx, fname, R[I.c], currentCallEnv());
             break;
         }
-        structs::growArrayTo(obj, idx, engine_.allocator());
+        structs::growArrayTo(obj, idx, host_.allocator());
         structs::setField(obj, idx, fname, R[I.c]);  // BUG #15
         break;
     }
@@ -90,11 +90,11 @@ void VM::execStructAndUpvalOp(const Instruction &I, Value *R,
         parseStructCoords(&R[I.c], nargs, coords);
         if (obj.isObject()) {
             keel::usize linear = resolveObjectLinearIndex(obj, coords, nargs);
-            R[I.a] = objects::subArray(obj, keel::ArrayRef<keel::usize>(&linear, 1), engine_.mr_);
+            R[I.a] = objects::subArray(obj, keel::ArrayRef<keel::usize>(&linear, 1), host_.allocator());
             break;
         }
-        keel::usize linear = ensureStructLinearIndex(obj, coords, nargs, engine_.allocator());
-        R[I.a] = elemAt(obj, linear, engine_.mr_);  // 1x1 struct (empty if vacant)
+        keel::usize linear = ensureStructLinearIndex(obj, coords, nargs, host_.allocator());
+        R[I.a] = elemAt(obj, linear, host_.allocator());  // 1x1 struct (empty if vacant)
         break;
     }
     case OpCode::STRUCT_ELEM_SET: {
@@ -107,10 +107,10 @@ void VM::execStructAndUpvalOp(const Instruction &I, Value *R,
             keel::usize linear = resolveObjectLinearIndex(obj, coords, nargs);
             if (!objects::isHandle(obj))
                 objects::assignLinear(obj, keel::ArrayRef<keel::usize>(&linear, 1),
-                                       R[I.e], R[I.e], engine_.mr_);
+                                       R[I.e], R[I.e], host_.allocator());
             break;
         }
-        keel::usize linear = ensureStructLinearIndex(obj, coords, nargs, engine_.allocator());
+        keel::usize linear = ensureStructLinearIndex(obj, coords, nargs, host_.allocator());
         const Value &val = R[I.e];
         if (!val.isStruct())
             throw numkit::Error("Cannot assign a non-struct to a struct-array element");
@@ -169,7 +169,7 @@ void VM::execStructAndUpvalOp(const Instruction &I, Value *R,
     }
     case OpCode::UPVAL_NEW: {
         Value initVal = (I.b != kInvalidReg) ? R[I.b] : Value();
-        Value boxVal = makeUpvalueBox(keel::move(initVal), engine_.mr_);
+        Value boxVal = makeUpvalueBox(keel::move(initVal), host_.allocator());
         if (UpvaluePayload *box = asUpvalueBox(boxVal)) {
             if (I.b != kInvalidReg && I.b < chunk.numParams)
                 box->isParam = true;
@@ -177,10 +177,10 @@ void VM::execStructAndUpvalOp(const Instruction &I, Value *R,
                 for (const auto &gname : chunk.globalNames) {
                     const keel::u16 *uv = chunk.upvalueBoxRegs.get(gname);
                     if (uv && *uv == I.a) {
-                        box->globalEnv = engine_.globalsEnv_;
+                        box->globalEnv = host_.globalsEnvPtr();
                         box->backingName = gname.clone();
                         if (!box->value.isUnset() && !box->value.isDeleted())
-                            engine_.globalsEnv_->set(gname, box->value);
+                            host_.globalsEnv().set(gname, box->value);
                         break;
                     }
                 }
@@ -188,7 +188,7 @@ void VM::execStructAndUpvalOp(const Instruction &I, Value *R,
                     for (const auto &pname : chunk.persistentNames) {
                         const keel::u16 *uv = chunk.upvalueBoxRegs.get(pname);
                         if (uv && *uv == I.a) {
-                            box->persistentBucket = engine_.persistentBucketPtr(chunk.name);
+                            box->persistentBucket = host_.persistentBucketPtr(chunk.name);
                             box->backingName = pname.clone();
                             if (!box->value.isUnset() && !box->value.isDeleted())
                                 box->persistentBucket->put(pname.clone(), box->value);
@@ -233,7 +233,7 @@ void VM::execCallSuperCtor(const Instruction &I, Value *R, const BytecodeChunk &
     SplatArgs splat = splatCallArgs(R, I.c, I.e);
     const Value *argPtr = splat.data();
     keel::usize argN = splat.size();
-    R[I.a] = engine_.superConstruct(base, R[I.b],
+    R[I.a] = host_.superConstruct(base, R[I.b],
                                     keel::ArrayRef<Value>(argPtr, argN));
 }
 
@@ -252,7 +252,7 @@ void VM::execCallSuperMethod(const Instruction &I, Value *R, const BytecodeChunk
     SplatArgs splat = splatCallArgs(R, argBase, I.c);
     const Value *argPtr = splat.data();
     keel::usize argN = splat.size();
-    auto results = engine_.superMethod(
+    auto results = host_.superMethod(
         base, method, keel::ArrayRef<Value>(argPtr, argN),
         keel::max<keel::usize>(nout, 1));
     for (keel::u16 i = 0; i < nout; ++i)
@@ -313,28 +313,28 @@ bool VM::execAssertDef(const Instruction &I, Value *&R, CallFrame &frame,
         throw numkit::Error("Not enough input arguments.", 0, 0, "", "", "numkit:minrhs");
     }
     const keel::usize nout = I.e;
-    auto resolved = engine_.resolveCallable(nn, currentCallEnv(),
+    auto resolved = host_.resolveCallable(nn, currentCallEnv(),
                                             chunk.fileSubfuncs.get());
-    if (resolved.kind == Engine::ResolvedCallable::Kind::UserFunc) {
-        const BytecodeChunk *found = codeReg_.find(resolved.userFunc->name);
+    if (resolved.kind == VmResolvedCallable::Kind::UserFunc) {
+        const BytecodeChunk *found = host_.code().find(resolved.userFunc->name);
         if (!found)
-            found = engine_.ensureClassMethodChunk(*resolved.userFunc);
+            found = host_.ensureClassMethodChunk(*resolved.userFunc);
         frame.ip = ip + 1;
         pushCallFrame(*found, nullptr, 0, I.a, nout);
         return true;
     }
-    if (resolved.kind == Engine::ResolvedCallable::Kind::External) {
+    if (resolved.kind == VmResolvedCallable::Kind::External) {
         Value ob[1];
         keel::MutArrayRef<Value> os(ob, 1);
-        CallContext ctx{&engine_, currentCallEnv()};
+        CallContext ctx{&host_.engineForCallback(), currentCallEnv()};
         (*resolved.extFunc)(keel::ArrayRef<Value>(nullptr, 0), nout, os, ctx);
         R = frames_.back().R;
         R[I.a] = keel::move(ob[0]);
         return false;
     }
-    if (resolved.kind == Engine::ResolvedCallable::Kind::ClassCtor) {
-        CallContext ctx{&engine_, currentCallEnv()};
-        R[I.a] = engine_.constructChecked(resolved.builtinClass,
+    if (resolved.kind == VmResolvedCallable::Kind::ClassCtor) {
+        CallContext ctx{&host_.engineForCallback(), currentCallEnv()};
+        R[I.a] = host_.constructChecked(resolved.builtinClass,
                                           keel::ArrayRef<Value>(nullptr, 0), ctx);
         R = frames_.back().R;
         return false;
@@ -365,7 +365,7 @@ void VM::execClearDyn(const Instruction &I, Value *R,
             return;
         }
         for (const auto &[vn, reg] : chunk.varMap) {
-            if (reg < chunk.numRegisters && engine_.isReservedName(vn) == 0 && matchClearGlob(pat, vn))
+            if (reg < chunk.numRegisters && host_.isReservedName(vn) == 0 && matchClearGlob(pat, vn))
                 writeChunkVar(chunk, R, chunk.numRegisters, vn, reg, Value::deleted());
         }
         if (frame.dynVars) {
@@ -383,7 +383,7 @@ void VM::execClearDyn(const Instruction &I, Value *R,
         const keel::usize n = cells::cslCount(R[I.a]);
         if (n == 0 && I.b <= 1) {
             for (const auto &[vn, reg] : chunk.varMap) {
-                if (reg < chunk.numRegisters && engine_.isReservedName(vn) == 0)
+                if (reg < chunk.numRegisters && host_.isReservedName(vn) == 0)
                     writeChunkVar(chunk, R, chunk.numRegisters, vn, reg, Value::deleted());
             }
             if (frame.dynVars)
@@ -436,14 +436,14 @@ void VM::execExistVar(const Instruction &I, Value *R,
 
     auto delegateToExternal = [&]() -> bool {
         const ExternalFunc *fn =
-            engine_.findExternal("exist", currentCallEnv());
+            host_.findExternal("exist", currentCallEnv());
         if (!fn)
             return false;
-        Value argv[2] = {Value::fromString(varName, engine_.mr_),
-                         Value::fromString(filter, engine_.mr_)};
+        Value argv[2] = {Value::fromString(varName, host_.allocator()),
+                         Value::fromString(filter, host_.allocator())};
         keel::ArrayRef<Value> as(argv, filter.empty() ? 1u : 2u);
         Value ob[1];
-        CallContext ctx{&engine_, currentCallEnv()};
+        CallContext ctx{&host_.engineForCallback(), currentCallEnv()};
         (*fn)(as, 1, keel::MutArrayRef<Value>(ob, 1), ctx);
         if (ob[0].isScalar())
             code = ob[0].toScalar();
@@ -453,9 +453,9 @@ void VM::execExistVar(const Instruction &I, Value *R,
     if (filter.empty()) {
         if (hasLocalVar())
             code = 1;
-        else if (engine_.findClass(varName) != nullptr)
+        else if (host_.findClass(varName) != nullptr)
             code = 8;
-        else if (engine_.hasFunction(varName))
+        else if (host_.hasFunction(varName))
             code = 5;
         if (code == 0)
             delegateToExternal();
@@ -463,10 +463,10 @@ void VM::execExistVar(const Instruction &I, Value *R,
         if (hasLocalVar())
             code = 1;
     } else if (filter == "builtin") {
-        if (engine_.hasExternalFunction(varName))
+        if (host_.hasExternalFunction(varName))
             code = 5;
     } else if (filter == "class") {
-        if (engine_.findClass(varName) != nullptr)
+        if (host_.findClass(varName) != nullptr)
             code = 8;
         else
             delegateToExternal();
@@ -474,7 +474,7 @@ void VM::execExistVar(const Instruction &I, Value *R,
         delegateToExternal();
     }
 
-    R[I.a] = Value::scalar(code, engine_.mr_);
+    R[I.a] = Value::scalar(code, host_.allocator());
 }
 
 [[noreturn]] void VM::execThrowOp(const Instruction &I, const Value *R)
