@@ -3,7 +3,7 @@
 #include <keel/core.h>
 #include <keel/format.h>
 #include <keel/array.h>
-#include <numkit/core/parser.hpp>
+#include <numkit/engine/parser.hpp>
 #include <numkit/value/error.hpp>
 
 namespace numkit {

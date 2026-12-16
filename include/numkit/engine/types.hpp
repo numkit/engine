@@ -1,4 +1,4 @@
-// include/numkit/core/types.hpp
+// include/numkit/engine/types.hpp
 #pragma once
 
 #include <keel/array.h>
@@ -8,7 +8,7 @@
 #include <keel/ref.h>
 #include <keel/smart_ptr.h>
 #include <keel/string.h>
-#include <numkit/core/ast.hpp>
+#include <numkit/engine/ast.hpp>
 #include <numkit/sys/plugin.hpp>
 #include <numkit/value/error.hpp>
 #include <numkit/value/value.hpp>

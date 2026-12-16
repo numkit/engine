@@ -5,7 +5,7 @@
 #include "compiler/compiler.hpp"
 #include "compiler/compiler_internal.hpp"
 #include "engine/environment.hpp"
-#include <numkit/core/engine.hpp>
+#include <numkit/engine/engine.hpp>
 #include <numkit/value/error.hpp>
 
 namespace numkit {

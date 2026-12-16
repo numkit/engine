@@ -24,9 +24,9 @@
 #include "engine/engine_internal.hpp"
 #include "engine/environment.hpp"
 #include "vm/vm.hpp"
-#include <numkit/core/engine.hpp>
-#include <numkit/core/engine_attachment.hpp>
-#include <numkit/core/plugin_loader.hpp>
+#include <numkit/engine/engine.hpp>
+#include <numkit/engine/engine_attachment.hpp>
+#include <numkit/engine/plugin_loader.hpp>
 #include <numkit/sys/env.hpp>
 #include <numkit/value/error.hpp>
 

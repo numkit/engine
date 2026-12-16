@@ -4,7 +4,7 @@
 
 #include "lang/lang.hpp"
 #include "lang/lang_internal.hpp"
-#include <numkit/core/engine.hpp>
+#include <numkit/engine/engine.hpp>
 #include <numkit/sys/plugin.hpp>
 
 namespace numkit {

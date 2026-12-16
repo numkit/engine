@@ -5,7 +5,7 @@
 #include <keel/core.h>
 #include <keel/small_array.h>
 #include <keel/string.h>
-#include <numkit/core/ast.hpp>
+#include <numkit/engine/ast.hpp>
 #include "compiler/compiler.hpp"
 
 namespace numkit {

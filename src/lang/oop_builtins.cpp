@@ -4,7 +4,7 @@
 #include <keel/core.h>
 #include <keel/format.h>
 #include <keel/string.h>
-#include <numkit/core/engine.hpp>
+#include <numkit/engine/engine.hpp>
 #include <numkit/value/argcheck.hpp>
 #include <numkit/value/error.hpp>
 #include "engine/engine_internal.hpp"

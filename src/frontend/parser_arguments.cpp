@@ -2,7 +2,7 @@
 // Parser support for function `arguments ... end` validation blocks.
 #include <keel/core.h>
 #include <keel/format.h>
-#include <numkit/core/parser.hpp>
+#include <numkit/engine/parser.hpp>
 #include <numkit/value/error.hpp>
 
 namespace numkit {

@@ -4,7 +4,7 @@
 #include <keel/format.h>
 #include <keel/number.h>
 #include <keel/utf8.h>
-#include <numkit/core/parser.hpp>
+#include <numkit/engine/parser.hpp>
 #include <numkit/value/error.hpp>
 
 namespace numkit {

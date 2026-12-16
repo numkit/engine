@@ -2,7 +2,7 @@
 #include <keel/math.h>
 #include <gtest/gtest.h>
 #include "lang/lang.hpp"
-#include <numkit/core/engine.hpp>
+#include <numkit/engine/engine.hpp>
 #include <algorithm>
 
 using namespace numkit;

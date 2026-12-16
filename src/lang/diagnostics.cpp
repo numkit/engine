@@ -11,7 +11,7 @@
 #include "engine/engine_internal.hpp"
 #include "lang/lang_internal.hpp"
 #include <numkit/value/text_format.hpp>
-#include <numkit/core/engine.hpp>
+#include <numkit/engine/engine.hpp>
 
 #include <numkit/value/argcheck.hpp>
 #include <numkit/value/value.hpp>

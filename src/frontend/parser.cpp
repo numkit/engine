@@ -4,7 +4,7 @@
 #include <keel/hash_map.h>
 #include <keel/utf8.h>
 #include <keel/array.h>
-#include <numkit/core/parser.hpp>
+#include <numkit/engine/parser.hpp>
 #include "engine/stack_guard.hpp"
 #include <numkit/value/error.hpp>
 

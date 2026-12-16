@@ -10,7 +10,7 @@
 #include "engine/code_registry.hpp"
 #include "engine/environment.hpp"
 #include "engine/stack_guard.hpp"
-#include <numkit/core/engine.hpp>
+#include <numkit/engine/engine.hpp>
 #include <numkit/value/error.hpp>
 #include <numkit/value/fn_handle.hpp>
 

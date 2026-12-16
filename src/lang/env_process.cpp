@@ -17,9 +17,9 @@
 #include "engine/environment.hpp"
 #include "lang/lang.hpp"
 #include "lang/lang_internal.hpp"
-#include <numkit/core/engine.hpp>
-#include <numkit/core/plugin_loader.hpp>
-#include <numkit/core/types.hpp>
+#include <numkit/engine/engine.hpp>
+#include <numkit/engine/plugin_loader.hpp>
+#include <numkit/engine/types.hpp>
 #include <numkit/sys/bind.hpp>
 #include <numkit/sys/env.hpp>
 #include <numkit/sys/process.hpp>
@@ -35,7 +35,7 @@
 
 namespace numkit::lang {
 
-// ── Public C++ Language / Environment API (<numkit/core/lang.hpp>) ─────────
+// ── Public C++ Language / Environment API (<numkit/engine/lang.hpp>) ─────────
 
 void setenv(keel::StringRef name, keel::StringRef value)
 {

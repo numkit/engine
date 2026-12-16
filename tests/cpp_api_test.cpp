@@ -1,11 +1,11 @@
 // tests/cpp_api_test.cpp
-// Direct C++20 API tests for <numkit/core/engine.hpp> (numkit_engine only).
+// Direct C++20 API tests for <numkit/engine/engine.hpp> (numkit_engine only).
 
 #include <gtest/gtest.h>
 #include <keel/core.h>
-#include <numkit/core/debug_session.hpp>
-#include <numkit/core/engine.hpp>
-#include <numkit/core/reactive_session.hpp>
+#include <numkit/engine/debug_session.hpp>
+#include <numkit/engine/engine.hpp>
+#include <numkit/engine/reactive_session.hpp>
 
 using namespace numkit;
 

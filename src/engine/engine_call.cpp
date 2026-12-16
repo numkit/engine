@@ -16,9 +16,9 @@
 #include "engine/engine_internal.hpp"
 #include "engine/environment.hpp"
 #include "vm/vm.hpp"
-#include <numkit/core/engine.hpp>
-#include <numkit/core/lexer.hpp>
-#include <numkit/core/parser.hpp>
+#include <numkit/engine/engine.hpp>
+#include <numkit/engine/lexer.hpp>
+#include <numkit/engine/parser.hpp>
 #include <numkit/value/error.hpp>
 #include <numkit/value/fn_handle.hpp>
 

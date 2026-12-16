@@ -1,5 +1,5 @@
 // src/ast.cpp
-#include <numkit/core/ast.hpp>
+#include <numkit/engine/ast.hpp>
 
 #include <keel/small_array.h>
 

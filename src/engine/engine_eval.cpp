@@ -13,7 +13,7 @@
 #include <keel/string.h>
 #include <keel/utf8.h>
 #include <keel/time.h>
-#include <numkit/core/engine.hpp>
+#include <numkit/engine/engine.hpp>
 #include <numkit/value/error.hpp>
 #include <numkit/value/object.hpp>
 #include <numkit/value/cell_ops.hpp>
@@ -23,8 +23,8 @@
 #include "debug/debugger.hpp"
 #include "engine/engine_internal.hpp"
 #include "engine/environment.hpp"
-#include <numkit/core/lexer.hpp>
-#include <numkit/core/parser.hpp>
+#include <numkit/engine/lexer.hpp>
+#include <numkit/engine/parser.hpp>
 #include "vm/vm.hpp"
 
 namespace numkit {

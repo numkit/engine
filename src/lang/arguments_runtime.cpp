@@ -6,7 +6,7 @@
 #include <keel/math.h>
 #include <keel/string.h>
 #include "lang/lang_internal.hpp"
-#include <numkit/core/engine.hpp>
+#include <numkit/engine/engine.hpp>
 #include <numkit/value/argcheck.hpp>
 #include <numkit/value/error.hpp>
 #include <numkit/value/value.hpp>

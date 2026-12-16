@@ -10,7 +10,7 @@
 #include <keel/format.h>
 #include <keel/ref.h>
 #include <keel/string.h>
-#include <numkit/core/parser.hpp>
+#include <numkit/engine/parser.hpp>
 #include <numkit/value/argcheck.hpp>
 #include <numkit/value/error.hpp>
 #include "lang/lang_internal.hpp"
@@ -18,7 +18,7 @@
 #include "engine/callback_builtin.hpp"
 #include "engine/engine_internal.hpp"
 #include "engine/environment.hpp"
-#include <numkit/core/engine.hpp>
+#include <numkit/engine/engine.hpp>
 #include <numkit/value/value.hpp>
 #include <numkit/value/fn_handle.hpp>
 #include <numkit/value/object.hpp>

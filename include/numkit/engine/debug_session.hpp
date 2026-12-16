@@ -1,4 +1,4 @@
-// include/numkit/core/debug_session.hpp
+// include/numkit/engine/debug_session.hpp
 //
 // DebugSession: owns compilation + VM state for pausable debug execution.
 //

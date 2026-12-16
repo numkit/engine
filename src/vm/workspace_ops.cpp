@@ -12,7 +12,7 @@
 #include "vm/env_bridge.hpp"
 #include "vm/internal.hpp"
 #include "vm/vm_impl.hpp"
-#include <numkit/core/types.hpp>
+#include <numkit/engine/types.hpp>
 #include <numkit/value/cell_ops.hpp>
 #include <numkit/value/error.hpp>
 

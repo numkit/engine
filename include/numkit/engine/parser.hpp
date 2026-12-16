@@ -6,9 +6,9 @@
 #include <keel/ref.h>
 #include <keel/string.h>
 #include <keel/utf8.h>
-#include <numkit/core/ast.hpp>
+#include <numkit/engine/ast.hpp>
 #include <numkit/value/error.hpp>
-#include <numkit/core/lexer.hpp>
+#include <numkit/engine/lexer.hpp>
 
 namespace numkit {
 

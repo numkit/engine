@@ -10,8 +10,8 @@
 #include <keel/ref.h>
 #include <keel/smart_ptr.h>
 #include <keel/string.h>
-#include <numkit/core/engine.hpp>
-#include <numkit/core/plugin_loader.hpp>
+#include <numkit/engine/engine.hpp>
+#include <numkit/engine/plugin_loader.hpp>
 #include "engine/engine_internal.hpp"
 #include "engine/environment.hpp"
 

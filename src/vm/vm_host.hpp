@@ -13,8 +13,8 @@
 #include <keel/smart_ptr.h>
 #include <keel/string.h>
 #include "engine/code_registry.hpp"
-#include <numkit/core/fusion_rule.hpp>
-#include <numkit/core/types.hpp>
+#include <numkit/engine/fusion_rule.hpp>
+#include <numkit/engine/types.hpp>
 #include <numkit/value/text_format.hpp>
 #include <numkit/value/value.hpp>
 

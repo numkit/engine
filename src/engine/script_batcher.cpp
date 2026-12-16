@@ -6,8 +6,8 @@
 #include <keel/hash_set.h>
 #include <keel/ref.h>
 #include <keel/string.h>
-#include <numkit/core/ast.hpp>
-#include <numkit/core/engine.hpp>
+#include <numkit/engine/ast.hpp>
+#include <numkit/engine/engine.hpp>
 #include "engine/engine_internal.hpp"
 #include "engine/environment.hpp"
 

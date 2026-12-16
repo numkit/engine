@@ -7,7 +7,7 @@
 #include "compiler/compiler.hpp"
 #include "engine/environment.hpp"
 #include <numkit/value/error.hpp>
-#include <numkit/core/engine.hpp>
+#include <numkit/engine/engine.hpp>
 #include "engine/stack_guard.hpp"
 #include "compiler/compiler_internal.hpp"
 

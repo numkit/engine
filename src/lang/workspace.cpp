@@ -23,8 +23,8 @@
 #include "engine/callback_builtin.hpp"
 #include "engine/engine_internal.hpp"
 #include "engine/environment.hpp"
-#include <numkit/core/engine.hpp>
-#include <numkit/core/plugin_loader.hpp>
+#include <numkit/engine/engine.hpp>
+#include <numkit/engine/plugin_loader.hpp>
 #include <numkit/sys/host_hooks.hpp>
 #include <numkit/sys/vfs.hpp>          // FileStat (exist / who -file / whos -file)
 #include <numkit/value/value.hpp>

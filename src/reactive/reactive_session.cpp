@@ -2,12 +2,12 @@
 #include <keel/exception.h>
 #include <keel/format.h>
 #include <keel/array.h>
-#include <numkit/core/reactive_session.hpp>
+#include <numkit/engine/reactive_session.hpp>
 
 #include "reactive/dependency_graph.hpp"
-#include <numkit/core/engine.hpp>
-#include <numkit/core/lexer.hpp>
-#include <numkit/core/parser.hpp>
+#include <numkit/engine/engine.hpp>
+#include <numkit/engine/lexer.hpp>
+#include <numkit/engine/parser.hpp>
 
 
 namespace numkit {

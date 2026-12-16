@@ -9,7 +9,7 @@
 #include <keel/string.h>
 #include "vm/internal.hpp"
 #include "vm/kernels.hpp"
-#include <numkit/core/types.hpp>
+#include <numkit/engine/types.hpp>
 #include <numkit/value/coercions.hpp>
 #include <numkit/value/error.hpp>
 #include <numkit/value/index.hpp>

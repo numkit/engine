@@ -9,9 +9,9 @@
 #include <keel/small_array.h>
 #include <keel/smart_ptr.h>
 #include <keel/string.h>
-#include <numkit/core/engine.hpp>
-#include <numkit/core/fusion_rule.hpp>
-#include <numkit/core/types.hpp>
+#include <numkit/engine/engine.hpp>
+#include <numkit/engine/fusion_rule.hpp>
+#include <numkit/engine/types.hpp>
 #include "engine/runtime_utils.hpp"
 #include <numkit/value/object.hpp>
 #include <numkit/value/value.hpp>

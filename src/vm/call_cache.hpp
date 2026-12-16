@@ -13,7 +13,7 @@
 #include <keel/string.h>
 #include "compiler/bytecode.hpp"
 #include "engine/code_registry.hpp"
-#include <numkit/core/types.hpp>
+#include <numkit/engine/types.hpp>
 
 namespace numkit {
 

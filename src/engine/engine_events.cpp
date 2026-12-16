@@ -7,8 +7,8 @@
 #include <keel/memory.h>
 #include <keel/smart_ptr.h>
 #include <keel/string.h>
-#include <numkit/core/engine.hpp>
-#include <numkit/core/engine_attachment.hpp>
+#include <numkit/engine/engine.hpp>
+#include <numkit/engine/engine_attachment.hpp>
 #include <numkit/value/argcheck.hpp>
 #include <numkit/value/error.hpp>
 #include <numkit/value/object.hpp>

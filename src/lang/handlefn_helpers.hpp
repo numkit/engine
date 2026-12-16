@@ -16,8 +16,8 @@
 #include <keel/string.h>
 #include <keel/utf8.h>
 #include <keel/array.h>
-#include <numkit/core/engine.hpp>
-#include <numkit/core/types.hpp>
+#include <numkit/engine/engine.hpp>
+#include <numkit/engine/types.hpp>
 #include <numkit/value/value.hpp>
 #include <numkit/value/fn_handle.hpp>
 #include <numkit/value/object.hpp>

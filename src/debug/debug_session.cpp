@@ -8,7 +8,7 @@
 #include <keel/hash_map.h>
 #include <keel/hash_set.h>
 #include <keel/array.h>
-#include <numkit/core/debug_session.hpp>
+#include <numkit/engine/debug_session.hpp>
 
 #include "compiler/bytecode.hpp"
 #include "compiler/compiler.hpp"
@@ -17,9 +17,9 @@
 #include "engine/engine_internal.hpp"
 #include "engine/environment.hpp"
 #include "vm/vm.hpp"
-#include <numkit/core/engine.hpp>
-#include <numkit/core/lexer.hpp>
-#include <numkit/core/parser.hpp>
+#include <numkit/engine/engine.hpp>
+#include <numkit/engine/lexer.hpp>
+#include <numkit/engine/parser.hpp>
 
 namespace numkit {
 

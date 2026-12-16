@@ -13,9 +13,9 @@
 #include <keel/smart_ptr.h>
 #include <keel/string.h>
 #include <keel/sync.h>
-#include <numkit/core/plugin_loader.hpp>
+#include <numkit/engine/plugin_loader.hpp>
 #include <numkit/value/error.hpp>
-#include <numkit/core/engine.hpp>
+#include <numkit/engine/engine.hpp>
 
 
 namespace numkit {

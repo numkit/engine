@@ -2,7 +2,7 @@
 #include <keel/core.h>
 #include <keel/array.h>
 #include "engine/environment.hpp"
-#include <numkit/core/types.hpp>
+#include <numkit/engine/types.hpp>
 
 namespace numkit {
 

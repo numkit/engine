@@ -15,7 +15,7 @@
 #include "engine/engine_internal.hpp"
 #include "engine/environment.hpp"
 #include "lang/lang_internal.hpp"
-#include <numkit/core/engine.hpp>
+#include <numkit/engine/engine.hpp>
 #include <numkit/sys/host_hooks.hpp>
 #include <numkit/sys/vfs.hpp>
 #include <numkit/value/error.hpp>

@@ -8,7 +8,7 @@
 #include <keel/string.h>
 #include "compiler/bytecode.hpp"
 #include <numkit/value/error.hpp>
-#include <numkit/core/types.hpp>
+#include <numkit/engine/types.hpp>
 #include <numkit/value/index.hpp>
 #include <numkit/value/value.hpp>
 #include <numkit/value/vm_fast.hpp>

@@ -7,7 +7,7 @@
 #include <keel/io.h>
 #include <keel/smart_ptr.h>
 #include <keel/string.h>
-#include <numkit/core/engine.hpp>
+#include <numkit/engine/engine.hpp>
 #include "engine/engine_internal.hpp"
 
 namespace numkit {

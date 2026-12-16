@@ -3,8 +3,8 @@
 #include <keel/array.h>
 #include "debug/debug_workspace.hpp"
 #include "compiler/bytecode.hpp"
-#include <numkit/core/engine.hpp>
-#include <numkit/core/types.hpp>
+#include <numkit/engine/engine.hpp>
+#include <numkit/engine/types.hpp>
 #include "vm/vm.hpp"
 
 namespace numkit {

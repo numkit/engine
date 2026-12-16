@@ -3,9 +3,9 @@
 
 #include <gtest/gtest.h>
 #include <keel/core.h>
-#include <numkit/core/debug_session.hpp>
-#include <numkit/core/engine.hpp>
-#include <numkit/core/reactive_session.hpp>
+#include <numkit/engine/debug_session.hpp>
+#include <numkit/engine/engine.hpp>
+#include <numkit/engine/reactive_session.hpp>
 #include <numkit/value/cell_ops.hpp>
 #include <numkit/value/struct_ops.hpp>
 

@@ -1,7 +1,7 @@
 #include <keel/core.h>
 #include <keel/format.h>
 #include <keel/utf8.h>
-#include <numkit/core/lexer.hpp>
+#include <numkit/engine/lexer.hpp>
 #include <numkit/value/error.hpp>
 
 namespace numkit {

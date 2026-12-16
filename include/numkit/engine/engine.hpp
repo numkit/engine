@@ -1,4 +1,4 @@
-// include/numkit/core/engine.hpp
+// include/numkit/engine/engine.hpp
 #pragma once
 
 #include <keel/array.h>
@@ -11,10 +11,10 @@
 #include <keel/small_array.h>
 #include <keel/smart_ptr.h>
 #include <keel/string.h>
-#include <numkit/core/ast.hpp>
-#include <numkit/core/debug_session.hpp>
-#include <numkit/core/fusion_rule.hpp>
-#include <numkit/core/types.hpp>
+#include <numkit/engine/ast.hpp>
+#include <numkit/engine/debug_session.hpp>
+#include <numkit/engine/fusion_rule.hpp>
+#include <numkit/engine/types.hpp>
 #include <numkit/sys/env.hpp>
 #include <numkit/sys/host_hooks.hpp>
 #include <numkit/sys/plugin.hpp>

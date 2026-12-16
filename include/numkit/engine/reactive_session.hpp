@@ -10,9 +10,9 @@
 #include <keel/ref.h>
 #include <keel/smart_ptr.h>
 #include <keel/string.h>
-#include <numkit/core/ast.hpp>
-#include <numkit/core/engine_attachment.hpp>
-#include <numkit/core/types.hpp>
+#include <numkit/engine/ast.hpp>
+#include <numkit/engine/engine_attachment.hpp>
+#include <numkit/engine/types.hpp>
 
 namespace numkit {
 

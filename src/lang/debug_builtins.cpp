@@ -11,7 +11,7 @@
 #include "debug/debugger.hpp"
 #include "engine/engine_internal.hpp"
 #include "lang/lang_internal.hpp"
-#include <numkit/core/engine.hpp>
+#include <numkit/engine/engine.hpp>
 #include <numkit/value/error.hpp>
 #include <numkit/value/value.hpp>
 #include <numkit/value/struct_ops.hpp>

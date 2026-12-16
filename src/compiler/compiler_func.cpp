@@ -7,7 +7,7 @@
 #include <numkit/value/error.hpp>
 #include <numkit/value/vm_fast.hpp>
 #include <numkit/value/text_format.hpp>
-#include <numkit/core/engine.hpp>
+#include <numkit/engine/engine.hpp>
 #include "engine/code_registry.hpp"
 #include "engine/stack_guard.hpp"
 #include "compiler/compiler_internal.hpp"

@@ -8,7 +8,7 @@
 #include <numkit/value/error.hpp>
 #include <numkit/value/fn_handle.hpp>
 #include <numkit/value/string_ops.hpp>
-#include <numkit/core/engine.hpp>
+#include <numkit/engine/engine.hpp>
 #include "engine/environment.hpp"
 #include "engine/stack_guard.hpp"
 #include "compiler/compiler_internal.hpp"

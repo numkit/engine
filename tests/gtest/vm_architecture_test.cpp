@@ -9,8 +9,8 @@
 #include "compiler/bytecode.hpp"
 #include "engine/code_registry.hpp"
 #include "vm/vm.hpp"
-#include <numkit/core/debug_session.hpp>
-#include <numkit/core/engine.hpp>
+#include <numkit/engine/debug_session.hpp>
+#include <numkit/engine/engine.hpp>
 
 using namespace numkit;
 
