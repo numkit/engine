@@ -1,6 +1,6 @@
 // src/engine/vm_host.cpp
 #include "vm/vm_host.hpp"
-#include "common/debugger.hpp"
+#include "common/debug_hook.hpp"
 #include "engine/class_system.hpp"
 #include "engine/engine_impl.hpp"
 #include "engine/eval_driver.hpp"
@@ -63,9 +63,9 @@ VmHost::persistentBucketPtr(keel::StringRef funcName)
     return engineImpl(eng_).funcs->persistentBucketPtr(funcName);
 }
 
-DebugController *VmHost::debugController() const noexcept
+DebugHook *VmHost::debugHook() const noexcept
 {
-    return engineImpl(eng_).session->debugController();
+    return engineImpl(eng_).session->debugHook();
 }
 
 bool VmHost::hasPendingFinalizers() const noexcept

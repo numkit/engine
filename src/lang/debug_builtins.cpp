@@ -8,7 +8,7 @@
 #include <keel/number.h>
 #include <keel/string.h>
 
-#include "common/debugger.hpp"
+#include "common/debug_hook.hpp"
 #include "engine/engine_impl.hpp"
 #include "engine/session_context.hpp"
 #include "lang/lang_internal.hpp"
@@ -58,7 +58,7 @@ void rt_dbstop(keel::ArrayRef<Value> args, keel::usize nargout,
 
     if (args.size() >= 2 && args[0].isText() && args[0].toString() == "if"
         && args[1].isText() && args[1].toString() == "error") {
-        sess.debugState().stopOnError = true;
+        sess.setStopOnError(true);
         if (nargout > 0)
             outs[0] = Value();
         return;
@@ -119,14 +119,14 @@ void rt_dbclear(keel::ArrayRef<Value> args, keel::usize,
     auto &bpm = sess.breakpoints();
     if (args.empty() || (args.size() == 1 && args[0].isText() && args[0].toString() == "all")) {
         bpm.clearAll();
-        sess.debugState().stopOnError = false;
+        sess.setStopOnError(false);
         outs[0] = Value();
         return;
     }
 
     if (args.size() >= 2 && args[0].isText() && args[0].toString() == "if"
         && args[1].isText() && args[1].toString() == "error") {
-        sess.debugState().stopOnError = false;
+        sess.setStopOnError(false);
         outs[0] = Value();
         return;
     }
@@ -171,7 +171,7 @@ void rt_dbstatus(keel::ArrayRef<Value>, keel::usize nargout,
     auto &sess = *engineImpl(eng).session;
     const auto &bpm = sess.breakpoints();
     const auto &bps = bpm.breakpoints();
-    const bool stopErr = sess.debugState().stopOnError;
+    const bool stopErr = sess.stopOnError();
 
     if (nargout > 0) {
         keel::Array<BreakpointManager::Breakpoint> active(mr);
@@ -224,7 +224,7 @@ void rt_dbcont(keel::ArrayRef<Value>, keel::usize,
                keel::MutArrayRef<Value> outs, CallContext &ctx)
 {
     Engine &eng = coreEngine(ctx);
-    auto *ctrl = engineImpl(eng).session->debugController();
+    auto *ctrl = engineImpl(eng).session->debugHook();
     if (!ctrl || !ctrl->isPaused()) {
         throw Error("dbcont: not currently stopped in debug mode",
                     0, 0, "dbcont", "", "numkit:dbcont:notDebugging");
@@ -237,7 +237,7 @@ void rt_dbquit(keel::ArrayRef<Value>, keel::usize,
                keel::MutArrayRef<Value> outs, CallContext &ctx)
 {
     Engine &eng = coreEngine(ctx);
-    auto *ctrl = engineImpl(eng).session->debugController();
+    auto *ctrl = engineImpl(eng).session->debugHook();
     if (!ctrl || !ctrl->isPaused()) {
         throw Error("dbquit: not currently stopped in debug mode",
                     0, 0, "dbquit", "", "numkit:dbquit:notDebugging");

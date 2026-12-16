@@ -56,8 +56,6 @@ public:
     void registerFunctionArity(keel::StringRef ns, keel::StringRef name, keel::i32 maxOut) override;
     void registerFunctionArity(keel::StringRef name, keel::i32 maxOut) override;
     using PluginContext::registerFunctions;
-    bool registerFunctionIfAbsent(keel::StringRef name, BuiltinFn fn);
-    bool registerFunctionIfAbsent(keel::StringRef ns, keel::StringRef name, BuiltinFn fn);
     void registerHostCallback(keel::StringRef ns, keel::StringRef name, HostCallbackFn fn, OpaqueFnPtr targetFn, void *userData) override;
 
     void registerDynamicFunction(keel::StringRef name, ExternalFunc func);
@@ -69,7 +67,6 @@ public:
     void registerBuiltinMSource(keel::StringRef src) override;
     void registerBuiltinClassSource(keel::StringRef src) override;
 
-    void deleteHandleObject(const Value &obj);
     Value isValidHandleObject(const Value &obj) const;
     keel::usize collectHandleCycles();
 
@@ -81,7 +78,6 @@ public:
 
     void setNamespaceMode(NamespaceMode mode) noexcept;
     NamespaceMode namespaceMode() const noexcept;
-    void markPluginNamespace(keel::StringRef topNs, bool isolated = false);
     bool isIsolatedPluginNamespace(keel::StringRef topNs) const;
     const keel::HashMap<keel::String, keel::SmallArray<keel::String, 2>> &shortNameIndex() const;
 
@@ -94,8 +90,6 @@ public:
 
     Value eval(keel::StringRef code, bool suppressTopLevelDisplay = false);
     Value eval(keel::StringRef code, Environment *scope, bool suppressTopLevelDisplay = false);
-    Value evalFileSource(keel::StringRef code, Environment *scope = nullptr, bool suppressEntryDisplay = false);
-    void evalMulti(keel::StringRef code, Environment *scope, keel::usize nargout, keel::MutArrayRef<Value> outs, bool suppressTopLevelDisplay = false);
     struct EvalResult {
         Value value; bool ok = true; bool debugStop = false;
         keel::String errorMessage; keel::String errorId;
@@ -106,15 +100,10 @@ public:
     EvalResult evalSafe(keel::StringRef code);
     EvalResult evalFileSourceSafe(keel::StringRef code, bool suppressEntryDisplay = false);
 
-    keel::Array<CallStackFrame> captureCallStack() const;
-    void setLastError(const Value &errStruct);
-    void resetLastError();
     Value lastError() const;
 
     void addFusionRule(FusionRule rule);
-    const keel::Array<FusionRule> &fusionRules() const;
     void setFusion(bool on);
-    bool fusionEnabled() const;
     keel::usize fusionHits() const;
     void resetFusionHits();
 
@@ -139,11 +128,9 @@ public:
     using OutputFunc = keel::Function<void(keel::StringRef)>;
     void setOutputFunc(OutputFunc f);
     OutputFunc swapOutputFunc(OutputFunc f);
-    const OutputFunc &outputFunc() const;
 
     using InputProvider = keel::Function<keel::String()>;
     void setInputProvider(InputProvider p);
-    const InputProvider &inputProvider() const;
 
     void setMaxRecursionDepth(keel::i32 depth);
     keel::i32 maxRecursionDepth() const noexcept;
@@ -157,7 +144,7 @@ public:
 
     void requestCancel() noexcept;
     void clearCancel() noexcept;
-    [[nodiscard]] bool isCancelRequested() const noexcept override; void checkCancelled() const override; void checkCancelledNow() const;
+    [[nodiscard]] bool isCancelRequested() const noexcept override; void checkCancelled() const override;
 
     void outputText(keel::StringRef s) override;
     PluginLoader &pluginLoader();
@@ -176,27 +163,11 @@ public:
     void rehashMFiles();
     void refreshStaleMFiles();
 
-    void reinstallConstants();
     void registerConstant(keel::StringRef name, Value val);
 
     Environment *callerEnv(keel::usize depth = 0u) const noexcept override;
     keel::i32 callerDepth() const;
-    bool isInsideFunctionCall() const;
     void assignToCaller(keel::i32 n, keel::StringRef name, Value val) override;
-    void assignInBase(keel::StringRef name, Value val);
-    keel::String inputName(keel::i32 k);
-    keel::i64 currentFunctionNargin() const;
-    keel::i64 currentFunctionNargout() const;
-    keel::i64 queryFunctionArity(const Value &target, bool isNargout);
-    Value makeOnCleanup(const Value &task);
-
-    void setTicTimer(TimePoint tp);
-    TimePoint ticTimer() const;
-    bool ticWasCalled() const;
-
-    void setLastWarn(keel::StringRef msg, keel::StringRef id = {});
-    const keel::String &lastWarnMsg() const noexcept;
-    const keel::String &lastWarnId() const noexcept;
 
     void setEnvVar(keel::StringRef name, keel::StringRef val);
     keel::String getEnvVar(keel::StringRef name) const;
@@ -214,9 +185,6 @@ public:
     void pushScriptOrigin(keel::StringRef fsName, keel::StringRef scriptDir);
     void pushScriptOrigin(keel::StringRef fsName, keel::StringRef scriptDir, keel::StringRef scriptFile);
     void popScriptOrigin();
-    const keel::String *currentScriptOrigin() const;
-    const keel::String *currentScriptDir() const;
-    const keel::String *currentScriptFile() const;
 
     const keel::String &cwd() const;
     void setCwd(keel::StringRef p);

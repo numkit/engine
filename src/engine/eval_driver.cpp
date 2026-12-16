@@ -19,7 +19,7 @@
 #include <numkit/value/cell_ops.hpp>
 #include <numkit/value/struct_ops.hpp>
 #include "compiler/compiler.hpp"
-#include "common/debugger.hpp"
+#include "common/debug_hook.hpp"
 #include "engine/class_system.hpp"
 #include "engine/engine_impl.hpp"
 #include "common/environment.hpp"
@@ -272,7 +272,7 @@ Value EvalDriver::evalBaseImpl(keel::StringRef code, bool suppressTopLevelDispla
         }
     } _scriptGuard{*this, isScript};
 
-    const bool splittable = (!eng_.session->debugState().observer) && ast
+    const bool splittable = (!eng_.session->debugHook()) && ast
                             && ast->type == NodeType::BLOCK
                             && ast->children.size() > 1;
     if (splittable) {
@@ -416,7 +416,7 @@ ExecStatus EvalDriver::debugResume(DebugAction action)
     if (!eng_.vm->isPaused())
         return ExecStatus::Completed;
 
-    if (auto *ctrl = eng_.session->debugController())
+    if (auto *ctrl = eng_.session->debugHook())
         ctrl->setResumeAction(action, eng_.vm->callDepth());
 
     ExecStatus status = eng_.vm->resumeExecution();

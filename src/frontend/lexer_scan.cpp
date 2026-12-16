@@ -1,6 +1,7 @@
 #include <keel/core.h>
 #include <keel/format.h>
 #include <keel/utf8.h>
+#include "frontend/lexer_scanner.hpp"
 #include <numkit/engine/lexer.hpp>
 #include <numkit/value/error.hpp>
 
@@ -84,7 +85,7 @@ TokenType lookupKeyword(keel::StringRef word) noexcept
 
 // ─── underscore validation in numbers ───────────────────────────────────
 
-void Lexer::validateUnderscores(keel::usize start, keel::usize end, keel::i32 startLine, keel::i32 startCol)
+void LexerScanner::validateUnderscores(keel::usize start, keel::usize end, keel::i32 startLine, keel::i32 startCol)
 {
     if (start >= end)
         return;
@@ -103,7 +104,7 @@ void Lexer::validateUnderscores(keel::usize start, keel::usize end, keel::i32 st
 
 // ─── read number ────────────────────────────────────────────────────────
 
-void Lexer::readNumber()
+void LexerScanner::readNumber()
 {
     keel::i32 startLine = line_;
     keel::i32 startCol = col_;
@@ -256,7 +257,7 @@ void Lexer::readNumber()
 
 // ─── read single-quoted string ──────────────────────────────────────────
 
-void Lexer::readString(keel::i32 startLine, keel::i32 startCol)
+void LexerScanner::readString(keel::i32 startLine, keel::i32 startCol)
 {
     advance();
     keel::String s;
@@ -282,7 +283,7 @@ void Lexer::readString(keel::i32 startLine, keel::i32 startCol)
 
 // ─── read double-quoted string (with escape sequences) ──────────────────
 
-void Lexer::readDoubleQuotedString(keel::i32 startLine, keel::i32 startCol)
+void LexerScanner::readDoubleQuotedString(keel::i32 startLine, keel::i32 startCol)
 {
     advance();
     keel::String s;
@@ -349,7 +350,7 @@ void Lexer::readDoubleQuotedString(keel::i32 startLine, keel::i32 startCol)
 
 // ─── read identifier / keyword ──────────────────────────────────────────
 
-void Lexer::readIdentifier()
+void LexerScanner::readIdentifier()
 {
     keel::i32 startLine = line_;
     keel::i32 startCol = col_;
@@ -364,7 +365,7 @@ void Lexer::readIdentifier()
 
 // ─── read operators / punctuation ───────────────────────────────────────
 
-bool Lexer::readOperator()
+bool LexerScanner::readOperator()
 {
     char c = peek();
     char c2 = peek(1);

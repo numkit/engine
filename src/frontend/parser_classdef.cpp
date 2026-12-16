@@ -3,6 +3,7 @@
 #include <keel/core.h>
 #include <keel/format.h>
 #include <keel/array.h>
+#include "frontend/parser_runner.hpp"
 #include <numkit/engine/parser.hpp>
 #include <numkit/value/error.hpp>
 
@@ -32,7 +33,7 @@ void promoteCondShortCircuitAnd(ASTNode *node)
 // Control flow
 // ============================================================
 
-ASTNodePtr Parser::parseIf()
+ASTNodePtr ParserRunner::parseIf()
 {
     NestingGuard guard(*this);
     auto [ln, cl] = loc();
@@ -66,7 +67,7 @@ ASTNodePtr Parser::parseIf()
     return node;
 }
 
-ASTNodePtr Parser::parseFor()
+ASTNodePtr ParserRunner::parseFor()
 {
     NestingGuard guard(*this);
     auto [ln, cl] = loc();
@@ -95,7 +96,7 @@ ASTNodePtr Parser::parseFor()
     return node;
 }
 
-ASTNodePtr Parser::parseWhile()
+ASTNodePtr ParserRunner::parseWhile()
 {
     NestingGuard guard(*this);
     auto [ln, cl] = loc();
@@ -114,7 +115,7 @@ ASTNodePtr Parser::parseWhile()
     return node;
 }
 
-ASTNodePtr Parser::parseSwitch()
+ASTNodePtr ParserRunner::parseSwitch()
 {
     NestingGuard guard(*this);
     auto [ln, cl] = loc();
@@ -144,7 +145,7 @@ ASTNodePtr Parser::parseSwitch()
     return node;
 }
 
-ASTNodePtr Parser::parseTryCatch()
+ASTNodePtr ParserRunner::parseTryCatch()
 {
     NestingGuard guard(*this);
     auto [ln, cl] = loc();
@@ -175,7 +176,7 @@ ASTNodePtr Parser::parseTryCatch()
     return node;
 }
 
-ASTNodePtr Parser::parseGlobalPersistent()
+ASTNodePtr ParserRunner::parseGlobalPersistent()
 {
     bool isGlobal = check(TokenType::KW_GLOBAL);
     auto [ln, cl] = loc();
@@ -196,7 +197,7 @@ ASTNodePtr Parser::parseGlobalPersistent()
 // Function definition
 // ============================================================
 
-bool Parser::probeHasOutputSignature() const
+bool ParserRunner::probeHasOutputSignature() const
 {
     if (current().type == TokenType::LBRACKET) {
         keel::usize probe = pos_ + 1;
@@ -219,7 +220,7 @@ bool Parser::probeHasOutputSignature() const
     return false;
 }
 
-ASTNodePtr Parser::parseFunctionDef()
+ASTNodePtr ParserRunner::parseFunctionDef()
 {
     auto [ln, cl] = loc();
     auto node = makeNode(NodeType::FUNCTION_DEF, ln, cl);
@@ -305,7 +306,7 @@ ASTNodePtr Parser::parseFunctionDef()
 // classdef
 // ============================================================
 
-ASTNodePtr Parser::parseClassDef()
+ASTNodePtr ParserRunner::parseClassDef()
 {
     auto [ln, cl] = loc();
     auto node = makeNode(NodeType::CLASSDEF_DEF, ln, cl);

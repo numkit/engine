@@ -2,7 +2,6 @@
 
 #include <keel/array.h>
 #include <keel/core.h>
-#include <keel/ref.h>
 #include <keel/string.h>
 
 namespace numkit {
@@ -71,12 +70,6 @@ enum class TokenType {
     KW_PERSISTENT,
     KW_CLASSDEF,
     DQSTRING,
-    // `%` line comments and `%{ ... %}` block comments — emitted by
-    // the lexer so downstream consumers (tools, formatters, the
-    // script-graph IDE viewer) can position themselves precisely
-    // around them. The parser silently skips COMMENT tokens through
-    // its centralized advance() helper, so script-level grammar is
-    // unaffected.
     COMMENT,
     RAW_CHAR,
     END_OF_INPUT
@@ -112,48 +105,6 @@ public:
 
 private:
     keel::String src_;
-    keel::usize pos_ = 0;
-    keel::i32 line_ = 1;
-    keel::i32 col_ = 1;
-    keel::Array<Token> tokens_;
-    keel::Array<char> bracketStack_;
-
-    char peek() const;
-    char peek(keel::i32 offset) const;
-    char advance();
-
-    keel::i32 bracketDepth() const;
-    bool inMatrixContext() const;
-    void pushBracket(char open);
-    void popBracket(char expected);
-
-    bool isAtLineStart() const;
-    bool isAtLineStart(keel::usize position) const;
-    bool isBlockCommentDelimiterLine(keel::usize position) const;
-
-    void skipSpacesAndComments();
-    void skipBlockComment();
-    void addToken(TokenType type, keel::StringRef val, keel::i32 line, keel::i32 col);
-    bool isValueToken(TokenType t) const;
-    bool isTransposeContext() const;
-
-    void readNumber();
-    void validateUnderscores(keel::usize start, keel::usize end, keel::i32 startLine, keel::i32 startCol);
-    void readString(keel::i32 startLine, keel::i32 startCol);
-    void readDoubleQuotedString(keel::i32 startLine, keel::i32 startCol);
-    void readIdentifier();
-    bool readOperator();
-
-    void insertImplicitComma();
-
-    [[noreturn]] void error(keel::StringRef msg);
-    [[noreturn]] void error(keel::StringRef msg, keel::i32 line, keel::i32 col);
-
-    static bool isDigit(char c);
-    static bool isAlpha(char c);
-    static bool isAlnum(char c);
-    static bool isXDigit(char c);
-    static char closingFor(char open);
 };
 
 } // namespace numkit

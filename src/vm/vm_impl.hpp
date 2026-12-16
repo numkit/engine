@@ -2,7 +2,7 @@
 // Private VM runtime state and frame-lifecycle contract (behind opaque VM::impl_).
 #pragma once
 
-#include "common/debugger.hpp"
+#include "common/debug_hook.hpp"
 #include "common/environment.hpp"
 #include "vm/call_cache.hpp"
 #include "vm/debug_state.hpp"
@@ -34,7 +34,7 @@ struct VmImpl
 
     VmFiber &activeFiber() noexcept { return *fibers.current(); }
     const VmFiber &activeFiber() const noexcept { return *fibers.current(); }
-    DebugController *debugCtl() noexcept { return host.debugController(); }
+    DebugHook *debugCtl() noexcept { return host.debugHook(); }
     Environment &frameScriptEnv(const CallFrame &f) const
     {
         return f.scriptScope ? *f.scriptScope : host.workspaceEnv();

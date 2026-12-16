@@ -22,7 +22,7 @@
 
 namespace numkit {
 
-class DebugController;
+class DebugHook;
 class Engine;
 class Environment;
 struct CallbackBuiltin;
@@ -86,7 +86,7 @@ public:
     bool invokeTieredJitTransposed(keel::StringRef funcName, keel::StringRef sourceText,
                                    keel::ArrayRef<Value> args, keel::usize nargout,
                                    keel::MutArrayRef<Value> outs) const;
-    DebugController *debugController() const noexcept;
+    DebugHook *debugHook() const noexcept;
 
     // ── Callable, external, and function-handle resolution ──────────────
     const BuiltinClass *findClass(keel::StringRef name) const;

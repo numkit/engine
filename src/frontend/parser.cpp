@@ -4,13 +4,14 @@
 #include <keel/hash_map.h>
 #include <keel/utf8.h>
 #include <keel/array.h>
+#include "frontend/parser_runner.hpp"
 #include <numkit/engine/parser.hpp>
 #include "common/stack_guard.hpp"
 #include <numkit/value/error.hpp>
 
 namespace numkit {
 
-Parser::NestingGuard::NestingGuard(Parser &parser)
+ParserRunner::NestingGuard::NestingGuard(ParserRunner &parser)
     : p(parser)
 {
     // Watermark before the depth limit: on small-stack hosts (WASM
@@ -42,9 +43,6 @@ Parser::Parser(keel::ArrayRef<Token> tokens)
         eof.col = 0;
         tokens_.push_back(keel::move(eof));
     }
-    // Skip past any leading COMMENT tokens so current() never returns
-    // one. The advance() helper maintains this invariant from here on.
-    skipPastComments();
 }
 
 Parser::Parser(keel::Array<Token> &&tokens)
@@ -58,16 +56,13 @@ Parser::Parser(keel::Array<Token> &&tokens)
         eof.col = 0;
         tokens_.push_back(keel::move(eof));
     }
-    // Skip past any leading COMMENT tokens so current() never returns
-    // one. The advance() helper maintains this invariant from here on.
-    skipPastComments();
 }
 
 // ============================================================
 // Навигация по токенам
 // ============================================================
 
-Parser::SourceLoc Parser::loc() const
+ParserRunner::SourceLoc ParserRunner::loc() const
 {
     return {current().line, current().col};
 }
@@ -76,26 +71,26 @@ Parser::SourceLoc Parser::loc() const
 // After advancing pos_ by one, skip past any COMMENT tokens — they
 // are pure lexical metadata for downstream tools (script-graph viewer,
 // formatters), not part of script grammar.
-void Parser::advance()
+void ParserRunner::advance()
 {
     if (pos_ < tokens_.size()) ++pos_;
     skipPastComments();
 }
 
-void Parser::skipPastComments()
+void ParserRunner::skipPastComments()
 {
     while (pos_ < tokens_.size() && tokens_[pos_].type == TokenType::COMMENT)
         ++pos_;
 }
 
-const Token &Parser::current() const
+const Token &ParserRunner::current() const
 {
     if (pos_ >= tokens_.size())
         return tokens_.back();
     return tokens_[pos_];
 }
 
-const Token &Parser::peekToken(keel::i32 off) const
+const Token &ParserRunner::peekToken(keel::i32 off) const
 {
     // COMMENT-aware lookahead: COMMENT tokens are transparent at the
     // parser level so peekToken(1) returns the next *real* token,
@@ -118,17 +113,17 @@ const Token &Parser::peekToken(keel::i32 off) const
     return tokens_[keel::as<keel::usize>(p)];
 }
 
-bool Parser::isAtEnd() const
+bool ParserRunner::isAtEnd() const
 {
     return current().type == TokenType::END_OF_INPUT;
 }
 
-bool Parser::check(TokenType t) const
+bool ParserRunner::check(TokenType t) const
 {
     return current().type == t;
 }
 
-bool Parser::match(TokenType t)
+bool ParserRunner::match(TokenType t)
 {
     if (check(t)) {
         advance();
@@ -137,7 +132,7 @@ bool Parser::match(TokenType t)
     return false;
 }
 
-Token Parser::consume(TokenType t, keel::StringRef msg)
+Token ParserRunner::consume(TokenType t, keel::StringRef msg)
 {
     if (check(t)) {
         Token result = tokens_[pos_].clone();
@@ -156,21 +151,21 @@ Token Parser::consume(TokenType t, keel::StringRef msg)
     throw numkit::Error(err.c_str());
 }
 
-void Parser::skipNewlines()
+void ParserRunner::skipNewlines()
 {
     while (!isAtEnd()
            && (check(TokenType::NEWLINE) || check(TokenType::SEMICOLON) || check(TokenType::COMMA)))
         advance();
 }
 
-void Parser::skipTerminators()
+void ParserRunner::skipTerminators()
 {
     while (!isAtEnd()
            && (check(TokenType::NEWLINE) || check(TokenType::SEMICOLON) || check(TokenType::COMMA)))
         advance();
 }
 
-bool Parser::consumeStmtTerminator(ASTNode &node)
+bool ParserRunner::consumeStmtTerminator(ASTNode &node)
 {
     if (check(TokenType::SEMICOLON) || check(TokenType::COMMA)) {
         // Record the terminator's position into the node BEFORE
@@ -188,7 +183,7 @@ bool Parser::consumeStmtTerminator(ASTNode &node)
     return false;
 }
 
-bool Parser::isTerminator(keel::ArrayRef<TokenType> terminators) const
+bool ParserRunner::isTerminator(keel::ArrayRef<TokenType> terminators) const
 {
     auto cur = current().type;
     for (auto t : terminators) {
@@ -203,7 +198,7 @@ bool Parser::isTerminator(keel::ArrayRef<TokenType> terminators) const
 // Обрабатывает hex (0x), binary (0b), octal (0o), подчёркивания
 // ============================================================
 
-keel::f64 Parser::parseDouble(keel::StringRef text, keel::i32 line, keel::i32 col)
+keel::f64 ParserRunner::parseDouble(keel::StringRef text, keel::i32 line, keel::i32 col)
 {
     // Убираем подчёркивания и суффикс i/j (для мнимых)
     keel::String clean;
@@ -267,7 +262,7 @@ keel::f64 Parser::parseDouble(keel::StringRef text, keel::i32 line, keel::i32 co
     return res.value();
 }
 
-void Parser::parseNumberLiteral(keel::StringRef text, ASTNode &dst, keel::i32 line, keel::i32 col)
+void ParserRunner::parseNumberLiteral(keel::StringRef text, ASTNode &dst, keel::i32 line, keel::i32 col)
 {
     keel::String clean;
     clean.reserve(text.size());
@@ -400,7 +395,7 @@ void hoistEndlessSubfunctions(ASTNode *fn, keel::Array<ASTNodePtr> &out)
 
 } // namespace
 
-ASTNodePtr Parser::parse()
+ASTNodePtr ParserRunner::parse()
 {
     auto [ln, cl] = loc();
     auto block = makeNode(NodeType::BLOCK, ln, cl);
@@ -437,7 +432,7 @@ ASTNodePtr Parser::parse()
 // Block
 // ============================================================
 
-ASTNodePtr Parser::parseBlock(keel::ArrayRef<TokenType> terminators)
+ASTNodePtr ParserRunner::parseBlock(keel::ArrayRef<TokenType> terminators)
 {
     NestingGuard guard(*this);
     auto [ln, cl] = loc();
@@ -457,6 +452,105 @@ ASTNodePtr Parser::parseBlock(keel::ArrayRef<TokenType> terminators)
         }
     }
     return block;
+}
+
+ASTNodePtr Parser::parse()
+{
+    ParserRunner runner(tokens_.as_ref());
+    return runner.parse();
+}
+
+bool primaryFunctionOfFile(keel::StringRef src, keel::String &name)
+{
+    keel::usize i = 0;
+    const keel::usize n = src.size();
+    if (src.starts_with("\xEF\xBB\xBF"))
+        i = 3;
+
+    auto readLine = [&]() -> keel::String {
+        keel::String s;
+        while (i < n && src[i] != '\n') s.push_back(src[i++]);
+        if (i < n) ++i;
+        if (!s.empty() && s.back() == '\r') s.pop_back();
+        return s;
+    };
+    auto stripLineComment = [](keel::StringRef line, bool &hasCont) -> keel::StringRef {
+        hasCont = false;
+        const keel::usize pct = line.find('%');
+        const keel::usize ell = line.find("...");
+        if (ell != keel::kInvalidIndex && (pct == keel::kInvalidIndex || ell < pct)) {
+            hasCont = true;
+            return line.substr(0, ell).trim();
+        }
+        if (pct != keel::kInvalidIndex)
+            return line.substr(0, pct).trim();
+        return line.trim();
+    };
+
+    keel::String header;
+    bool found = false;
+    keel::i32 blockCommentDepth = 0;
+
+    while (i < n) {
+        const keel::String raw = readLine();
+        const keel::StringRef trimmed = raw.as_ref().trim();
+        if (trimmed == "%{") {
+            ++blockCommentDepth;
+            continue;
+        }
+        if (trimmed == "%}") {
+            if (blockCommentDepth > 0) --blockCommentDepth;
+            continue;
+        }
+        if (blockCommentDepth > 0)
+            continue;
+
+        bool hasCont = false;
+        const keel::StringRef code = stripLineComment(trimmed, hasCont);
+        if (code.empty())
+            continue;
+
+        if (!(code.starts_with("function")
+              && (code.size() == 8 || keel::is_ascii_space(code[8])))) {
+            return false;
+        }
+        found = true;
+        header.assign(code);
+        while (hasCont && i < n) {
+            const keel::String more = readLine();
+            const keel::StringRef part = stripLineComment(more.as_ref(), hasCont);
+            if (!part.empty()) {
+                header.push_back(' ');
+                header.append(part);
+            }
+        }
+        break;
+    }
+
+    if (!found)
+        return false;
+
+    keel::usize namePos = 8u;
+    keel::usize eq = header.find('=');
+    if (eq != keel::kInvalidIndex) {
+        const keel::usize lp = header.find('(');
+        if (lp != keel::kInvalidIndex && lp < eq) eq = keel::kInvalidIndex;
+    }
+    if (eq != keel::kInvalidIndex)
+        namePos = eq + 1;
+
+    while (namePos < header.size() && keel::is_ascii_space(header[namePos]))
+        ++namePos;
+    if (namePos >= header.size())
+        return false;
+    if (!keel::is_ascii_alpha(header[namePos]) && header[namePos] != '_')
+        return false;
+    keel::usize end = namePos;
+    while (end < header.size()
+           && (keel::is_ascii_alnum(header[end]) || header[end] == '_'))
+        ++end;
+    name.assign(header.substr(namePos, end - namePos));
+    return !name.empty();
 }
 
 } // namespace numkit

@@ -14,6 +14,7 @@
 #include <keel/string.h>
 #include <keel/sync.h>
 #include <numkit/engine/plugin_loader.hpp>
+#include <numkit/sys/plugin.hpp>
 #include <numkit/value/error.hpp>
 #include <numkit/engine/engine.hpp>
 #include "engine/class_system.hpp"
@@ -35,9 +36,9 @@ public:
         if (!prefixNs_.empty()) {
             keel::usize dot = prefixNs_.find('.');
             keel::StringRef topNs = (dot != keel::kInvalidIndex) ? prefixNs_.substr(0, dot) : prefixNs_.as_ref();
-            engine_.markPluginNamespace(topNs, /*isolated=*/true);
+            engineImpl(engine_).funcs->markPluginNamespace(topNs, /*isolated=*/true);
         } else if (!defaultNs_.empty()) {
-            engine_.markPluginNamespace(defaultNs_, /*isolated=*/false);
+            engineImpl(engine_).funcs->markPluginNamespace(defaultNs_, /*isolated=*/false);
         }
     }
 
@@ -49,9 +50,9 @@ public:
         if (name.empty() || !fn) return;
         forEachTarget_(ns, name, [&](keel::StringRef targetNs, keel::StringRef fnName) {
             if (targetNs.empty())
-                engine_.registerFunctionIfAbsent(fnName, fn);
+                engineImpl(engine_).funcs->registerFunctionIfAbsent(fnName, fn);
             else
-                engine_.registerFunctionIfAbsent(targetNs, fnName, fn);
+                engineImpl(engine_).funcs->registerFunctionIfAbsent(targetNs, fnName, fn);
         });
     }
 
@@ -59,9 +60,9 @@ public:
         if (name.empty() || !fn) return;
         forEachTarget_(keel::StringRef{}, name, [&](keel::StringRef targetNs, keel::StringRef fnName) {
             if (targetNs.empty())
-                engine_.registerFunctionIfAbsent(fnName, fn);
+                engineImpl(engine_).funcs->registerFunctionIfAbsent(fnName, fn);
             else
-                engine_.registerFunctionIfAbsent(targetNs, fnName, fn);
+                engineImpl(engine_).funcs->registerFunctionIfAbsent(targetNs, fnName, fn);
         });
     }
 
@@ -97,7 +98,7 @@ private:
         } else {
             const keel::usize dot = ns.find('.');
             const keel::StringRef topNs = (dot != keel::kInvalidIndex) ? ns.substr(0, dot) : ns;
-            engine_.markPluginNamespace(topNs, /*isolated=*/false);
+            engineImpl(engine_).funcs->markPluginNamespace(topNs, /*isolated=*/false);
             fn(ns, name);
             if (dot != keel::kInvalidIndex)
                 fn(topNs, name);
@@ -144,7 +145,7 @@ public:
         } else {
             keel::usize dot = ns.find('.');
             keel::StringRef topNs = (dot != keel::kInvalidIndex) ? ns.substr(0, dot) : ns;
-            engine_.markPluginNamespace(topNs, /*isolated=*/false);
+            engineImpl(engine_).funcs->markPluginNamespace(topNs, /*isolated=*/false);
             if (dot != keel::kInvalidIndex) {
                 auto sharedFn = keel::make_arc<ExternalFunc>(keel::move(func));
                 engineImpl(engine_).funcs->registerDynamicFunctionIfAbsent(ns, name, makeSharedWrapper(sharedFn));
@@ -330,39 +331,55 @@ static bool sharedLibExistsInDir(keel::StringRef dir, keel::StringRef libName) {
 
 } // namespace
 
-PluginLoader::PluginLoader(Engine &engine)
-    : engine_(engine)
+struct PluginLoader::Impl
 {
-    auto addUnique = [&](keel::StringRef p) {
-        if (p.empty()) return;
-        keel::String norm = keel::path_normalize(p);
-        for (const auto &existing : searchPaths_) {
-            if (existing == norm) return;
+    explicit Impl(Engine &eng)
+        : engine(eng)
+    {
+        auto addUnique = [&](keel::StringRef p) {
+            if (p.empty()) return;
+            keel::String norm = keel::path_normalize(p);
+            for (const auto &existing : searchPaths) {
+                if (existing == norm) return;
+            }
+            searchPaths.push_back(keel::move(norm));
+        };
+
+        if (auto envMod = keel::env_get("NUMKIT_MODULES_PATH")) {
+            if (!envMod->empty()) addUnique(*envMod);
         }
-        searchPaths_.push_back(keel::move(norm));
-    };
 
-    if (auto envMod = keel::env_get("NUMKIT_MODULES_PATH")) {
-        if (!envMod->empty()) addUnique(*envMod);
+        addUnique(".");
+        addUnique("modules");
+        addUnique("../modules");
+        addUnique("..");
+
+        if (auto home = keel::fs_home_dir(); home.is_ok() && !home->empty()) {
+            addUnique(keel::path_join(*home, ".numkit", "modules"));
+        }
+
+        if (auto exeDir = keel::fs_exe_dir(); exeDir.is_ok() && !exeDir->empty()) {
+            addUnique(*exeDir);
+            addUnique(keel::path_join(*exeDir, "modules"));
+            addUnique(keel::path_join(*exeDir, "..", "modules"));
+            addUnique(keel::path_join(*exeDir, "..", ".."));
+            addUnique(keel::path_join(*exeDir, "..", "..", ".."));
+        }
     }
 
-    addUnique(".");
-    addUnique("modules");
-    addUnique("../modules");
-    addUnique("..");
+    void scanManifests();
 
-    if (auto home = keel::fs_home_dir(); home.is_ok() && !home->empty()) {
-        addUnique(keel::path_join(*home, ".numkit", "modules"));
-    }
+    Engine &engine;
+    keel::Array<keel::String> searchPaths;
+    keel::HashSet<keel::String> loadedPaths;
+    keel::HashMap<keel::String, keel::String> manifestIndex;
+    keel::HashSet<keel::String> varDeclCommands;
+    bool manifestsScanned = false;
+};
 
-    if (auto exeDir = keel::fs_exe_dir(); exeDir.is_ok() && !exeDir->empty()) {
-        addUnique(*exeDir);
-        addUnique(keel::path_join(*exeDir, "modules"));
-        addUnique(keel::path_join(*exeDir, "..", "modules"));
-        addUnique(keel::path_join(*exeDir, "..", ".."));
-        addUnique(keel::path_join(*exeDir, "..", "..", ".."));
-    }
-}
+PluginLoader::PluginLoader(Engine &engine)
+    : impl_(keel::make_unique<Impl>(engine))
+{}
 
 PluginLoader::~PluginLoader() = default;
 
@@ -393,7 +410,7 @@ bool PluginLoader::loadModule(keel::StringRef pathInput, keel::StringRef targetN
     keel::String cacheKey = targetNamespace.empty()
                                 ? normPath.clone()
                                 : keel::format("{}#{}", normPath, targetNamespace);
-    if (loadedPaths_.contains(cacheKey)) {
+    if (impl_->loadedPaths.contains(cacheKey)) {
         return true;
     }
 
@@ -463,31 +480,31 @@ bool PluginLoader::loadModule(keel::StringRef pathInput, keel::StringRef targetN
         stem = stem.substr(7);
     }
 
-    HostPluginContext ctx(engine_, targetNamespace, stem);
+    HostPluginContext ctx(impl_->engine, targetNamespace, stem);
     if (!initFn(ctx)) {
         keel::String msg = keel::format("loadmodule: initialization failed for '{}' (ABI mismatch)", pathInput);
         throw numkit::Error(msg.c_str());
     }
 
-    loadedPaths_.insert(keel::move(cacheKey));
+    impl_->loadedPaths.insert(keel::move(cacheKey));
     if (targetNamespace.empty()) {
-        loadedPaths_.insert(keel::move(normPath));
+        impl_->loadedPaths.insert(keel::move(normPath));
     }
     return true;
 }
 
 void PluginLoader::addSearchPath(keel::StringRef dir)
 {
-    searchPaths_.push_back(keel::String::from(dir));
-    manifestsScanned_ = false;
+    impl_->searchPaths.push_back(keel::String::from(dir));
+    impl_->manifestsScanned = false;
 }
 
-void PluginLoader::scanManifests_()
+void PluginLoader::Impl::scanManifests()
 {
-    if (manifestsScanned_) return;
-    manifestsScanned_ = true;
+    if (manifestsScanned) return;
+    manifestsScanned = true;
 
-    for (const auto &sp : searchPaths_) {
+    for (const auto &sp : searchPaths) {
         if (!keel::fs_exists(sp)) continue;
 
         auto checkManifest = [&](keel::StringRef manifestPath, keel::StringRef dir) {
@@ -500,17 +517,17 @@ void PluginLoader::scanManifests_()
                 if (!sharedLibExistsInDir(dir, libName)) return;
                 keel::String libPath = keel::path_join(dir, libName);
                 for (const auto &fn : funcs) {
-                    manifestIndex_.put(fn.clone(), libPath.clone());
+                    manifestIndex.put(fn.clone(), libPath.clone());
                 }
                 for (const auto &cmd : varDeclCmds) {
-                    varDeclCommands_.insert(cmd.clone());
+                    varDeclCommands.insert(cmd.clone());
                 }
                 keel::StringRef pkgName = libName.as_ref();
                 if (pkgName.starts_with("numkit_")) {
                     pkgName = pkgName.substr(7);
                 }
                 if (!pkgName.empty()) {
-                    manifestIndex_.put(keel::format("@pkg:{}", pkgName), keel::move(libPath));
+                    manifestIndex.put(keel::format("@pkg:{}", pkgName), keel::move(libPath));
                 }
             }
         };
@@ -541,11 +558,11 @@ void PluginLoader::scanManifests_()
 
 bool PluginLoader::tryAutoLoadForFunction(keel::StringRef functionName)
 {
-    scanManifests_();
+    impl_->scanManifests();
     keel::usize firstDot = functionName.find('.');
     if (firstDot != keel::kInvalidIndex) {
         keel::String pkgKey = keel::format("@pkg:{}", functionName.substr(0, firstDot));
-        const auto *libPath = manifestIndex_.get(pkgKey);
+        const auto *libPath = impl_->manifestIndex.get(pkgKey);
         if (libPath) {
             try {
                 return loadModule(*libPath);
@@ -557,7 +574,7 @@ bool PluginLoader::tryAutoLoadForFunction(keel::StringRef functionName)
         // (e.g. "dsp.IIRFilter" exported by numkit_signal).
     }
 
-    const auto *libPath = manifestIndex_.get(functionName);
+    const auto *libPath = impl_->manifestIndex.get(functionName);
     if (!libPath) {
         return false;
     }
@@ -574,8 +591,8 @@ keel::String PluginLoader::moduleProvidingFunction(keel::StringRef functionName)
     if (functionName.contains('.')) {
         return {};
     }
-    scanManifests_();
-    const auto *libPath = manifestIndex_.get(functionName);
+    impl_->scanManifests();
+    const auto *libPath = impl_->manifestIndex.get(functionName);
     if (!libPath) {
         return {};
     }
@@ -591,7 +608,7 @@ keel::String PluginLoader::moduleProvidingFunction(keel::StringRef functionName)
 
 keel::String PluginLoader::findPackageLibrary(keel::StringRef pkgNameInput)
 {
-    scanManifests_();
+    impl_->scanManifests();
     keel::StringRef pkg = pkgNameInput;
     if (pkg.starts_with("numkit_")) {
         pkg = pkg.substr(7);
@@ -599,7 +616,7 @@ keel::String PluginLoader::findPackageLibrary(keel::StringRef pkgNameInput)
         pkg = pkg.substr(7);
     }
     keel::String key = keel::format("@pkg:{}", pkg);
-    if (const auto *libPath = manifestIndex_.get(key)) {
+    if (const auto *libPath = impl_->manifestIndex.get(key)) {
         return libPath->clone();
     }
     return {};
@@ -607,21 +624,21 @@ keel::String PluginLoader::findPackageLibrary(keel::StringRef pkgNameInput)
 
 bool PluginLoader::isVarDeclCommand(keel::StringRef name)
 {
-    scanManifests_();
-    return varDeclCommands_.contains(name);
+    impl_->scanManifests();
+    return impl_->varDeclCommands.contains(name);
 }
 
 bool PluginLoader::isLoaded(keel::StringRef path) const
 {
     keel::String norm = keel::path_normalize(path);
-    return loadedPaths_.contains(norm);
+    return impl_->loadedPaths.contains(norm);
 }
 
 keel::Array<keel::String> PluginLoader::loadedModules() const
 {
     keel::Array<keel::String> out;
-    out.reserve(loadedPaths_.size());
-    for (const auto &p : loadedPaths_) {
+    out.reserve(impl_->loadedPaths.size());
+    for (const auto &p : impl_->loadedPaths) {
         out.push_back(p.clone());
     }
     return out;

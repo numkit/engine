@@ -8,7 +8,7 @@
 #include <keel/env.h>
 
 #include "compiler/compiler.hpp"
-#include "common/debugger.hpp"
+#include "common/debug_hook.hpp"
 #include "common/code_registry.hpp"
 #include "engine/compile_host.hpp"
 #include "engine/engine_impl.hpp"
@@ -85,7 +85,8 @@ EngineImpl::~EngineImpl()
     codeReg.reset();
 
     if (session) {
-        session->debug_.reset();
+        session->setDebugHook(nullptr);
+        session->breakpoints_.clearAll();
         session->workspaceEnv_.reset();
         session->constantsEnv_.reset();
         session->globalsEnv_.reset();
@@ -180,14 +181,6 @@ void Engine::registerFunctionArity(keel::StringRef name, keel::i32 maxOut)
 {
     impl_->funcs->registerFunctionArity(name, maxOut);
 }
-bool Engine::registerFunctionIfAbsent(keel::StringRef name, BuiltinFn fn)
-{
-    return impl_->funcs->registerFunctionIfAbsent(name, fn);
-}
-bool Engine::registerFunctionIfAbsent(keel::StringRef ns, keel::StringRef name, BuiltinFn fn)
-{
-    return impl_->funcs->registerFunctionIfAbsent(ns, name, fn);
-}
 void Engine::registerHostCallback(keel::StringRef ns, keel::StringRef name,
                                   HostCallbackFn fn, OpaqueFnPtr targetFn, void *userData)
 {
@@ -209,7 +202,6 @@ const BuiltinClass *Engine::findClass(keel::StringRef name) const { return impl_
 void Engine::registerBuiltinMSource(keel::StringRef src) { impl_->funcs->registerBuiltinMSource(src); }
 void Engine::registerBuiltinClassSource(keel::StringRef src) { impl_->classes->registerBuiltinClassSource(src); }
 
-void Engine::deleteHandleObject(const Value &obj) { impl_->classes->deleteHandleObject(obj); }
 Value Engine::isValidHandleObject(const Value &obj) const { return impl_->classes->isValidHandleObject(obj); }
 keel::usize Engine::collectHandleCycles() { return impl_->classes->collectHandleCycles(); }
 
@@ -233,7 +225,6 @@ void Engine::registerVarDeclCommand(keel::StringRef cmdName, PluginContext::VarD
 
 void Engine::setNamespaceMode(NamespaceMode mode) noexcept { impl_->funcs->setNamespaceMode(mode); }
 NamespaceMode Engine::namespaceMode() const noexcept { return impl_->funcs->namespaceMode(); }
-void Engine::markPluginNamespace(keel::StringRef topNs, bool isolated) { impl_->funcs->markPluginNamespace(topNs, isolated); }
 bool Engine::isIsolatedPluginNamespace(keel::StringRef topNs) const { return impl_->funcs->isIsolatedPluginNamespace(topNs); }
 const keel::HashMap<keel::String, keel::SmallArray<keel::String, 2>> &Engine::shortNameIndex() const
 {
@@ -261,30 +252,16 @@ Value Engine::eval(keel::StringRef code, Environment *scope, bool suppressTopLev
 {
     return impl_->eval->eval(code, scope, suppressTopLevelDisplay);
 }
-Value Engine::evalFileSource(keel::StringRef code, Environment *scope, bool suppressEntryDisplay)
-{
-    return impl_->eval->evalFileSource(code, scope, suppressEntryDisplay);
-}
-void Engine::evalMulti(keel::StringRef code, Environment *scope, keel::usize nargout,
-                       keel::MutArrayRef<Value> outs, bool suppressTopLevelDisplay)
-{
-    impl_->eval->evalMulti(code, scope, nargout, outs, suppressTopLevelDisplay);
-}
 Engine::EvalResult Engine::evalSafe(keel::StringRef code) { return impl_->eval->evalSafe(code); }
 Engine::EvalResult Engine::evalFileSourceSafe(keel::StringRef code, bool suppressEntryDisplay)
 {
     return impl_->eval->evalFileSourceSafe(code, suppressEntryDisplay);
 }
 
-keel::Array<CallStackFrame> Engine::captureCallStack() const { return impl_->eval->captureCallStack(); }
-void Engine::setLastError(const Value &errStruct) { impl_->session->setLastError(errStruct); }
-void Engine::resetLastError() { impl_->session->resetLastError(); }
 Value Engine::lastError() const { return impl_->session->lastError(); }
 
 void Engine::addFusionRule(FusionRule rule) { impl_->session->addFusionRule(keel::move(rule)); }
-const keel::Array<FusionRule> &Engine::fusionRules() const { return impl_->session->fusionRules(); }
 void Engine::setFusion(bool on) { impl_->session->setFusion(on); }
-bool Engine::fusionEnabled() const { return impl_->session->fusionEnabled(); }
 keel::usize Engine::fusionHits() const { return impl_->session->fusionHits(); }
 void Engine::resetFusionHits() { impl_->session->resetFusionHits(); }
 void Engine::setTreeFusion(TreeFusionMatchFn matchFn, TreeFusionExecFn execFn)
@@ -305,9 +282,7 @@ Engine::ClearScreenFunc Engine::swapClearScreenFunc(ClearScreenFunc f)
 void Engine::clearScreen() { impl_->session->clearScreen(); }
 void Engine::setOutputFunc(OutputFunc f) { impl_->session->setOutputFunc(keel::move(f)); }
 Engine::OutputFunc Engine::swapOutputFunc(OutputFunc f) { return impl_->session->swapOutputFunc(keel::move(f)); }
-const Engine::OutputFunc &Engine::outputFunc() const { return impl_->session->outputFunc(); }
 void Engine::setInputProvider(InputProvider p) { impl_->session->setInputProvider(keel::move(p)); }
-const Engine::InputProvider &Engine::inputProvider() const { return impl_->session->inputProvider(); }
 
 void Engine::setMaxRecursionDepth(keel::i32 depth) { impl_->session->setMaxRecursionDepth(depth); }
 keel::i32 Engine::maxRecursionDepth() const noexcept { return impl_->session->maxRecursionDepth(); }
@@ -332,7 +307,6 @@ void Engine::requestCancel() noexcept { impl_->session->requestCancel(); }
 void Engine::clearCancel() noexcept { impl_->session->clearCancel(); }
 bool Engine::isCancelRequested() const noexcept { return impl_->session->isCancelRequested(); }
 void Engine::checkCancelled() const { impl_->session->checkCancelled(); }
-void Engine::checkCancelledNow() const { impl_->session->checkCancelledNow(); }
 
 void Engine::outputText(keel::StringRef s) { impl_->session->outputText(s); }
 PluginLoader &Engine::pluginLoader() { return impl_->session->pluginLoader(); }
@@ -358,7 +332,6 @@ const keel::Array<keel::String> &Engine::path() const { return impl_->mfiles->pa
 void Engine::rehashMFiles() { impl_->mfiles->rehashMFiles(); }
 void Engine::refreshStaleMFiles() { impl_->mfiles->refreshStaleMFiles(); }
 
-void Engine::reinstallConstants() { impl_->session->reinstallConstants(); }
 void Engine::registerConstant(keel::StringRef name, Value val)
 {
     impl_->session->registerConstant(name, keel::move(val));
@@ -366,27 +339,11 @@ void Engine::registerConstant(keel::StringRef name, Value val)
 
 Environment *Engine::callerEnv(keel::usize depth) const noexcept { return impl_->eval->callerEnv(depth); }
 keel::i32 Engine::callerDepth() const { return impl_->eval->callerDepth(); }
-bool Engine::isInsideFunctionCall() const { return impl_->eval->isInsideFunctionCall(); }
 void Engine::assignToCaller(keel::i32 n, keel::StringRef name, Value val)
 {
     impl_->eval->assignToCaller(n, name, keel::move(val));
 }
-void Engine::assignInBase(keel::StringRef name, Value val) { impl_->eval->assignInBase(name, keel::move(val)); }
-keel::String Engine::inputName(keel::i32 k) { return impl_->eval->inputName(k); }
-keel::i64 Engine::currentFunctionNargin() const { return impl_->eval->currentFunctionNargin(); }
-keel::i64 Engine::currentFunctionNargout() const { return impl_->eval->currentFunctionNargout(); }
-keel::i64 Engine::queryFunctionArity(const Value &target, bool isNargout)
-{
-    return impl_->eval->queryFunctionArity(target, isNargout);
-}
-Value Engine::makeOnCleanup(const Value &task) { return impl_->classes->makeOnCleanup(task); }
 
-void Engine::setTicTimer(TimePoint tp) { impl_->session->setTicTimer(tp); }
-TimePoint Engine::ticTimer() const { return impl_->session->ticTimer(); }
-bool Engine::ticWasCalled() const { return impl_->session->ticWasCalled(); }
-void Engine::setLastWarn(keel::StringRef msg, keel::StringRef id) { impl_->session->setLastWarn(msg, id); }
-const keel::String &Engine::lastWarnMsg() const noexcept { return impl_->session->lastWarnMsg(); }
-const keel::String &Engine::lastWarnId() const noexcept { return impl_->session->lastWarnId(); }
 void Engine::setEnvVar(keel::StringRef name, keel::StringRef val) { impl_->session->setEnvVar(name, val); }
 keel::String Engine::getEnvVar(keel::StringRef name) const { return impl_->session->getEnvVar(name); }
 
@@ -419,9 +376,6 @@ void Engine::pushScriptOrigin(keel::StringRef fsName, keel::StringRef scriptDir,
     impl_->session->pushScriptOrigin(fsName, scriptDir, scriptFile);
 }
 void Engine::popScriptOrigin() { impl_->session->popScriptOrigin(); }
-const keel::String *Engine::currentScriptOrigin() const { return impl_->session->currentScriptOrigin(); }
-const keel::String *Engine::currentScriptDir() const { return impl_->session->currentScriptDir(); }
-const keel::String *Engine::currentScriptFile() const { return impl_->session->currentScriptFile(); }
 
 const keel::String &Engine::cwd() const { return impl_->session->fsContext().cwd(); }
 void Engine::setCwd(keel::StringRef p) { impl_->session->setCwd(p); }

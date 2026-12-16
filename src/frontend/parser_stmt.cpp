@@ -1,6 +1,7 @@
 #include <keel/core.h>
 #include <keel/format.h>
 #include <keel/array.h>
+#include "frontend/parser_runner.hpp"
 #include <numkit/engine/parser.hpp>
 #include <numkit/value/error.hpp>
 
@@ -10,7 +11,7 @@ namespace numkit {
 // Statements
 // ============================================================
 
-ASTNodePtr Parser::parseStatement()
+ASTNodePtr ParserRunner::parseStatement()
 {
     NestingGuard guard(*this);
     const bool firstStatement = (stmtOrdinal_ == 0);
@@ -102,7 +103,7 @@ ASTNodePtr Parser::parseStatement()
 //   children[] = аргументы (STRING_LITERAL)
 // ============================================================
 
-bool Parser::isCommandStyleCall() const
+bool ParserRunner::isCommandStyleCall() const
 {
     if (current().type != TokenType::IDENTIFIER)
         return false;
@@ -224,7 +225,7 @@ bool Parser::isCommandStyleCall() const
     }
 }
 
-ASTNodePtr Parser::parseCommandStyleCall()
+ASTNodePtr ParserRunner::parseCommandStyleCall()
 {
     auto [ln, cl] = loc();
 
@@ -289,7 +290,7 @@ ASTNodePtr Parser::parseCommandStyleCall()
     return node;
 }
 
-ASTNodePtr Parser::parseExpressionStatement()
+ASTNodePtr ParserRunner::parseExpressionStatement()
 {
     // Command-style вызов: clear all, grid on, cd dir, и т.д.
     // Проверяем ДО multi-assign и expression parsing.
@@ -368,7 +369,7 @@ ASTNodePtr Parser::parseExpressionStatement()
     return stmt;
 }
 
-ASTNodePtr Parser::tryMultiAssign()
+ASTNodePtr ParserRunner::tryMultiAssign()
 {
     // Мягкий разбор — возвращает nullptr без исключений при неудаче.
     // Поддерживает ~ (tilde) для игнорируемых выходов: [~, b] = func()

@@ -17,6 +17,7 @@
 #include "common/environment.hpp"
 #include "engine/class_system.hpp"
 #include "engine/engine_impl.hpp"
+#include "engine/eval_driver.hpp"
 #include "engine/func_registry.hpp"
 #include "engine/mfile_resolver.hpp"
 #include "engine/session_context.hpp"
@@ -321,7 +322,7 @@ void builtin_narginchk(keel::ArrayRef<Value> args, keel::usize,
     argcheck::checkNargin(args.size(), 2, 2, "narginchk");
     const keel::f64 lo = args[0].toScalar();
     const keel::f64 hi = args[1].toScalar();
-    const keel::i64 n = coreEngine(ctx).currentFunctionNargin();
+    const keel::i64 n = engineImpl(coreEngine(ctx)).eval->currentFunctionNargin();
     if (n >= 0) {
         if (keel::as<keel::f64>(n) < lo)
             throw Error("Not enough input arguments.",
@@ -347,7 +348,7 @@ void builtin_nargoutchk(keel::ArrayRef<Value> args, keel::usize,
         else outs[0] = Value::fromString("", mr);
         return;
     }
-    const keel::i64 n = coreEngine(ctx).currentFunctionNargout();
+    const keel::i64 n = engineImpl(coreEngine(ctx)).eval->currentFunctionNargout();
     if (n >= 0) {
         if (keel::as<keel::f64>(n) < lo)
             throw Error("Not enough output arguments.",
@@ -508,7 +509,7 @@ void builtin_delete(keel::ArrayRef<Value> args, keel::usize, keel::MutArrayRef<V
             if (engineImpl(coreEngine(ctx)).session->notifyAttachmentsDeleteObject(a))
                 continue;
             if (objects::isHandle(a)) {
-                coreEngine(ctx).deleteHandleObject(a);
+                engineImpl(coreEngine(ctx)).classes->deleteHandleObject(a);
                 continue;
             }
         } else if (a.isObject() && objects::isHandle(a)) {

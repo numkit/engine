@@ -12,7 +12,7 @@
 #include <keel/smart_ptr.h>
 #include <keel/string.h>
 #include "common/bytecode.hpp"
-#include "common/debugger.hpp"
+#include "common/debug_hook.hpp"
 #include "common/callback_builtin.hpp"
 #include "common/environment.hpp"
 #include "vm/call_cache.hpp"
@@ -119,7 +119,7 @@ struct VmFiber
         return frames.empty() ? nullptr : frames.back().R;
     }
 
-    void ensureRegCapacity(keel::usize needed, DebugController *dbgCtl)
+    void ensureRegCapacity(keel::usize needed, DebugHook *dbgCtl)
     {
         if (needed <= regStack.size())
             return;
@@ -137,7 +137,7 @@ struct VmFiber
         }
     }
 
-    void writeRegAtOffset(keel::usize regOffset, Value val, DebugController *dbgCtl)
+    void writeRegAtOffset(keel::usize regOffset, Value val, DebugHook *dbgCtl)
     {
         ensureRegCapacity(regOffset + 1u, dbgCtl);
         regStack[regOffset] = keel::move(val);

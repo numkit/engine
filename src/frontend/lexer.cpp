@@ -2,6 +2,7 @@
 #include <keel/format.h>
 #include <keel/utf8.h>
 #include <keel/array.h>
+#include "frontend/lexer_scanner.hpp"
 #include <numkit/engine/lexer.hpp>
 #include <numkit/value/error.hpp>
 
@@ -9,34 +10,34 @@ namespace numkit {
 
 // ─── safe ctype wrappers ────────────────────────────────────────────────
 
-bool Lexer::isDigit(char c)
+bool LexerScanner::isDigit(char c)
 {
     return keel::is_ascii_digit(c);
 }
 
-bool Lexer::isAlpha(char c)
+bool LexerScanner::isAlpha(char c)
 {
     return keel::is_ascii_alpha(c);
 }
 
-bool Lexer::isAlnum(char c)
+bool LexerScanner::isAlnum(char c)
 {
     return keel::is_ascii_alnum(c);
 }
 
-bool Lexer::isXDigit(char c)
+bool LexerScanner::isXDigit(char c)
 {
     return keel::is_ascii_hex_digit(c);
 }
 
 // ─── error helpers ──────────────────────────────────────────────────────
 
-void Lexer::error(keel::StringRef msg)
+void LexerScanner::error(keel::StringRef msg)
 {
     error(msg, line_, col_);
 }
 
-void Lexer::error(keel::StringRef msg, keel::i32 line, keel::i32 col)
+void LexerScanner::error(keel::StringRef msg, keel::i32 line, keel::i32 col)
 {
     keel::String err = keel::format("{} at line {} col {}", msg, line, col);
     throw numkit::Error(err.c_str());
@@ -68,12 +69,12 @@ Lexer::Lexer(keel::StringRef source)
     }
 }
 
-char Lexer::peek() const
+char LexerScanner::peek() const
 {
     return pos_ < src_.size() ? src_[pos_] : '\0';
 }
 
-char Lexer::peek(keel::i32 offset) const
+char LexerScanner::peek(keel::i32 offset) const
 {
     keel::i64 p = keel::as<keel::i64>(pos_) + offset;
     if (p < 0 || keel::as<keel::usize>(p) >= src_.size())
@@ -81,7 +82,7 @@ char Lexer::peek(keel::i32 offset) const
     return src_[keel::as<keel::usize>(p)];
 }
 
-char Lexer::advance()
+char LexerScanner::advance()
 {
     if (pos_ >= src_.size())
         return '\0';
@@ -95,24 +96,24 @@ char Lexer::advance()
     return c;
 }
 
-void Lexer::addToken(TokenType type, keel::StringRef val, keel::i32 line, keel::i32 col)
+void LexerScanner::addToken(TokenType type, keel::StringRef val, keel::i32 line, keel::i32 col)
 {
     tokens_.push_back(Token{type, keel::String::from(val), line, col, line_, col_});
 }
 
 // ─── bracket tracking ──────────────────────────────────────────────────
 
-keel::i32 Lexer::bracketDepth() const
+keel::i32 LexerScanner::bracketDepth() const
 {
     return keel::as<keel::i32>(bracketStack_.size());
 }
 
-bool Lexer::inMatrixContext() const
+bool LexerScanner::inMatrixContext() const
 {
     return !bracketStack_.empty() && (bracketStack_.back() == '[' || bracketStack_.back() == '{');
 }
 
-char Lexer::closingFor(char open)
+char LexerScanner::closingFor(char open)
 {
     switch (open) {
     case '(':
@@ -126,12 +127,12 @@ char Lexer::closingFor(char open)
     }
 }
 
-void Lexer::pushBracket(char open)
+void LexerScanner::pushBracket(char open)
 {
     bracketStack_.push_back(open);
 }
 
-void Lexer::popBracket(char expected)
+void LexerScanner::popBracket(char expected)
 {
     if (bracketStack_.empty()) {
         keel::String msg = keel::format("Unexpected closing '{}' without matching open", expected);
@@ -149,12 +150,12 @@ void Lexer::popBracket(char expected)
 
 // ─── line-start check ───────────────────────────────────────────────────
 
-bool Lexer::isAtLineStart() const
+bool LexerScanner::isAtLineStart() const
 {
     return isAtLineStart(pos_);
 }
 
-bool Lexer::isAtLineStart(keel::usize position) const
+bool LexerScanner::isAtLineStart(keel::usize position) const
 {
     if (position == 0)
         return true;
@@ -169,7 +170,7 @@ bool Lexer::isAtLineStart(keel::usize position) const
     return true;
 }
 
-bool Lexer::isBlockCommentDelimiterLine(keel::usize position) const
+bool LexerScanner::isBlockCommentDelimiterLine(keel::usize position) const
 {
     if (!isAtLineStart(position))
         return false;
@@ -185,7 +186,7 @@ bool Lexer::isBlockCommentDelimiterLine(keel::usize position) const
 
 // ─── context checks ────────────────────────────────────────────────────
 
-bool Lexer::isValueToken(TokenType t) const
+bool LexerScanner::isValueToken(TokenType t) const
 {
     switch (t) {
     case TokenType::NUMBER:
@@ -207,7 +208,7 @@ bool Lexer::isValueToken(TokenType t) const
     }
 }
 
-bool Lexer::isTransposeContext() const
+bool LexerScanner::isTransposeContext() const
 {
     if (tokens_.empty())
         return false;
@@ -224,7 +225,7 @@ bool Lexer::isTransposeContext() const
 
 // ─── implicit comma inside [] and {} ────────────────────────────────────
 
-void Lexer::insertImplicitComma()
+void LexerScanner::insertImplicitComma()
 {
     if (!inMatrixContext() || tokens_.empty())
         return;
@@ -304,7 +305,7 @@ void Lexer::insertImplicitComma()
 
 // ─── block comment %{ ... %} ───────────────────────────────────────────
 
-void Lexer::skipBlockComment()
+void LexerScanner::skipBlockComment()
 {
     // Capture start position + raw text so we can emit a single
     // COMMENT token spanning the whole block. The parser silently
@@ -353,7 +354,7 @@ void Lexer::skipBlockComment()
 
 // ─── skip spaces, comments, line continuation ──────────────────────────
 
-void Lexer::skipSpacesAndComments()
+void LexerScanner::skipSpacesAndComments()
 {
     while (pos_ < src_.size()) {
         char c = peek();
@@ -401,7 +402,7 @@ void Lexer::skipSpacesAndComments()
 
 // ─── main tokenization loop ────────────────────────────────────────────
 
-keel::Array<Token> Lexer::tokenize()
+keel::Array<Token> LexerScanner::tokenize()
 {
     tokens_.clear();
     bracketStack_.clear();
@@ -486,6 +487,12 @@ keel::Array<Token> Lexer::tokenize()
 
     addToken(TokenType::END_OF_INPUT, "", line_, col_);
     return keel::move(tokens_);
+}
+
+keel::Array<Token> Lexer::tokenize()
+{
+    LexerScanner scanner(src_.as_ref());
+    return scanner.tokenize();
 }
 
 } // namespace numkit

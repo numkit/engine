@@ -4,19 +4,20 @@
 #include <keel/format.h>
 #include <keel/number.h>
 #include <keel/utf8.h>
+#include "frontend/parser_runner.hpp"
 #include <numkit/engine/parser.hpp>
 #include <numkit/value/error.hpp>
 
 namespace numkit {
 
-ASTNodePtr Parser::parseExpression()
+ASTNodePtr ParserRunner::parseExpression()
 {
     NestingGuard guard(*this);
     return parseShortCircuitOr();
 }
 
 // || (short-circuit OR) — самый низкий приоритет
-ASTNodePtr Parser::parseShortCircuitOr()
+ASTNodePtr ParserRunner::parseShortCircuitOr()
 {
     auto left = parseShortCircuitAnd();
     while (check(TokenType::OR_SHORT)) {
@@ -33,7 +34,7 @@ ASTNodePtr Parser::parseShortCircuitOr()
 }
 
 // && (short-circuit AND)
-ASTNodePtr Parser::parseShortCircuitAnd()
+ASTNodePtr ParserRunner::parseShortCircuitAnd()
 {
     auto left = parseElementOr();
     while (check(TokenType::AND_SHORT)) {
@@ -50,7 +51,7 @@ ASTNodePtr Parser::parseShortCircuitAnd()
 }
 
 // | (element-wise OR)
-ASTNodePtr Parser::parseElementOr()
+ASTNodePtr ParserRunner::parseElementOr()
 {
     auto left = parseElementAnd();
     while (check(TokenType::OR)) {
@@ -67,7 +68,7 @@ ASTNodePtr Parser::parseElementOr()
 }
 
 // & (element-wise AND)
-ASTNodePtr Parser::parseElementAnd()
+ASTNodePtr ParserRunner::parseElementAnd()
 {
     auto left = parseComparison();
     while (check(TokenType::AND)) {
@@ -83,7 +84,7 @@ ASTNodePtr Parser::parseElementAnd()
     return left;
 }
 
-ASTNodePtr Parser::parseComparison()
+ASTNodePtr ParserRunner::parseComparison()
 {
     auto left = parseColon();
     while (check(TokenType::EQ) || check(TokenType::NEQ) || check(TokenType::LT)
@@ -100,7 +101,7 @@ ASTNodePtr Parser::parseComparison()
     return left;
 }
 
-ASTNodePtr Parser::parseColon()
+ASTNodePtr ParserRunner::parseColon()
 {
     auto start = parseAddSub();
     if (check(TokenType::COLON)) {
@@ -123,7 +124,7 @@ ASTNodePtr Parser::parseColon()
     return start;
 }
 
-ASTNodePtr Parser::parseAddSub()
+ASTNodePtr ParserRunner::parseAddSub()
 {
     auto left = parseMulDiv();
     while (check(TokenType::PLUS) || check(TokenType::MINUS)) {
@@ -139,7 +140,7 @@ ASTNodePtr Parser::parseAddSub()
     return left;
 }
 
-ASTNodePtr Parser::parseMulDiv()
+ASTNodePtr ParserRunner::parseMulDiv()
 {
     auto left = parseUnary();
     while (check(TokenType::STAR) || check(TokenType::SLASH) || check(TokenType::BACKSLASH)
@@ -158,7 +159,7 @@ ASTNodePtr Parser::parseMulDiv()
 }
 
 // FIX #4: unary plus создаёт узел AST (для совместимости с uplus)
-ASTNodePtr Parser::parseUnary()
+ASTNodePtr ParserRunner::parseUnary()
 {
     if (check(TokenType::MINUS)) {
         auto [ln, cl] = loc();
@@ -187,7 +188,7 @@ ASTNodePtr Parser::parseUnary()
     return parsePower();
 }
 
-ASTNodePtr Parser::parsePower()
+ASTNodePtr ParserRunner::parsePower()
 {
     auto parsePowerExponent = [&](const auto &self) -> ASTNodePtr {
         if (check(TokenType::MINUS)) {
@@ -231,7 +232,7 @@ ASTNodePtr Parser::parsePower()
     return left;
 }
 
-ASTNodePtr Parser::parsePostfix()
+ASTNodePtr ParserRunner::parsePostfix()
 {
     auto node = parsePrimary();
     while (true) {
@@ -329,7 +330,7 @@ ASTNodePtr Parser::parsePostfix()
     return node;
 }
 
-ASTNodePtr Parser::parsePrimary()
+ASTNodePtr ParserRunner::parsePrimary()
 {
     NestingGuard guard(*this);
     auto [ln, cl] = loc();
@@ -443,7 +444,7 @@ ASTNodePtr Parser::parsePrimary()
 // Anonymous functions
 // ============================================================
 
-ASTNodePtr Parser::parseAnonFunc()
+ASTNodePtr ParserRunner::parseAnonFunc()
 {
     auto [ln, cl] = loc();
     const keel::usize atPos = pos_;   // index of '@' — start of the source span
@@ -485,7 +486,7 @@ ASTNodePtr Parser::parseAnonFunc()
 // char/string literals re-quoted (internal quotes doubled). This reproduces
 // reference func2str normalization (`@(x) x + 1` -> `@(x)x+1`, while
 // `' world'` keeps its interior space).
-keel::String Parser::reconstructAnonSource(keel::usize from, keel::usize to) const
+keel::String ParserRunner::reconstructAnonSource(keel::usize from, keel::usize to) const
 {
     keel::String s;
     for (keel::usize i = from; i < to && i < tokens_.size(); ++i) {
@@ -525,7 +526,7 @@ keel::String Parser::reconstructAnonSource(keel::usize from, keel::usize to) con
 // Array / Cell literals (общий код)
 // ============================================================
 
-ASTNodePtr Parser::parseArrayLiteral(TokenType open, TokenType close, NodeType nodeType)
+ASTNodePtr ParserRunner::parseArrayLiteral(TokenType open, TokenType close, NodeType nodeType)
 {
     NestingGuard guard(*this);
     auto [ln, cl] = loc();
@@ -576,13 +577,13 @@ ASTNodePtr Parser::parseArrayLiteral(TokenType open, TokenType close, NodeType n
     return node;
 }
 
-ASTNodePtr Parser::parseMatrixLiteral()
+ASTNodePtr ParserRunner::parseMatrixLiteral()
 {
     NestingGuard guard(*this);
     return parseArrayLiteral(TokenType::LBRACKET, TokenType::RBRACKET, NodeType::MATRIX_LITERAL);
 }
 
-ASTNodePtr Parser::parseCellLiteral()
+ASTNodePtr ParserRunner::parseCellLiteral()
 {
     NestingGuard guard(*this);
     return parseArrayLiteral(TokenType::LBRACE, TokenType::RBRACE, NodeType::CELL_LITERAL);

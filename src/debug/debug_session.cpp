@@ -13,7 +13,7 @@
 #include "common/bytecode.hpp"
 #include "compiler/compiler.hpp"
 #include "debug/debug_workspace.hpp"
-#include "common/debugger.hpp"
+#include "debug/debugger.hpp"
 #include "engine/engine_impl.hpp"
 #include "common/environment.hpp"
 #include "engine/eval_driver.hpp"
@@ -47,7 +47,8 @@ struct DebugSession::Impl
     ASTNodePtr ast;
     keel::String errorMsg;
     keel::i32 errorLine = 0;
-    keel::Arc<SessionObserver> observer;
+    SessionObserver observer;
+    DebugController controller;
     DebugWorkspace ws;
     keel::usize selectedDepth = 0;
     keel::Array<keel::String> watches;
@@ -61,7 +62,7 @@ struct DebugSession::Impl
     explicit Impl(Engine &eng)
         : engine(eng)
         , chunk(keel::make_unique<BytecodeChunk>())
-        , observer(keel::make_arc<SessionObserver>())
+        , controller(&observer, &engineImpl(eng).session->breakpoints())
     {}
 
     void deactivate()
@@ -70,9 +71,9 @@ struct DebugSession::Impl
             return;
         active = false;
         auto &impl = engineImpl(engine);
-        if (auto *ctl = impl.session->debugController())
-            ctl->setPaused(false);
-        impl.session->setDebugObserver(nullptr);
+        controller.setPaused(false);
+        if (impl.session->debugHook() == &controller)
+            impl.session->setDebugHook(nullptr);
         if (auto *vm = impl.vm.get()) {
             vm->abortPausedExecution();
             vm->setStopOnError(false);
@@ -87,10 +88,9 @@ struct DebugSession::Impl
 
     keel::String frameFocusLine() const
     {
-        auto *ctl = engineImpl(engine).session->debugController();
-        if (!ctl || ctl->callStack().empty())
+        if (controller.callStack().empty())
             return {};
-        const auto &stack = ctl->callStack();
+        const auto &stack = controller.callStack();
         keel::usize depth = selectedDepth < stack.size() ? selectedDepth : stack.size() - 1;
         const auto &sf = stack[stack.size() - 1 - depth];
         keel::StringRef fn = sf.functionName.empty()
@@ -101,10 +101,7 @@ struct DebugSession::Impl
 
     keel::String formatDbStack() const
     {
-        auto *ctl = engineImpl(engine).session->debugController();
-        if (!ctl)
-            return {};
-        const auto &stack = ctl->callStack();
+        const auto &stack = controller.callStack();
         keel::String out;
         for (keel::usize i = 0; i < stack.size(); ++i) {
             const auto &sf = stack[stack.size() - 1 - i];
@@ -126,10 +123,9 @@ struct DebugSession::Impl
 
         auto &eimpl = engineImpl(engine);
         while (status == ExecStatus::Paused) {
-            auto *ctl = eimpl.session->debugController();
-            if (!ctl || ctl->callStack().empty())
+            if (controller.callStack().empty())
                 break;
-            keel::u16 line = ctl->currentFrame()->line;
+            keel::u16 line = controller.currentFrame()->line;
             keel::String cond = eimpl.session->breakpoints().conditionForLine(line);
             if (cond.empty())
                 break;
@@ -155,14 +151,8 @@ struct DebugSession::Impl
     keel::String runInDebugScope(keel::StringRef code, bool applyChanges)
     {
         auto &eimpl = engineImpl(engine);
-        auto *ctl = eimpl.session->debugController();
-        keel::Array<DebugCallFrame> savedCallStack;
-        keel::u16 savedLine = 0;
-        if (ctl) {
-            savedCallStack = ctl->callStack().clone();
-            if (ctl->currentFrame())
-                savedLine = ctl->currentFrame()->line;
-        }
+        keel::Array<DebugCallFrame> savedCallStack = controller.callStack().clone();
+        keel::u16 savedLine = controller.currentFrame() ? controller.currentFrame()->line : 0;
         auto savedVMState = eimpl.vm->savePausedState();
 
         auto &genv = engine.workspaceEnv();
@@ -174,7 +164,7 @@ struct DebugSession::Impl
         keel::HashSet<keel::String> preEvalGlobals = genv.globalNames().clone();
         keel::Array<Import> preEvalImports = genv.activeImports().clone();
 
-        eimpl.session->setDebugObserver(nullptr);
+        eimpl.session->setDebugHook(nullptr);
 
         keel::HashSet<keel::String> injectedNames;
         genv.clearAll();
@@ -234,12 +224,10 @@ struct DebugSession::Impl
                     clearScreenPending = true;
                 });
             }
-            eimpl.session->setDebugObserver(observer);
-            if (auto *c = eimpl.session->debugController()) {
-                c->callStack() = savedCallStack.clone();
-                c->setLastLine(savedLine);
-                c->setPaused(true);
-            }
+            eimpl.session->setDebugHook(&controller);
+            controller.callStack() = savedCallStack.clone();
+            controller.setLastLine(savedLine);
+            controller.setPaused(true);
         };
 
         if (applyChanges) try {
@@ -334,7 +322,7 @@ ExecStatus DebugSession::start(keel::StringRef code)
         impl_->outputBuf.clear();
         impl_->clearScreenPending = true;
     });
-    eimpl.session->setDebugObserver(impl_->observer);
+    eimpl.session->setDebugHook(&impl_->controller);
     impl_->active = true;
 
     try {
@@ -367,7 +355,7 @@ ExecStatus DebugSession::start(keel::StringRef code)
         auto *compiler = eimpl.compiler.get();
         *impl_->chunk = compiler->compile(impl_->ast.get(), src);
 
-        const bool stopErr = impl_->stopOnError || eimpl.session->debugState().stopOnError;
+        const bool stopErr = impl_->stopOnError || eimpl.session->stopOnError();
         eimpl.vm->setStopOnError(stopErr);
 
         const bool runToStop = stopErr || !eimpl.session->breakpoints().breakpoints().empty();
@@ -378,8 +366,7 @@ ExecStatus DebugSession::start(keel::StringRef code)
 
         if (status == ExecStatus::Paused) {
             impl_->selectedDepth = 0;
-            if (auto *ctl = eimpl.session->debugController())
-                ctl->setPaused(true);
+            impl_->controller.setPaused(true);
             impl_->ws.bindVMFrame(*eimpl.vm, impl_->engine, impl_->selectedDepth);
         } else {
             eimpl.eval->syncVMToWorkspace();
@@ -408,10 +395,8 @@ ExecStatus DebugSession::resume(DebugAction action)
     auto &eimpl = engineImpl(impl_->engine);
     impl_->outputBuf.clear();
     impl_->clearScreenPending = false;
-    if (auto *ctl = eimpl.session->debugController()) {
-        ctl->setPaused(false);
-        keel::discard(ctl->takeRequestedAction());
-    }
+    impl_->controller.setPaused(false);
+    keel::discard(impl_->controller.takeRequestedAction());
 
     eimpl.vm->setFrameDynVars(impl_->ws.overlay().empty() ? nullptr : &impl_->ws.overlay());
     impl_->ws.unbindFrame();
@@ -422,8 +407,7 @@ ExecStatus DebugSession::resume(DebugAction action)
 
         if (status == ExecStatus::Paused) {
             impl_->selectedDepth = 0;
-            if (auto *ctl = eimpl.session->debugController())
-                ctl->setPaused(true);
+            impl_->controller.setPaused(true);
             impl_->ws.bindVMFrame(*eimpl.vm, impl_->engine, impl_->selectedDepth);
         } else {
             eimpl.eval->syncVMToWorkspace();
@@ -462,7 +446,7 @@ void DebugSession::setStopOnError(bool enabled)
 {
     auto &eimpl = engineImpl(impl_->engine);
     impl_->stopOnError = enabled;
-    eimpl.session->debugState().stopOnError = enabled;
+    eimpl.session->setStopOnError(enabled);
     if (eimpl.vm)
         eimpl.vm->setStopOnError(enabled);
 }
@@ -548,11 +532,7 @@ keel::Array<DebugSession::WatchResult> DebugSession::evalWatches()
 DebugSession::Snapshot DebugSession::snapshot() const
 {
     Snapshot snap;
-    auto *ctl = engineImpl(impl_->engine).session->debugController();
-    if (!ctl)
-        return snap;
-
-    const auto &stack = ctl->callStack();
+    const auto &stack = impl_->controller.callStack();
     if (stack.empty())
         return snap;
 

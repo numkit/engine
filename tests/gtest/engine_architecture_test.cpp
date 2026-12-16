@@ -10,6 +10,9 @@
 #include <keel/string.h>
 #include <numkit/engine/debug_session.hpp>
 #include <numkit/engine/engine.hpp>
+#include <numkit/engine/lexer.hpp>
+#include <numkit/engine/parser.hpp>
+#include <numkit/engine/plugin_loader.hpp>
 #include <numkit/engine/reactive_session.hpp>
 
 using namespace numkit;
@@ -36,6 +39,7 @@ TEST_F(EngineArchitectureTest, OpaqueFacadeLayouts)
     EXPECT_LE(sizeof(Engine), 6u * sizeof(void *));
     EXPECT_EQ(sizeof(DebugSession), sizeof(keel::UniquePtr<int>));
     EXPECT_EQ(sizeof(ReactiveSession), sizeof(keel::UniquePtr<int>));
+    EXPECT_EQ(sizeof(PluginLoader), sizeof(keel::UniquePtr<int>));
 
     Value v = engine.eval("a = 1:10; a(10) * 5 + a(5);");
     EXPECT_DOUBLE_EQ(v.toScalar(), 55.0);
@@ -207,4 +211,38 @@ TEST_F(EngineArchitectureTest, SealedReactiveSessionWorkflow)
     EXPECT_GT(rx.generation(), gen1);
     EXPECT_DOUBLE_EQ(engine.eval("final;").toScalar(), 90.0);
     EXPECT_DOUBLE_EQ(engine.eval("indep;").toScalar(), 99.0);
+}
+
+TEST_F(EngineArchitectureTest, SealedFrontendLexerAndParserIdempotence)
+{
+    Lexer lex("x = 1 + 2; % comment\ny = x * 3;\n");
+    const auto t1 = lex.tokenize();
+    const auto t2 = lex.tokenize();
+    ASSERT_EQ(t1.size(), t2.size());
+    for (keel::usize i = 0; i < t1.size(); ++i) {
+        EXPECT_EQ(t1[i].type, t2[i].type);
+        EXPECT_EQ(t1[i].value, t2[i].value);
+    }
+
+    Parser parser(lex.tokenize());
+    ASTNodePtr ast1 = parser.parse();
+    ASTNodePtr ast2 = parser.parse();
+    ASSERT_TRUE(ast1);
+    ASSERT_TRUE(ast2);
+    EXPECT_EQ(ast1->type, NodeType::BLOCK);
+    EXPECT_EQ(ast2->type, NodeType::BLOCK);
+    EXPECT_EQ(ast1->children.size(), ast2->children.size());
+
+    keel::String fnName;
+    const char *mfile =
+        "\xEF\xBB\xBF%{\n"
+        "function fake_inside_block_comment()\n"
+        "%}\n"
+        "function [a, ...\n"
+        "          b] = my_entry(x)\n"
+        "    a = x; b = x + 1;\n"
+        "end\n";
+    EXPECT_TRUE(primaryFunctionOfFile(mfile, fnName));
+    EXPECT_EQ(fnName, "my_entry");
+    EXPECT_FALSE(primaryFunctionOfFile("x = 1;\n", fnName));
 }

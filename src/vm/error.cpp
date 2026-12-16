@@ -9,7 +9,7 @@
 #include <keel/format.h>
 #include <keel/string.h>
 #include "common/bytecode.hpp"
-#include "common/debugger.hpp"
+#include "common/debug_hook.hpp"
 #include <numkit/value/error.hpp>
 #include <numkit/value/object.hpp>
 #include <numkit/value/struct_ops.hpp>

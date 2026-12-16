@@ -12,6 +12,8 @@
 #include <numkit/value/argcheck.hpp>
 #include <numkit/value/error.hpp>
 #include <numkit/value/value.hpp>
+#include "engine/engine_impl.hpp"
+#include "engine/session_context.hpp"
 #include "lang/lang_internal.hpp"
 
 namespace numkit::lang {
@@ -41,11 +43,12 @@ void builtin_pause(keel::ArrayRef<Value> args, keel::usize nargout,
         return;
     }
     const keel::f64 s = args.empty() ? 0.0 : args[0].toScalar();
-    eng.checkCancelledNow();
+    auto *sess = engineImpl(eng).session.get();
+    sess->checkCancelledNow();
     if (wasEnabled && s > 0.0) {
         if (keel::is_inf(s)) {
             for (;;) {
-                eng.checkCancelledNow();
+                sess->checkCancelledNow();
                 keel::sleep_ms(10u);
             }
         }
@@ -53,7 +56,7 @@ void builtin_pause(keel::ArrayRef<Value> args, keel::usize nargout,
         const keel::f64 clampedSec = keel::min(s, 3.1536e9); // 100 years max safe u64
         const keel::u64 targetNs = startNs + keel::as<keel::u64>(clampedSec * 1e9);
         for (;;) {
-            eng.checkCancelledNow();
+            sess->checkCancelledNow();
             const keel::u64 nowNs = keel::monotonic_ns();
             if (nowNs >= targetNs) {
                 break;
@@ -78,7 +81,7 @@ void builtin_tic(keel::ArrayRef<Value> args, keel::usize nargout,
         tok.dataMut<keel::u64>()[0] = nowNs;
         outs[0] = keel::move(tok);
     } else {
-        coreEngine(ctx).setTicTimer(nowNs);
+        engineImpl(coreEngine(ctx)).session->setTicTimer(nowNs);
         outs[0] = Value();
     }
 }
@@ -97,8 +100,8 @@ void builtin_toc(keel::ArrayRef<Value> args, keel::usize nargout,
                                 0, 0, "toc", "", "numkit:toc:badTimer");
         }
         startNs = args[0].data<keel::u64>()[0];
-    } else if (coreEngine(ctx).ticWasCalled()) {
-        startNs = coreEngine(ctx).ticTimer();
+    } else if (engineImpl(coreEngine(ctx)).session->ticWasCalled()) {
+        startNs = engineImpl(coreEngine(ctx)).session->ticTimer();
     } else {
         throw numkit::Error("toc: You must call 'tic' before calling 'toc'.",
                             0, 0, "toc", "", "numkit:toc:noTic");

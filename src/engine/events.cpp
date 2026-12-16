@@ -131,7 +131,7 @@ void eventIsValidMethod(Value &self, keel::ArrayRef<Value>, keel::usize,
 void eventDataDeleteMethod(Value &self, keel::ArrayRef<Value>, keel::usize,
                            keel::MutArrayRef<Value> outs, CallContext &ctx)
 {
-    coreEngine(ctx).deleteHandleObject(self);
+    engineImpl(coreEngine(ctx)).classes->deleteHandleObject(self);
     if (!outs.empty())
         outs[0] = Value();
 }

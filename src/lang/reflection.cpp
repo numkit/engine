@@ -19,7 +19,9 @@
 #include <numkit/value/fn_handle.hpp>
 #include <numkit/value/cell_ops.hpp>
 #include <numkit/value/struct_ops.hpp>
+#include "engine/class_system.hpp"
 #include "engine/engine_impl.hpp"
+#include "engine/eval_driver.hpp"
 #include "engine/mfile_resolver.hpp"
 #include "engine/session_context.hpp"
 #include "lang/lang_internal.hpp"
@@ -379,7 +381,7 @@ void rt_nargin(keel::ArrayRef<Value> args, keel::usize, keel::MutArrayRef<Value>
 {
     Engine &eng = coreEngine(ctx);
     if (args.empty()) {
-        const keel::i64 n = eng.currentFunctionNargin();
+        const keel::i64 n = engineImpl(eng).eval->currentFunctionNargin();
         if (n < 0)
             throw Error("nargin: not valid outside a function without arguments",
                         0, 0, "nargin", "", "numkit:nargin:outsideFunction");
@@ -389,7 +391,7 @@ void rt_nargin(keel::ArrayRef<Value> args, keel::usize, keel::MutArrayRef<Value>
     if (args.size() != 1u)
         throw Error("nargin: requires 0 or 1 argument", 0, 0, "nargin", "",
                     "numkit:nargin:maxrhs");
-    outs[0] = Value::scalar(keel::as<keel::f64>(eng.queryFunctionArity(args[0], false)),
+    outs[0] = Value::scalar(keel::as<keel::f64>(engineImpl(eng).eval->queryFunctionArity(args[0], false)),
                             ctx.engine->allocator());
 }
 
@@ -398,7 +400,7 @@ void rt_nargout(keel::ArrayRef<Value> args, keel::usize, keel::MutArrayRef<Value
 {
     Engine &eng = coreEngine(ctx);
     if (args.empty()) {
-        const keel::i64 n = eng.currentFunctionNargout();
+        const keel::i64 n = engineImpl(eng).eval->currentFunctionNargout();
         if (n < 0)
             throw Error("nargout: not valid outside a function without arguments",
                         0, 0, "nargout", "", "numkit:nargout:outsideFunction");
@@ -408,7 +410,7 @@ void rt_nargout(keel::ArrayRef<Value> args, keel::usize, keel::MutArrayRef<Value
     if (args.size() != 1u)
         throw Error("nargout: requires 0 or 1 argument", 0, 0, "nargout", "",
                     "numkit:nargout:maxrhs");
-    outs[0] = Value::scalar(keel::as<keel::f64>(eng.queryFunctionArity(args[0], true)),
+    outs[0] = Value::scalar(keel::as<keel::f64>(engineImpl(eng).eval->queryFunctionArity(args[0], true)),
                             ctx.engine->allocator());
 }
 
@@ -525,7 +527,7 @@ void registerReflectionRuntime(Engine &engine)
             if (args.size() != 1u || !args[0].isFuncHandle())
                 throw Error("onCleanup: argument must be a function handle",
                             0, 0, "onCleanup", "", "numkit:onCleanup:InvalidArgument");
-            return coreEngine(ctx).makeOnCleanup(args[0]);
+            return engineImpl(coreEngine(ctx)).classes->makeOnCleanup(args[0]);
         };
         oc.methods.put(keel::String::from("delete"),
                        [](Value &self, keel::ArrayRef<Value>, keel::usize,

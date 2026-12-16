@@ -9,6 +9,7 @@
 #include <keel/utf8.h>
 #include <keel/array.h>
 #include "engine/engine_impl.hpp"
+#include "engine/eval_driver.hpp"
 #include "engine/session_context.hpp"
 #include "lang/lang_internal.hpp"
 #include <numkit/value/text_format.hpp>
@@ -140,7 +141,7 @@ void warning(Engine &engine, keel::ArrayRef<Value> args)
     } else {
         msg = keel::move(first);
     }
-    engine.setLastWarn(msg, id);
+    engineImpl(engine).session->setLastWarn(msg, id);
     const auto *ss = &engineImpl(engine).session->state();
     bool suppressed = ss ? ss->warnAllOff : false;
     if (ss && !id.empty()) {
@@ -390,8 +391,8 @@ void rt_lastwarn(keel::ArrayRef<Value> args, keel::usize nargout, keel::MutArray
                          : Value::fromString(s, mr);
     };
     if (args.empty()) {
-        outs[0] = charOrEmpty(coreEngine(ctx).lastWarnMsg().as_ref());
-        if (nargout > 1u) outs[1] = charOrEmpty(coreEngine(ctx).lastWarnId().as_ref());
+        outs[0] = charOrEmpty(engineImpl(coreEngine(ctx)).session->lastWarnMsg().as_ref());
+        if (nargout > 1u) outs[1] = charOrEmpty(engineImpl(coreEngine(ctx)).session->lastWarnId().as_ref());
         return;
     }
     if (!args[0].isText())
@@ -405,9 +406,9 @@ void rt_lastwarn(keel::ArrayRef<Value> args, keel::usize nargout, keel::MutArray
                          0, 0, "lastwarn", "", "numkit:lastwarn:badId");
         id = args[1].toString();
     }
-    const keel::String prevMsg = coreEngine(ctx).lastWarnMsg().clone();
-    const keel::String prevId  = coreEngine(ctx).lastWarnId().clone();
-    coreEngine(ctx).setLastWarn(msg, id);
+    const keel::String prevMsg = engineImpl(coreEngine(ctx)).session->lastWarnMsg().clone();
+    const keel::String prevId  = engineImpl(coreEngine(ctx)).session->lastWarnId().clone();
+    engineImpl(coreEngine(ctx)).session->setLastWarn(msg, id);
     if (nargout > 0u) outs[0] = charOrEmpty(prevMsg.as_ref());
     if (nargout > 1u) outs[1] = charOrEmpty(prevId.as_ref());
 }
@@ -483,7 +484,7 @@ void rt_dbstack(keel::ArrayRef<Value> args, keel::usize nargout, keel::MutArrayR
         }
     }
 
-    auto fullStack = coreEngine(ctx).captureCallStack();
+    auto fullStack = engineImpl(coreEngine(ctx)).eval->captureCallStack();
     const keel::usize startIdx = (omit < fullStack.size()) ? omit : fullStack.size();
     const keel::usize count = fullStack.size() - startIdx;
     keel::Allocator *mr = ctx.engine->allocator();
@@ -532,7 +533,7 @@ void rt_lasterror(keel::ArrayRef<Value> args, keel::usize nargout, keel::MutArra
     }
     if (args[0].isText()) {
         if (args[0].toString() == "reset") {
-            coreEngine(ctx).resetLastError();
+            engineImpl(coreEngine(ctx)).session->resetLastError();
             if (nargout > 0)
                 outs[0] = coreEngine(ctx).lastError();
             return;
@@ -541,7 +542,7 @@ void rt_lasterror(keel::ArrayRef<Value> args, keel::usize nargout, keel::MutArra
                     0, 0, "lasterror", "", "numkit:lasterror:badArg");
     }
     if (args[0].isStruct()) {
-        coreEngine(ctx).setLastError(args[0]);
+        engineImpl(coreEngine(ctx)).session->setLastError(args[0]);
         if (nargout > 0)
             outs[0] = coreEngine(ctx).lastError();
         return;

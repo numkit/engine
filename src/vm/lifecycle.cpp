@@ -13,7 +13,7 @@
 #include "vm/vm_impl.hpp"
 #include "vm/env_bridge.hpp"
 #include "vm/internal.hpp"
-#include "common/debugger.hpp"
+#include "common/debug_hook.hpp"
 #include <numkit/value/error.hpp>
 #include <numkit/value/index.hpp>
 
@@ -268,7 +268,7 @@ ExecStatus VmImpl::startExecutionOn(VmFiber &fib, const BytecodeChunk &chunk,
     for (keel::usize i = 0; i < pc; ++i)
         argsCopy[i] = args[i];
 
-    fib.ensureRegCapacity(nregs, host.debugController());
+    fib.ensureRegCapacity(nregs, host.debugHook());
     Value *baseR = fib.regStack.data();
 
     for (keel::u32 i = 0; i < nregs; ++i)

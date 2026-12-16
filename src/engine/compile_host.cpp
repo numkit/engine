@@ -110,7 +110,7 @@ void EngineCompileHost::extractVarDeclCommandNames(keel::StringRef cmdName,
 
 bool EngineCompileHost::isDebugActive() const noexcept
 {
-    return engineImpl(eng_).session->debugController() != nullptr;
+    return engineImpl(eng_).session->debugHook() != nullptr;
 }
 
 bool EngineCompileHost::fusionEnabled() const

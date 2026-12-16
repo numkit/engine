@@ -20,6 +20,7 @@
 #include "engine/eval_driver.hpp"
 #include "common/environment.hpp"
 #include "engine/func_registry.hpp"
+#include "engine/session_context.hpp"
 #include <numkit/engine/engine.hpp>
 #include <numkit/value/value.hpp>
 #include <numkit/value/fn_handle.hpp>
@@ -249,7 +250,7 @@ void rt_run(keel::ArrayRef<Value> args, keel::usize,
     coreEngine(ctx).pushScriptOrigin(rp.fs->name().as_ref(), scriptDir.as_ref(), rp.path.as_ref());
     Environment *scope = resolveEvalScope(ctx);
     try {
-        coreEngine(ctx).evalFileSource(content.as_ref(), scope, /*suppressEntryDisplay=*/true);
+        engineImpl(coreEngine(ctx)).eval->evalFileSource(content.as_ref(), scope, /*suppressEntryDisplay=*/true);
     } catch (...) {
         coreEngine(ctx).popScriptOrigin();
         throw;
@@ -286,7 +287,7 @@ void rt_mfilename(keel::ArrayRef<Value> args, keel::usize nargout,
         return s.empty() ? Value::matrix(0u, 0u, ValueType::CHAR, mr)
                          : Value::fromString(s, mr);
     };
-    const keel::String *file = coreEngine(ctx).currentScriptFile();
+    const keel::String *file = engineImpl(coreEngine(ctx)).session->currentScriptFile();
     if (wantClass) {
         outs[0] = charOrEmpty("");
         return;
@@ -343,7 +344,7 @@ void rt_eval(keel::ArrayRef<Value> args, keel::usize nargout,
     Environment *scope = resolveEvalScope(ctx);
     auto runCode = [&](keel::StringRef code) {
         if (nargout >= 2u) {
-            coreEngine(ctx).evalMulti(code, scope, nargout, outs, suppress);
+            engineImpl(coreEngine(ctx)).eval->evalMulti(code, scope, nargout, outs, suppress);
         } else {
             outs[0] = coreEngine(ctx).eval(code, scope, suppress);
         }
@@ -396,9 +397,9 @@ void rt_evalc(keel::ArrayRef<Value> args, keel::usize nargout,
             if (nargout == 2u && outs.size() >= 2u)
                 outs[1] = keel::move(res);
         } else {
-            coreEngine(ctx).evalMulti(code, scope, nargout - 1u,
-                                      keel::MutArrayRef<Value>(outs.data() + 1u, outs.size() - 1u),
-                                      suppress);
+            engineImpl(coreEngine(ctx)).eval->evalMulti(code, scope, nargout - 1u,
+                                                        keel::MutArrayRef<Value>(outs.data() + 1u, outs.size() - 1u),
+                                                        suppress);
         }
     };
     try {
@@ -432,7 +433,7 @@ void rt_input(keel::ArrayRef<Value> args, keel::usize nargout,
 
     coreEngine(ctx).outputText(args[0].toString().as_ref());
     keel::String line;
-    const auto &provider = coreEngine(ctx).inputProvider();
+    const auto &provider = engineImpl(coreEngine(ctx)).session->inputProvider();
     if (provider) {
         line = provider();
     } else {
@@ -486,7 +487,7 @@ void rt_evalin(keel::ArrayRef<Value> args, keel::usize nargout,
     }
     const bool suppress = (nargout >= 1);
     if (nargout >= 2u) {
-        coreEngine(ctx).evalMulti(code.as_ref(), target, nargout, outs, suppress);
+        engineImpl(coreEngine(ctx)).eval->evalMulti(code.as_ref(), target, nargout, outs, suppress);
     } else {
         outs[0] = coreEngine(ctx).eval(code.as_ref(), target, suppress);
     }

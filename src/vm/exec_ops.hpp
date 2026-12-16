@@ -13,7 +13,7 @@
 namespace numkit {
 struct CallCacheEntry;
 struct CallFrame;
-class DebugController;
+class DebugHook;
 struct VmImpl;
 }
 
@@ -28,7 +28,7 @@ FrameStep execColdOpcode(VmImpl &vm, const Instruction &I, const Instruction *&i
 bool execForInit(VmImpl &vm, const Instruction &I, Value *R);
 bool execForInitRange(VmImpl &vm, const Instruction &I, Value *R,
                       const BytecodeChunk &chunk, const Instruction *ip,
-                      DebugController *dbgCtl);
+                      DebugHook *dbgCtl);
 void execRetMulti(VmImpl &vm, const Instruction &I, Value *R);
 void execRetVarargout(VmImpl &vm, const Instruction &I, Value *R);
 bool execCallTransposedTry(VmImpl &vm, const Instruction &I, Value *&R,

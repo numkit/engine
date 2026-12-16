@@ -14,7 +14,7 @@
 
 #include "common/user_function.hpp"
 #include "compiler/compiler.hpp"
-#include "common/debugger.hpp"
+#include "common/debug_hook.hpp"
 #include "common/callback_builtin.hpp"
 #include "common/code_registry.hpp"
 #include "engine/engine_impl.hpp"
@@ -73,7 +73,6 @@ bool hasPathSepOrColon(keel::StringRef p) noexcept
 
 SessionContext::SessionContext(EngineImpl &eng)
     : eng_(eng)
-    , debug_(keel::make_unique<DebugRuntimeState>())
 {
     globalsEnv_ = keel::make_arc<Environment>();
     constantsEnv_ = keel::make_unique<Environment>(nullptr, globalsEnv_.get());
@@ -600,17 +599,6 @@ bool SessionContext::notifyAttachmentsDeleteObject(const Value &obj)
             return true;
     }
     return false;
-}
-
-BreakpointManager &SessionContext::breakpoints() noexcept { return debug_->breakpoints; }
-DebugController *SessionContext::debugController() const noexcept { return debug_->controller.get(); }
-void SessionContext::setDebugObserver(keel::Arc<DebugObserver> obs)
-{
-    debug_->observer = keel::move(obs);
-    if (debug_->observer)
-        debug_->controller = keel::make_unique<DebugController>(debug_->observer.get(), &debug_->breakpoints);
-    else
-        debug_->controller.reset();
 }
 
 } // namespace numkit

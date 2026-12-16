@@ -75,7 +75,7 @@ bool execForInit(VmImpl &vm, const Instruction &I, Value *R)
 
 bool execForInitRange(VmImpl &vm, const Instruction &I, Value *R,
                       const BytecodeChunk &chunk, const Instruction *ip,
-                      DebugController *dbgCtl)
+                      DebugHook *dbgCtl)
 {
     const bool allDouble = (R[I.b].type() == ValueType::DOUBLE)
                            && (R[I.c].type() == ValueType::DOUBLE)

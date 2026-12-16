@@ -50,12 +50,12 @@ void rt_clear(keel::ArrayRef<Value> args, keel::usize nargout,
     auto *env = ctx.env;
     auto &eimpl = engineImpl(coreEngine(ctx));
     eimpl.eval->syncFrameToEnv(env);
-    bool insideFunc = coreEngine(ctx).isInsideFunctionCall();
+    bool insideFunc = eimpl.eval->isInsideFunctionCall();
 
     if (args.empty()) {
         env->clearAll();
         if (!insideFunc) {
-            coreEngine(ctx).reinstallConstants();
+            eimpl.session->reinstallConstants();
             eimpl.session->markClearAll();
         }
         eimpl.eval->syncEnvRemovalsToFrame(env);
@@ -132,7 +132,7 @@ void rt_clear(keel::ArrayRef<Value> args, keel::usize nargout,
     if (first == "*") {
         env->clearAll();
         if (!insideFunc) {
-            coreEngine(ctx).reinstallConstants();
+            eimpl.session->reinstallConstants();
             eimpl.session->markClearAll();
         }
         eimpl.eval->syncEnvRemovalsToFrame(env);
@@ -151,7 +151,7 @@ void rt_clear(keel::ArrayRef<Value> args, keel::usize nargout,
             eimpl.classes->clearClassDefs();
             eimpl.reinstallBuiltinSources();
             engineImpl(coreEngine(ctx)).session->notifyAttachmentsClearAll();
-            coreEngine(ctx).reinstallConstants();
+            eimpl.session->reinstallConstants();
             eimpl.session->markClearAll();
         }
     } else if (first == "functions") {
@@ -293,7 +293,7 @@ void rt_assignin(keel::ArrayRef<Value> args, keel::usize,
         throw Error(keel::format("assignin: invalid variable name '{}'", name).c_str(),
                     0, 0, "assignin", "", "numkit:assignin:invalidVarName");
     if (where == "base") {
-        coreEngine(ctx).assignInBase(name, args[2]);
+        engineImpl(coreEngine(ctx)).eval->assignInBase(name, args[2]);
     } else if (where == "caller") {
         if (coreEngine(ctx).callerDepth() < 1)
             throw numkit::Error(
@@ -315,7 +315,7 @@ void rt_inputname(keel::ArrayRef<Value> args, keel::usize,
     keel::i32 k = keel::as<keel::i32>(kd);
     if (keel::as<keel::f64>(k) != kd || k < 1)
         throw numkit::Error("inputname: k must be a positive integer");
-    keel::String name = coreEngine(ctx).inputName(k);
+    keel::String name = engineImpl(coreEngine(ctx)).eval->inputName(k);
     outs[0] = name.empty()
                   ? Value::matrix(0, 0, ValueType::CHAR, ctx.engine->allocator())
                   : Value::fromString(name, ctx.engine->allocator());

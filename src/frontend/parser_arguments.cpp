@@ -2,12 +2,13 @@
 // Parser support for function `arguments ... end` validation blocks.
 #include <keel/core.h>
 #include <keel/format.h>
+#include "frontend/parser_runner.hpp"
 #include <numkit/engine/parser.hpp>
 #include <numkit/value/error.hpp>
 
 namespace numkit {
 
-bool Parser::isArgumentsBlockStart() const
+bool ParserRunner::isArgumentsBlockStart() const
 {
     if (!check(TokenType::IDENTIFIER) || current().value != "arguments")
         return false;
@@ -39,7 +40,7 @@ bool Parser::isArgumentsBlockStart() const
     return false;
 }
 
-ASTNodePtr Parser::parseArgumentsBlock()
+ASTNodePtr ParserRunner::parseArgumentsBlock()
 {
     auto [ln, cl] = loc();
     auto block = makeNode(NodeType::ARGUMENTS_BLOCK, ln, cl);

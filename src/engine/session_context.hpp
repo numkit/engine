@@ -23,18 +23,15 @@
 #include <numkit/sys/rng_context.hpp>
 #include <numkit/value/text_format.hpp>
 #include <numkit/value/value.hpp>
+#include "common/debug_hook.hpp"
 
 namespace numkit {
 
-class BreakpointManager;
-class DebugController;
-class DebugObserver;
 class Engine;
 class EngineAttachment;
 class Environment;
 class PluginLoader;
 struct ASTNode;
-struct DebugRuntimeState;
 struct EngineImpl;
 struct UserFunction;
 
@@ -231,11 +228,12 @@ public:
     bool queryAttachmentHasProperty(const Value &obj, keel::StringRef propName, bool &handledOut) const;
     bool notifyAttachmentsDeleteObject(const Value &obj);
 
-    DebugRuntimeState &debugState() noexcept { return *debug_; }
-    const DebugRuntimeState &debugState() const noexcept { return *debug_; }
-    BreakpointManager &breakpoints() noexcept;
-    DebugController *debugController() const noexcept;
-    void setDebugObserver(keel::Arc<DebugObserver> obs);
+    BreakpointManager &breakpoints() noexcept { return breakpoints_; }
+    const BreakpointManager &breakpoints() const noexcept { return breakpoints_; }
+    bool stopOnError() const noexcept { return stopOnError_; }
+    void setStopOnError(bool on) noexcept { stopOnError_ = on; }
+    DebugHook *debugHook() const noexcept { return debugHook_; }
+    void setDebugHook(DebugHook *hook) noexcept { debugHook_ = hook; }
 
     void registerEventAndLegacyBuiltins();
 
@@ -254,7 +252,9 @@ public:
     TreeFusionExecFn treeFusionExecFn_;
     keel::HashMap<keel::String, keel::UniquePtr<EngineAttachment>> attachments_;
     keel::UniquePtr<PluginLoader> pluginLoader_;
-    keel::UniquePtr<DebugRuntimeState> debug_;
+    BreakpointManager breakpoints_;
+    DebugHook *debugHook_ = nullptr;
+    bool stopOnError_ = false;
     FsContext fsCtx_;
     sys::RngContext rng_;
     keel::Atomic<keel::i32> anonNameCounter_{0};
