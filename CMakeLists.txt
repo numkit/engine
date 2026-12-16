@@ -122,6 +122,7 @@ if(NUMKIT_BUILD_TESTS)
     add_executable(numkit_engine_test
         tests/cpp_api_test.cpp
         tests/gtest/dep_graph_test.cpp
+        tests/gtest/engine_architecture_test.cpp
         tests/gtest/engine_runtime_test.cpp
         tests/gtest/lang_test.cpp
         tests/gtest/vm_architecture_test.cpp
