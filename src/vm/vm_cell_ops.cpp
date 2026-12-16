@@ -29,6 +29,21 @@
 
 namespace numkit {
 
+namespace {
+bool popMatchingCellDetach(VmFiber &fib, keel::usize contAbs, keel::usize valAbs,
+                           keel::usize lin) noexcept
+{
+    if (!fib.lvalDetaches.empty()
+        && fib.lvalDetaches.back().kind == LvalDetach::Kind::Cell
+        && fib.lvalDetaches.back().containerRegAbs == contAbs
+        && fib.lvalDetaches.back().valRegAbs == valAbs
+        && fib.lvalDetaches.back().cellLinearIdx == lin) {
+        fib.lvalDetaches.pop_back();
+        return true;
+    }
+    return false;
+}
+} // namespace
 
 bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Instruction *ip)
 {
@@ -267,12 +282,7 @@ bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Inst
                 } else {
                     assignVal = rhs;
                 }
-                if (!lvalDetaches_.empty()
-                    && lvalDetaches_.back().kind == LvalDetach::Kind::Cell
-                    && lvalDetaches_.back().containerRegAbs == frame.regBase + I.a
-                    && lvalDetaches_.back().valRegAbs == frame.regBase + I.c
-                    && lvalDetaches_.back().cellLinearIdx == i) {
-                    lvalDetaches_.pop_back();
+                if (popMatchingCellDetach(activeFiber(), frame.regBase + I.a, frame.regBase + I.c, i)) {
                     cells::atMut(R[I.a], i) = keel::move(assignVal);
                 } else {
                     cells::atMut(R[I.a], i) = keel::move(assignVal);
@@ -316,12 +326,7 @@ bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Inst
                     R[I.a] = keel::move(grown);
                 }
                 keel::usize lin = R[I.a].dims().sub2ind(r, c);
-                if (!lvalDetaches_.empty()
-                    && lvalDetaches_.back().kind == LvalDetach::Kind::Cell
-                    && lvalDetaches_.back().containerRegAbs == frame.regBase + I.a
-                    && lvalDetaches_.back().valRegAbs == frame.regBase + I.e
-                    && lvalDetaches_.back().cellLinearIdx == lin) {
-                    lvalDetaches_.pop_back();
+                if (popMatchingCellDetach(activeFiber(), frame.regBase + I.a, frame.regBase + I.e, lin)) {
                     cells::atMut(R[I.a], lin) = keel::move(R[I.e]);
                 } else {
                     cells::atMut(R[I.a], lin) = R[I.e];
@@ -384,12 +389,7 @@ bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Inst
                         R[I.a] = keel::move(grown);
                     }
                     keel::usize idx = R[I.a].dims().sub2ind(r, c, p);
-                    if (!lvalDetaches_.empty()
-                        && lvalDetaches_.back().kind == LvalDetach::Kind::Cell
-                        && lvalDetaches_.back().containerRegAbs == frame.regBase + I.a
-                        && lvalDetaches_.back().valRegAbs == frame.regBase + I.e
-                        && lvalDetaches_.back().cellLinearIdx == idx) {
-                        lvalDetaches_.pop_back();
+                    if (popMatchingCellDetach(activeFiber(), frame.regBase + I.a, frame.regBase + I.e, idx)) {
                         cells::atMut(R[I.a], idx) = keel::move(R[I.e]);
                     } else {
                         cells::atMut(R[I.a], idx) = R[I.e];
@@ -421,12 +421,7 @@ bool VM::execCellOp(const Instruction &I, Value *R, CallFrame &frame, const Inst
                         idx += coords[i] * stride;
                         stride *= d.dim(i);
                     }
-                    if (!lvalDetaches_.empty()
-                        && lvalDetaches_.back().kind == LvalDetach::Kind::Cell
-                        && lvalDetaches_.back().containerRegAbs == frame.regBase + I.a
-                        && lvalDetaches_.back().valRegAbs == frame.regBase + I.e
-                        && lvalDetaches_.back().cellLinearIdx == idx) {
-                        lvalDetaches_.pop_back();
+                    if (popMatchingCellDetach(activeFiber(), frame.regBase + I.a, frame.regBase + I.e, idx)) {
                         cells::atMut(R[I.a], idx) = keel::move(R[I.e]);
                     } else {
                         cells::atMut(R[I.a], idx) = R[I.e];

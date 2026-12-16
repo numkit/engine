@@ -52,17 +52,16 @@ keel::Array<CallStackFrame> VM::captureCallStack() const
         }
     };
 
-    appendFrames(frames_);
-    for (keel::usize psi = activePausedStates_.size(); psi-- > 0;) {
-        if (const PausedState *ps = activePausedStates_[psi])
-            appendFrames(ps->frames);
-    }
+    fibers_.forEachFiberTopDown([&](const VmFiber &fib, bool) {
+        appendFrames(fib.frames);
+    });
     return out;
 }
 
 bool VM::dispatchTryCatch(const char *msg, const char *identifier)
 {
-    if (tryStack_.empty())
+    VmFiber &fib = activeFiber();
+    if (fib.tryStack.empty())
         return false;
 
     // Capture the call stack BEFORE unwinding frames to the catch handler.
@@ -71,12 +70,12 @@ bool VM::dispatchTryCatch(const char *msg, const char *identifier)
     if (stack.empty())
         stack = captureCallStack();
 
-    TryHandler th = tryStack_.back();
-    tryStack_.pop_back();
+    TryHandler th = fib.tryStack.back();
+    fib.tryStack.pop_back();
 
     // Unwind call frames to the handler's frame (exception may propagate across calls)
-    while (frames_.size() > th.frameIndex + 1) {
-        CallFrame &f = frames_.back();
+    while (fib.frames.size() > th.frameIndex + 1) {
+        CallFrame &f = fib.frames.back();
         if (f.chunk) {
             exportChunkGlobalsAndPersistents(host_, host_.globalsEnv(), *f.chunk, f.R, f.nregs,
                                              f.isScriptFrame);
@@ -89,28 +88,26 @@ bool VM::dispatchTryCatch(const char *msg, const char *identifier)
         if (auto *ctl = debugCtl())
             ctl->popFrame();
         // Remove try handlers from this frame
-        while (!tryStack_.empty() && tryStack_.back().frameIndex >= frames_.size() - 1)
-            tryStack_.pop_back();
+        while (!fib.tryStack.empty() && fib.tryStack.back().frameIndex >= fib.frames.size() - 1)
+            fib.tryStack.pop_back();
         // Trim for-loop stack
-        forStack_.resize(keel::min(forStack_.size(), f.forStackBase));
+        fib.forStack.resize(keel::min(fib.forStack.size(), f.forStackBase));
         // Cleanup registers
         for (keel::u32 i = 0; i < f.nregs; ++i)
             if (!vm::isDoubleScalar(f.R[i]) && !f.R[i].isEmpty())
                 f.R[i] = Value();
-        regStackTop_ = f.regBase;
-        frames_.pop_back();
-        R_ = frames_.empty() ? nullptr : frames_.back().R;
+        fib.regStackTop = f.regBase;
+        fib.frames.pop_back();
         if (host_.hasPendingFinalizers())
             host_.drainUnreferencedFinalizers();
     }
 
     // Restore for-loop stack to the state at TRY_BEGIN
-    if (forStack_.size() > th.forStackSize)
-        forStack_.resize(th.forStackSize);
+    if (fib.forStack.size() > th.forStackSize)
+        fib.forStack.resize(th.forStackSize);
 
     // Set up catch context in the handler's frame
-    CallFrame &frame = frames_.back();
-    R_ = frame.R;
+    CallFrame &frame = fib.frames.back();
     if (frame.chunk) {
         importChunkGlobalsAndPersistents(host_, host_.globalsEnv(), *frame.chunk, frame.R,
                                          frame.nregs, frame.isScriptFrame, /*seedMissing=*/false);

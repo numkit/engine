@@ -164,8 +164,9 @@ bool VM::execForInit(const Instruction &I, Value *R)
         R[I.a] = Value::matrix(0, 0, ValueType::DOUBLE, host_.allocator());
         return true;
     }
-    forStack_.push_back(keel::move(fs));
-    forSetVar(R[I.a], forStack_.back());
+    VmFiber &fib = activeFiber();
+    fib.forStack.push_back(keel::move(fs));
+    forSetVar(R[I.a], fib.forStack.back());
     return false;
 }
 
@@ -325,28 +326,30 @@ bool VM::execColSet(const Instruction &I, Value *R, CallFrame &frame, const Inst
 
 void VM::execRetMulti(const Instruction &I, Value *R)
 {
+    VmFiber &fib = activeFiber();
     keel::u16 base = I.a, count = I.b;
-    returnBuf_.clear();
-    returnBuf_.reserve(count);
+    fib.returnBuf.clear();
+    fib.returnBuf.reserve(count);
     for (keel::u16 i = 0; i < count; ++i)
-        returnBuf_.push_back(R[base + i]);
-    popCallFrame(count > 0 ? Value(returnBuf_[0]) : Value());
+        fib.returnBuf.push_back(R[base + i]);
+    popCallFrame(count > 0 ? Value(fib.returnBuf[0]) : Value());
 }
 
 void VM::execRetVarargout(const Instruction &I, Value *R)
 {
+    VmFiber &fib = activeFiber();
     keel::u16 fixedBase = I.a, numFixed = I.b, vaReg = I.c;
-    returnBuf_.clear();
+    fib.returnBuf.clear();
     const Value &va = R[vaReg];
     const keel::usize n = va.isCell() ? va.numel() : 0;
-    returnBuf_.reserve(numFixed + n);
+    fib.returnBuf.reserve(numFixed + n);
     for (keel::u16 i = 0; i < numFixed; ++i)
-        returnBuf_.push_back(R[fixedBase + i]);
+        fib.returnBuf.push_back(R[fixedBase + i]);
     if (va.isCell()) {
         for (keel::usize i = 0; i < n; ++i)
-            returnBuf_.push_back(cells::at(va, i));
+            fib.returnBuf.push_back(cells::at(va, i));
     }
-    popCallFrame(!returnBuf_.empty() ? Value(returnBuf_[0]) : Value());
+    popCallFrame(!fib.returnBuf.empty() ? Value(fib.returnBuf[0]) : Value());
 }
 
 VM::DispatchStep VM::execColdOpcode(const Instruction &I, const Instruction *&ip,
@@ -575,18 +578,21 @@ VM::DispatchStep VM::execColdOpcode(const Instruction &I, const Instruction *&ip
 
     // ── Try/catch & throw ────────────────────────────────
     case OpCode::TRY_BEGIN: {
+        VmFiber &fib = activeFiber();
         TryHandler th;
         th.catchIp = ip + I.d;
         th.exReg = I.a;
-        th.forStackSize = forStack_.size();
-        th.frameIndex = frames_.size() - 1;
-        tryStack_.push_back(th);
+        th.forStackSize = fib.forStack.size();
+        th.frameIndex = fib.frames.size() - 1;
+        fib.tryStack.push_back(th);
         return DispatchStep::Next;
     }
-    case OpCode::TRY_END:
-        if (!tryStack_.empty())
-            tryStack_.pop_back();
+    case OpCode::TRY_END: {
+        VmFiber &fib = activeFiber();
+        if (!fib.tryStack.empty())
+            fib.tryStack.pop_back();
         return DispatchStep::Next;
+    }
     case OpCode::THROW:
         execThrowOp(I, R);
 

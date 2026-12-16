@@ -211,7 +211,7 @@ void VM::execWho(const Instruction &I, Value *R, const BytecodeChunk &chunk)
         if (seen.insert(keel::String::from(nm)))
             names.push_back(keel::String::from(nm));
     };
-    const CallFrame *curFrame = frames_.empty() ? nullptr : &frames_.back();
+    const CallFrame *curFrame = fibers_.hasActiveFrames() ? &activeFiber().frames.back() : nullptr;
     if (I.b == 0) {
         for (const auto &[vn, reg] : chunk.varMap) {
             if (reg < chunk.numRegisters && whoVisible(host_, vn, chunk)) {
@@ -273,7 +273,7 @@ void VM::execWho(const Instruction &I, Value *R, const BytecodeChunk &chunk)
 void VM::execWhos(const Instruction &I, Value *R, const BytecodeChunk &chunk)
 {
     keel::HashMap<keel::String, Value> liveVals;
-    const CallFrame *curFrame = frames_.empty() ? nullptr : &frames_.back();
+    const CallFrame *curFrame = fibers_.hasActiveFrames() ? &activeFiber().frames.back() : nullptr;
     if (I.b == 0) {
         for (const auto &[vn, reg] : chunk.varMap) {
             if (reg < chunk.numRegisters && whoVisible(host_, vn, chunk)) {

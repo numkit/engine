@@ -373,12 +373,12 @@ bool VM::execFieldSet(keel::u16 objReg, keel::u16 valReg, keel::StringRef fname,
         if (cells::cslCount(R[valReg]) != 1u)
             throw numkit::Error("Unable to perform assignment because the number of items on the left and right sides differ");
         structs::fieldMut(R[objReg], fname) = cells::cslAt(R[valReg], 0u);
-    } else if (!lvalDetaches_.empty()
-               && lvalDetaches_.back().kind == LvalDetach::Kind::Field
-               && lvalDetaches_.back().containerRegAbs == frame.regBase + objReg
-               && lvalDetaches_.back().valRegAbs == frame.regBase + valReg
-               && lvalDetaches_.back().fieldName == fname) {
-        lvalDetaches_.pop_back();
+    } else if (!activeFiber().lvalDetaches.empty()
+               && activeFiber().lvalDetaches.back().kind == LvalDetach::Kind::Field
+               && activeFiber().lvalDetaches.back().containerRegAbs == frame.regBase + objReg
+               && activeFiber().lvalDetaches.back().valRegAbs == frame.regBase + valReg
+               && activeFiber().lvalDetaches.back().fieldName == fname) {
+        activeFiber().lvalDetaches.pop_back();
         structs::fieldMut(R[objReg], fname) = keel::move(R[valReg]);
     } else {
         structs::fieldMut(R[objReg], fname) = R[valReg];

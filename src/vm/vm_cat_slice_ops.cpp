@@ -399,7 +399,7 @@ bool VM::execSlice2DBinOpSet(const Instruction &I, Value *R)
 bool VM::execCallTransposedTry(const Instruction &I, Value *&R, CallFrame &frame,
                                keel::Array<CallCacheEntry> &resolvedFuncs)
 {
-                if (host_.tieredJitHook() && !frames_.empty() && debugCtl() == nullptr
+                if (host_.tieredJitHook() && fibers_.hasActiveFrames() && debugCtl() == nullptr
                     && I.c >= 1 && I.c <= 15) {
                     const BytecodeChunk &curChunk  = *frame.chunk;
                     const keel::String  &rawSymbol = curChunk.strings[I.d];
@@ -510,13 +510,11 @@ bool VM::execCallTransposedTry(const Instruction &I, Value *&R, CallFrame &frame
                                         host_.engineForCallback(), tName.as_ref(), tc->sourceCode->as_ref(),
                                         keel::ArrayRef<Value>(smallArgs, I.c), 1,
                                         keel::MutArrayRef<Value>(&outVal, 1))) {
-                                    R       = frames_.back().R;
-                                    R_      = R;
+                                    R       = activeFiber().frames.back().R;
                                     R[I.a]  = keel::move(outVal);
                                     return true;
                                 }
-                                R  = frames_.back().R;
-                                R_ = R;
+                                R = activeFiber().frames.back().R;
                             }
                         }
                     }

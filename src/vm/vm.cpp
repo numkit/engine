@@ -28,28 +28,23 @@ namespace numkit {
 
 ExecStatus VM::dispatchLoop()
 {
+    VmFiber *fibPtr = fibers_.current();
+    if (!fibPtr)
+        return ExecStatus::Completed;
+    VmFiber &fib = *fibPtr;
+    VmFiber::OnStackSentry onStack(fib);
+
 enter_frame:
-    if (frames_.empty())
+    if (fib.frames.empty())
         return ExecStatus::Completed;
 
     {
-        CallFrame &frame = frames_.back();
+        CallFrame &frame = fib.frames.back();
         const Instruction *ip = frame.ip;
         const BytecodeChunk &chunk = *frame.chunk;
         const Instruction *end = chunk.code.data() + chunk.code.size();
         auto *R = frame.R;
-        keel::Array<CallCacheEntry> *resolvedFuncsPtr = nullptr;
-        if (frame.chunk == lastCallCacheChunk_
-            && chunkCallCache_.size() == lastCallCacheMapSize_
-            && lastCallCacheVec_ != nullptr) {
-            resolvedFuncsPtr = lastCallCacheVec_;
-        } else {
-            resolvedFuncsPtr = &chunkCallCache_.get_or_insert(frame.chunk);
-            lastCallCacheChunk_ = frame.chunk;
-            lastCallCacheMapSize_ = chunkCallCache_.size();
-            lastCallCacheVec_ = resolvedFuncsPtr;
-        }
-        auto &resolvedFuncs = *resolvedFuncsPtr;
+        auto &resolvedFuncs = fib.chunkCache.forChunk(frame.chunk);
 
     try {
         auto *dbgCtl = debugCtl(); // hoist out of hot loop
@@ -86,7 +81,7 @@ enter_frame:
                     R[I.a] = cv;
                 }
                 if (wasHandle && host_.hasPendingFinalizers()) {
-                    frames_.back().ip = ip + 1;
+                    fib.frames.back().ip = ip + 1;
                     host_.drainUnreferencedFinalizers();
                     goto enter_frame;
                 }
@@ -96,7 +91,7 @@ enter_frame:
                 const bool wasHandle = R[I.a].isObject() && objects::isHandle(R[I.a]);
                 R[I.a] = (I.b != 0) ? Value() : Value::matrix(0, 0, ValueType::DOUBLE, host_.allocator());
                 if (wasHandle && host_.hasPendingFinalizers()) {
-                    frames_.back().ip = ip + 1;
+                    fib.frames.back().ip = ip + 1;
                     host_.drainUnreferencedFinalizers();
                     goto enter_frame;
                 }
@@ -106,7 +101,7 @@ enter_frame:
                 const bool wasHandle = R[I.a].isObject() && objects::isHandle(R[I.a]);
                 R[I.a] = Value::fromString(chunk.strings[I.d], host_.allocator());
                 if (wasHandle && host_.hasPendingFinalizers()) {
-                    frames_.back().ip = ip + 1;
+                    fib.frames.back().ip = ip + 1;
                     host_.drainUnreferencedFinalizers();
                     goto enter_frame;
                 }
@@ -125,7 +120,7 @@ enter_frame:
                     R[I.a] = R[I.b];
                 }
                 if (wasHandle && host_.hasPendingFinalizers()) {
-                    frames_.back().ip = ip + 1;
+                    fib.frames.back().ip = ip + 1;
                     host_.drainUnreferencedFinalizers();
                     goto enter_frame;
                 }
@@ -468,7 +463,7 @@ enter_frame:
                 }
                 break;
             case OpCode::FOR_NEXT: {
-                auto &fs = forStack_.back();
+                auto &fs = fib.forStack.back();
                 fs.index++;
                 if (fs.index < fs.count) {
                     host_.checkCancelled();
@@ -476,7 +471,7 @@ enter_frame:
                     ip += I.d;
                     continue;
                 }
-                forStack_.pop_back();
+                fib.forStack.pop_back();
                 break;
             }
 
@@ -567,7 +562,7 @@ enter_frame:
 
             // ── Return ───────────────────────────────────────────
             case OpCode::RET:
-                returnBuf_.clear();
+                fib.returnBuf.clear();
                 popCallFrame(R[I.a]);
                 goto enter_frame;
             case OpCode::RET_MULTI:
@@ -578,12 +573,12 @@ enter_frame:
                 goto enter_frame;
             case OpCode::RET_EMPTY:
             case OpCode::HALT:
-                returnBuf_.clear();
+                fib.returnBuf.clear();
                 popCallFrame(Value());
                 goto enter_frame;
             case OpCode::NOP:
-                if (I.a == 1 && !forStack_.empty())
-                    forStack_.pop_back(); // break from for-loop
+                if (I.a == 1 && !fib.forStack.empty())
+                    fib.forStack.pop_back(); // break from for-loop
                 break;
 
             default: {
@@ -600,10 +595,10 @@ enter_frame:
             ++ip;
         } // while
     } catch (const DebugStopException &) {
-        rollbackLvalDetaches();
+        fib.rollbackLvalDetaches();
         throw; // pass through — not a user error
     } catch (Error &mle) {
-        rollbackLvalDetaches();
+        fib.rollbackLvalDetaches();
         frame.ip = ip;
         keel::SmallString<64> id = mle.identifier().empty()
                                        ? keel::SmallString<64>("numkit:error")
@@ -612,24 +607,21 @@ enter_frame:
             && dispatchTryCatch(mle.what(), id.c_str()))
             goto enter_frame;
         enrichError(mle, ip, chunk);
-        if (stopOnError_ && debugCtl()) {
+        if (debug_.stopOnError && debugCtl()) {
             // dbstop if error: pause at the failing instruction with frames
             // intact; resumeExecution() rethrows the stored exception later.
-            errorPauseMsg_.assign(mle.what());
-            pausedError_ = keel::make_unique<Error>(keel::move(mle));
-            atErrorPause_ = true;
+            const char *msg = mle.what();
+            debug_.enterErrorPause(keel::move(mle), msg);
             return ExecStatus::Paused;
         }
         throw;
     } catch (const keel::Exception &ex) {
-        rollbackLvalDetaches();
+        fib.rollbackLvalDetaches();
         frame.ip = ip;
         if (dispatchTryCatch(ex.what(), "numkit:error"))
             goto enter_frame;
-        if (stopOnError_ && debugCtl()) {
-            errorPauseMsg_.assign(ex.what());
-            pausedError_ = keel::make_unique<Error>(buildEnrichedError(ex, ip, chunk));
-            atErrorPause_ = true;
+        if (debug_.stopOnError && debugCtl()) {
+            debug_.enterErrorPause(buildEnrichedError(ex, ip, chunk), ex.what());
             return ExecStatus::Paused;
         }
         enrichAndThrow(ex, ip, chunk);

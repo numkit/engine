@@ -126,8 +126,8 @@ void VM::execStructAndUpvalOp(const Instruction &I, Value *R,
             keel::String fname = (I.c == 0) ? chunk.strings[I.d].clone() : R[I.e].toString();
             if (structs::hasField(obj, fname)) {
                 structs::fieldMut(obj, fname) = Value();
-                lvalDetaches_.push_back({frame.regBase + I.b, frame.regBase + I.a,
-                                         LvalDetach::Kind::Field, keel::move(fname), 0});
+                activeFiber().lvalDetaches.push_back({frame.regBase + I.b, frame.regBase + I.a,
+                                                     LvalDetach::Kind::Field, keel::move(fname), 0});
             }
         }
         break;
@@ -152,8 +152,8 @@ void VM::execStructAndUpvalOp(const Instruction &I, Value *R,
                 }
                 if (linear < cell.numel()) {
                     cells::atMut(cell, linear) = Value();
-                    lvalDetaches_.push_back({frame.regBase + I.b, frame.regBase + I.a,
-                                             LvalDetach::Kind::Cell, {}, linear});
+                    activeFiber().lvalDetaches.push_back({frame.regBase + I.b, frame.regBase + I.a,
+                                                         LvalDetach::Kind::Cell, {}, linear});
                 }
             }
         }
@@ -299,7 +299,7 @@ bool VM::execAssertDef(const Instruction &I, Value *&R, CallFrame &frame,
                        const Instruction *ip, const BytecodeChunk &chunk)
 {
     const keel::String &nn = chunk.strings[I.d];
-    if (!inReentrantEval_ && (nn == "nargin" || nn == "nargout"))
+    if (!activeFiber().isReentrantEval && (nn == "nargin" || nn == "nargout"))
         throw numkit::Error(
             "You can only call nargin/nargout from within a function.");
     // When I.c == 0, R[I.a] may be deleted (explicitly cleared in this frame):
@@ -328,7 +328,7 @@ bool VM::execAssertDef(const Instruction &I, Value *&R, CallFrame &frame,
         keel::MutArrayRef<Value> os(ob, 1);
         CallContext ctx{&host_.engineForCallback(), currentCallEnv()};
         (*resolved.extFunc)(keel::ArrayRef<Value>(nullptr, 0), nout, os, ctx);
-        R = frames_.back().R;
+        R = activeFiber().frames.back().R;
         R[I.a] = keel::move(ob[0]);
         return false;
     }
@@ -336,7 +336,7 @@ bool VM::execAssertDef(const Instruction &I, Value *&R, CallFrame &frame,
         CallContext ctx{&host_.engineForCallback(), currentCallEnv()};
         R[I.a] = host_.constructChecked(resolved.builtinClass,
                                           keel::ArrayRef<Value>(nullptr, 0), ctx);
-        R = frames_.back().R;
+        R = activeFiber().frames.back().R;
         return false;
     }
     throw numkit::Error(

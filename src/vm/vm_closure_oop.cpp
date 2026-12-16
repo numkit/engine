@@ -102,6 +102,26 @@ void importChunkGlobalsAndPersistents(VmHost &host, Environment &globalsEnv,
 // would otherwise make syncVMToWorkspace remove() it (cascading into globalsEnv_
 // and clobbering the live value). Global membership is O(1) via a set built once
 // — and skipped entirely when the chunk declares no globals (the common case).
+void exportFiberGlobals(VmHost &host, const VmFiber &fib)
+{
+    for (const CallFrame &f : fib.frames) {
+        if (!f.chunk || (f.chunk->globalNames.empty() && f.chunk->persistentNames.empty()))
+            continue;
+        exportChunkGlobalsAndPersistents(host, host.globalsEnv(), *f.chunk, f.R,
+                                         f.nregs, f.isScriptFrame);
+    }
+}
+
+void importFiberGlobals(VmHost &host, VmFiber &fib)
+{
+    for (CallFrame &f : fib.frames) {
+        if (!f.chunk || (f.chunk->globalNames.empty() && f.chunk->persistentNames.empty()))
+            continue;
+        importChunkGlobalsAndPersistents(host, host.globalsEnv(), *f.chunk, f.R,
+                                         f.nregs, f.isScriptFrame, /*seedMissing=*/false);
+    }
+}
+
 void rebuildLocalVarMap(keel::Array<keel::Pair<keel::String, Value>> &out,
                         const BytecodeChunk &chunk, const Value *R, keel::u32 nregs)
 {
@@ -125,10 +145,11 @@ void rebuildLocalVarMap(keel::Array<keel::Pair<keel::String, Value>> &out,
 
 void VM::exportTopLevelVariables()
 {
-    if (frames_.empty())
+    VmFiber *fib = fibers_.current();
+    if (!fib || fib->frames.empty())
         return;
 
-    CallFrame &topFrame = frames_[0];
+    CallFrame &topFrame = fib->frames[0];
     if (!topFrame.chunk)
         return;
     if (topFrame.isScriptFrame)
@@ -143,11 +164,12 @@ void VM::exportTopLevelVariables()
 
 Environment *VM::currentCallEnv()
 {
-    if (frames_.empty())
+    VmFiber *fib = fibers_.current();
+    if (!fib || fib->frames.empty())
         return &host_.workspaceEnv();
-    if (frames_.back().isScriptFrame)
-        return &frameScriptEnv(frames_.back());
-    auto &frame = frames_.back();
+    CallFrame &frame = fib->frames.back();
+    if (frame.isScriptFrame)
+        return &frameScriptEnv(frame);
     if (!frame.env) {
         if (!envPool_.empty()) {
             frame.env = keel::move(envPool_.back());
@@ -219,24 +241,18 @@ Environment *VM::materializeFrameEnv(CallFrame &f, const Value *frameRegs)
 Environment *VM::callerEnvAtDepth(keel::i32 n)
 {
     if (n < 0) n = 0;
-    auto syncScriptFramesAbove = [&](Environment *target, keel::usize fromFrame, keel::usize toFrame,
-                                     const CallFrame *frames, keel::usize totalFrames,
-                                     const keel::Array<Value> *regSnap) {
-        if (!target || fromFrame >= toFrame || toFrame > totalFrames)
+    auto syncScriptFramesAbove = [&](Environment *target, keel::usize fromFrame,
+                                     const keel::Array<CallFrame> &frames) {
+        if (!target || fromFrame >= frames.size())
             return;
-        for (keel::usize si = fromFrame; si < toFrame; ++si) {
+        for (keel::usize si = fromFrame; si < frames.size(); ++si) {
             const auto &sf = frames[si];
-            if (!sf.isScriptFrame || !sf.chunk)
-                continue;
-            const Value *sr = regSnap
-                ? ((sf.regBase + sf.nregs <= regSnap->size()) ? &(*regSnap)[sf.regBase] : nullptr)
-                : sf.R;
-            if (!sr)
+            if (!sf.isScriptFrame || !sf.chunk || !sf.R)
                 continue;
             for (const auto &[vn, reg] : sf.chunk->varMap) {
                 if (reg >= sf.nregs || !sf.chunk->assignedVars.contains(vn))
                     continue;
-                const Value v = readChunkVar(*sf.chunk, sr, sf.nregs, vn, reg);
+                const Value v = readChunkVar(*sf.chunk, sf.R, sf.nregs, vn, reg);
                 if (!v.isUnset() && !v.isDeleted())
                     target->setLocal(vn, v);
             }
@@ -249,39 +265,31 @@ Environment *VM::callerEnvAtDepth(keel::i32 n)
         }
     };
     keel::i32 seen = 0;
-    for (keel::usize fi = frames_.size(); fi-- > 0;) {
-        auto &f = frames_[fi];
-        if (f.isScriptFrame)
-            continue;
-        if (seen == n) {
-            Environment *e = materializeFrameEnv(f, f.R);
-            syncScriptFramesAbove(e, fi + 1u, frames_.size(), frames_.data(), frames_.size(), nullptr);
-            return e;
-        }
-        ++seen;
-    }
-    for (keel::usize psi = activePausedStates_.size(); psi-- > 0;) {
-        PausedState *ps = activePausedStates_[psi];
-        if (!ps) continue;
-        for (keel::usize fi = ps->frames.size(); fi-- > 0;) {
-            auto &f = ps->frames[fi];
+    Environment *matchedEnv = nullptr;
+    VmFiber *innerFib = nullptr;
+    fibers_.forEachFiberTopDown([&](VmFiber &fib, bool) {
+        if (matchedEnv)
+            return;
+        for (keel::usize fi = fib.frames.size(); fi-- > 0;) {
+            auto &f = fib.frames[fi];
             if (f.isScriptFrame)
                 continue;
             if (seen == n) {
-                const Value *psR = (f.regBase + f.nregs <= ps->regSnapshot.size())
-                                       ? &ps->regSnapshot[f.regBase]
-                                       : nullptr;
-                Environment *e = materializeFrameEnv(f, psR);
-                syncScriptFramesAbove(e, fi + 1u, ps->frames.size(),
-                                      ps->frames.data(), ps->frames.size(), &ps->regSnapshot);
-                if (psi == activePausedStates_.size() - 1u)
-                    syncScriptFramesAbove(e, 0u, frames_.size(), frames_.data(), frames_.size(), nullptr);
-                return e;
+                Environment *e = materializeFrameEnv(f, f.R);
+                syncScriptFramesAbove(e, fi + 1u, fib.frames);
+                if (innerFib)
+                    syncScriptFramesAbove(e, 0u, innerFib->frames);
+                matchedEnv = e;
+                return;
             }
             ++seen;
         }
-    }
-    syncScriptFramesAbove(&host_.workspaceEnv(), 0u, frames_.size(), frames_.data(), frames_.size(), nullptr);
+        innerFib = &fib;
+    });
+    if (matchedEnv)
+        return matchedEnv;
+    if (const VmFiber *cur = fibers_.current())
+        syncScriptFramesAbove(&host_.workspaceEnv(), 0u, cur->frames);
     return &host_.workspaceEnv();
 }
 
@@ -289,49 +297,33 @@ void VM::assignInCallerFrame(keel::i32 n, keel::StringRef name, const Value &val
 {
     if (n < 0) n = 0;
     keel::i32 seen = 0;
-    for (keel::usize fi = frames_.size(); fi-- > 0;) {
-        auto &f = frames_[fi];
-        if (f.isScriptFrame)
-            continue;
-        if (seen == n) {
-            if (f.chunk) {
-                for (const auto &entry : f.chunk->varMap) {
-                    if (entry.name == name && entry.reg < f.nregs) {
-                        writeChunkVar(*f.chunk, f.R, f.nregs, entry.name, entry.reg, val);
-                        break;
-                    }
-                }
-            }
-            if (f.env)
-                writeToFrameMatchingEnv(f.env.get(), name, val);
+    bool assigned = false;
+    fibers_.forEachFiberTopDown([&](VmFiber &fib, bool) {
+        if (assigned)
             return;
-        }
-        ++seen;
-    }
-    for (keel::usize psi = activePausedStates_.size(); psi-- > 0;) {
-        PausedState *ps = activePausedStates_[psi];
-        if (!ps) continue;
-        for (keel::usize fi = ps->frames.size(); fi-- > 0;) {
-            auto &f = ps->frames[fi];
+        for (keel::usize fi = fib.frames.size(); fi-- > 0;) {
+            auto &f = fib.frames[fi];
             if (f.isScriptFrame)
                 continue;
             if (seen == n) {
-                if (f.chunk && f.regBase + f.nregs <= ps->regSnapshot.size()) {
-                    Value *psR = &ps->regSnapshot[f.regBase];
+                if (f.chunk) {
                     for (const auto &entry : f.chunk->varMap) {
                         if (entry.name == name && entry.reg < f.nregs) {
-                            writeChunkVar(*f.chunk, psR, f.nregs, entry.name, entry.reg, val);
+                            writeChunkVar(*f.chunk, f.R, f.nregs, entry.name, entry.reg, val);
                             break;
                         }
                     }
                 }
                 if (f.env)
                     writeToFrameMatchingEnv(f.env.get(), name, val);
+                assigned = true;
                 return;
             }
             ++seen;
         }
-    }
+    });
+    if (assigned)
+        return;
     // Walked off user-function frames (e.g. n == 0 in a top-level script): write to base frame(s)
     writeToFrameMatchingEnv(&host_.workspaceEnv(), name, val);
 }
@@ -340,35 +332,16 @@ void VM::writeToFrameMatchingEnv(Environment *env, keel::StringRef name,
                                  const Value &val)
 {
     if (!env) return;
-    for (keel::usize fi = frames_.size(); fi-- > 0;) {
-        auto &f = frames_[fi];
-        Environment *fEnv = f.env ? f.env.get()
-                                  : (f.isScriptFrame ? &frameScriptEnv(f) : nullptr);
-        if (fEnv != env) continue;
-        if (f.chunk) {
-            for (const auto &entry : f.chunk->varMap) {
-                if (entry.name == name && entry.reg < f.nregs) {
-                    writeChunkVar(*f.chunk, f.R, f.nregs, entry.name, entry.reg, val);
-                    break;
-                }
-            }
-        }
-        if (f.dynVars)
-            f.dynVars->put(keel::String::from(name), val);
-    }
-    for (keel::usize psi = activePausedStates_.size(); psi-- > 0;) {
-        PausedState *ps = activePausedStates_[psi];
-        if (!ps) continue;
-        for (keel::usize fi = ps->frames.size(); fi-- > 0;) {
-            auto &f = ps->frames[fi];
+    fibers_.forEachFiberTopDown([&](VmFiber &fib, bool) {
+        for (keel::usize fi = fib.frames.size(); fi-- > 0;) {
+            auto &f = fib.frames[fi];
             Environment *fEnv = f.env ? f.env.get()
-                                      : (f.isScriptFrame ? &host_.workspaceEnv() : nullptr);
+                                      : (f.isScriptFrame ? &frameScriptEnv(f) : nullptr);
             if (fEnv != env) continue;
-            if (f.chunk && f.regBase + f.nregs <= ps->regSnapshot.size()) {
-                Value *psR = &ps->regSnapshot[f.regBase];
+            if (f.chunk) {
                 for (const auto &entry : f.chunk->varMap) {
                     if (entry.name == name && entry.reg < f.nregs) {
-                        writeChunkVar(*f.chunk, psR, f.nregs, entry.name, entry.reg, val);
+                        writeChunkVar(*f.chunk, f.R, f.nregs, entry.name, entry.reg, val);
                         break;
                     }
                 }
@@ -376,31 +349,21 @@ void VM::writeToFrameMatchingEnv(Environment *env, keel::StringRef name,
             if (f.dynVars)
                 f.dynVars->put(keel::String::from(name), val);
         }
-    }
+    });
 }
 
 void VM::syncFrameToEnv(Environment *env)
 {
     if (!env) return;
-    for (keel::usize psi = 0; psi < activePausedStates_.size(); ++psi) {
-        PausedState *ps = activePausedStates_[psi];
-        if (!ps) continue;
-        for (keel::usize fi = 0; fi < ps->frames.size(); ++fi) {
-            auto &f = ps->frames[fi];
-            if (!f.isScriptFrame && f.env.get() == env) {
-                const Value *psR = (f.regBase + f.nregs <= ps->regSnapshot.size())
-                                       ? &ps->regSnapshot[f.regBase]
-                                       : nullptr;
-                materializeFrameEnv(f, psR);
-            }
+    fibers_.forEachFiberTopDown([&](VmFiber &fib, bool) {
+        for (auto &f : fib.frames) {
+            if (!f.isScriptFrame && f.env.get() == env)
+                materializeFrameEnv(f, f.R);
         }
-    }
-    for (keel::usize fi = 0; fi < frames_.size(); ++fi) {
-        auto &f = frames_[fi];
-        if (!f.isScriptFrame && f.env.get() == env)
-            materializeFrameEnv(f, f.R);
-    }
-    if (env == &host_.workspaceEnv() || (!frames_.empty() && env == frames_[0].scriptScope))
+    });
+    const VmFiber *cur = fibers_.current();
+    if (env == &host_.workspaceEnv()
+        || (cur && !cur->frames.empty() && env == cur->frames[0].scriptScope))
         flushWorkspaceFrame();
 }
 
@@ -435,24 +398,15 @@ void VM::syncEnvRemovalsToFrame(Environment *env)
                 f.dynVars->remove(dk);
         }
     };
-    for (keel::usize fi = frames_.size(); fi-- > 0;) {
-        auto &f = frames_[fi];
-        Environment *fEnv = f.env ? f.env.get()
-                                  : (f.isScriptFrame ? &frameScriptEnv(f) : nullptr);
-        if (fEnv == env)
-            syncOne(f, f.R);
-    }
-    for (keel::usize psi = activePausedStates_.size(); psi-- > 0;) {
-        PausedState *ps = activePausedStates_[psi];
-        if (!ps) continue;
-        for (keel::usize fi = ps->frames.size(); fi-- > 0;) {
-            auto &f = ps->frames[fi];
+    fibers_.forEachFiberTopDown([&](VmFiber &fib, bool) {
+        for (keel::usize fi = fib.frames.size(); fi-- > 0;) {
+            auto &f = fib.frames[fi];
             Environment *fEnv = f.env ? f.env.get()
-                                      : (f.isScriptFrame ? &host_.workspaceEnv() : nullptr);
-            if (fEnv == env && f.regBase + f.nregs <= ps->regSnapshot.size())
-                syncOne(f, &ps->regSnapshot[f.regBase]);
+                                      : (f.isScriptFrame ? &frameScriptEnv(f) : nullptr);
+            if (fEnv == env)
+                syncOne(f, f.R);
         }
-    }
+    });
 }
 
 void VM::flushWorkspaceFrame()
@@ -473,16 +427,12 @@ void VM::flushWorkspaceFrame()
         exportChunkGlobalsAndPersistents(host_, host_.globalsEnv(), *f.chunk, regs, f.nregs,
                                          /*isTopLevel=*/true);
     };
-    if (!frames_.empty() && frames_[0].isScriptFrame) {
-        Environment &ws = frameScriptEnv(frames_[0]);
-        flushOne(frames_[0], frames_[0].R, ws);
-    }
-    for (const PausedState *ps : activePausedStates_) {
-        if (!ps || ps->frames.empty() || !ps->frames[0].isScriptFrame) continue;
-        const auto &f0 = ps->frames[0];
-        if (f0.regBase + f0.nregs <= ps->regSnapshot.size())
-            flushOne(f0, &ps->regSnapshot[f0.regBase], host_.workspaceEnv());
-    }
+    fibers_.forEachFiberTopDown([&](const VmFiber &fib, bool) {
+        if (!fib.frames.empty() && fib.frames[0].isScriptFrame) {
+            Environment &ws = frameScriptEnv(fib.frames[0]);
+            flushOne(fib.frames[0], fib.frames[0].R, ws);
+        }
+    });
 }
 
 keel::HashMap<keel::String, Value> VM::snapshotFrameVars(Environment *frameEnv)
@@ -490,30 +440,18 @@ keel::HashMap<keel::String, Value> VM::snapshotFrameVars(Environment *frameEnv)
     keel::HashMap<keel::String, Value> out;
     if (!frameEnv) return out;
     const CallFrame *match = nullptr;
-    const Value *matchRegs = nullptr;
-    for (keel::usize fi = frames_.size(); fi-- > 0;) {
-        const auto &f = frames_[fi];
-        Environment *fEnv = f.env ? f.env.get()
-                                  : (f.isScriptFrame ? &frameScriptEnv(f) : nullptr);
-        if (fEnv == frameEnv) { match = &f; matchRegs = f.R; break; }
-    }
-    if (!match) {
-        for (keel::usize psi = activePausedStates_.size(); psi-- > 0 && !match;) {
-            const PausedState *ps = activePausedStates_[psi];
-            if (!ps) continue;
-            for (keel::usize fi = ps->frames.size(); fi-- > 0;) {
-                const auto &f = ps->frames[fi];
-                Environment *fEnv = f.env ? f.env.get()
-                                          : (f.isScriptFrame ? &host_.workspaceEnv() : nullptr);
-                if (fEnv == frameEnv && f.regBase + f.nregs <= ps->regSnapshot.size()) {
-                    match = &f;
-                    matchRegs = &ps->regSnapshot[f.regBase];
-                    break;
-                }
-            }
+    fibers_.forEachFiberTopDown([&](const VmFiber &fib, bool) {
+        if (match)
+            return;
+        for (keel::usize fi = fib.frames.size(); fi-- > 0;) {
+            const auto &f = fib.frames[fi];
+            Environment *fEnv = f.env ? f.env.get()
+                                      : (f.isScriptFrame ? &frameScriptEnv(f) : nullptr);
+            if (fEnv == frameEnv) { match = &f; return; }
         }
-    }
-    if (match && match->chunk && matchRegs) {
+    });
+    if (match && match->chunk && match->R) {
+        const Value *matchRegs = match->R;
         for (const auto &entry : match->chunk->varMap) {
             if (entry.reg < match->nregs) {
                 Value v = readChunkVar(*match->chunk, matchRegs, match->nregs, entry.name, entry.reg);
@@ -561,8 +499,9 @@ bool VM::pushCallbackFrame(const Value &handle, keel::ArrayRef<Value> args, keel
     }
     const keel::StringRef fhName = fn_handle::nameRef(handle);
     const UserFunction *uf = nullptr;
-    if (!frames_.empty() && frames_.back().chunk && frames_.back().chunk->fileSubfuncs) {
-        if (const keel::String *q = frames_.back().chunk->fileSubfuncs->get(fhName))
+    VmFiber &fib = activeFiber();
+    if (!fib.frames.empty() && fib.frames.back().chunk && fib.frames.back().chunk->fileSubfuncs) {
+        if (const keel::String *q = fib.frames.back().chunk->fileSubfuncs->get(fhName))
             uf = host_.lookupUserFunctionLocal(*q);
     }
     if (!uf)
@@ -574,7 +513,7 @@ bool VM::pushCallbackFrame(const Value &handle, keel::ArrayRef<Value> args, keel
             pushCallFrame(*fc, args.data(), args.size(), /*destReg=*/0, nargout,
                           /*isMulti=*/false, 0, 0, keel::StringRef{}, /*isCtor=*/false,
                           /*ctorSeed=*/nullptr, /*allowTieredJit=*/false);
-            frames_.back().cont = keel::move(cont);
+            fib.frames.back().cont = keel::move(cont);
             return true;
         }
         return false; // not user code — caller must use the synchronous path
@@ -585,7 +524,7 @@ bool VM::pushCallbackFrame(const Value &handle, keel::ArrayRef<Value> args, keel
     pushCallFrame(*cc, args.data(), args.size(), /*destReg=*/0, nargout,
                   /*isMulti=*/false, 0, 0, keel::StringRef{}, /*isCtor=*/false,
                   /*ctorSeed=*/nullptr, /*allowTieredJit=*/false);
-    frames_.back().cont = keel::move(cont);
+    fib.frames.back().cont = keel::move(cont);
     return true;
 }
 
@@ -606,8 +545,10 @@ bool LoopContinuation::step(VM &vm, Value *prevResult,
 
 void VM::setFrameDynVars(keel::HashMap<keel::String, Value> *dv)
 {
-    if (!frames_.empty())
-        frames_.back().dynVars = dv;
+    if (VmFiber *fib = fibers_.current()) {
+        if (!fib->frames.empty())
+            fib->frames.back().dynVars = dv;
+    }
 }
 
 } // namespace numkit

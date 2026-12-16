@@ -11,6 +11,9 @@
 #include "engine/callback_builtin.hpp"
 #include "debug/debugger.hpp"
 #include "engine/environment.hpp"
+#include "vm/call_cache.hpp"
+#include "vm/debug_state.hpp"
+#include "vm/fiber.hpp"
 #include "vm/vm_host.hpp"
 #include <numkit/core/types.hpp>
 #include <numkit/value/error.hpp>
@@ -25,6 +28,7 @@ class VM
 {
 public:
     VM(Engine &engine, const CodeRegistry &codeReg);
+    ~VM();
 
     // Legacy API: runs to completion, throws DebugStopException on pause
     Value execute(const BytecodeChunk &chunk, const Value *args = nullptr, keel::usize nargs = 0);
@@ -40,8 +44,9 @@ public:
                               keel::usize nargs = 0,
                               DebugAction initialAction = DebugAction::StepInto);
     ExecStatus resumeExecution();
-    bool isPaused() const { return !frames_.empty(); }
-    Value takeResult() { return keel::move(lastResult_); }
+    void abortPausedExecution();
+    bool isPaused() const { return fibers_.hasActiveFrames(); }
+    Value takeResult() { return keel::move(lastCompletedResult_); }
 
     // Re-entrant call from C++ INTO a compiled chunk, returning all outputs.
     keel::Array<Value> callReentrant(const BytecodeChunk &chunk, keel::ArrayRef<Value> args,
@@ -54,12 +59,12 @@ public:
     bool pushCallbackFrame(const Value &handle, keel::ArrayRef<Value> args, keel::usize nargout,
                            keel::Arc<VmContinuation> cont);
 
-    // Write a Value into regStack_ at an absolute offset (used by heap-boxed
-    // continuation adapters so regStack_ growth never dangles a raw Value*).
+    // Write a Value into regStack at an absolute offset (used by heap-boxed
+    // continuation adapters so regStack growth never dangles a raw Value*).
     void writeRegAtOffset(keel::usize regOffset, Value val)
     {
-        ensureRegStackCapacity(regOffset + 1);
-        regStack_[regOffset] = keel::move(val);
+        if (VmFiber *f = fibers_.current())
+            f->writeRegAtOffset(regOffset, keel::move(val), host_.debugController());
     }
 
     struct PausedState;
@@ -80,19 +85,25 @@ public:
     };
     FrameView currentFrameView()
     {
-        if (frames_.empty())
+        VmFiber *fib = fibers_.current();
+        if (!fib || fib->frames.empty())
             return {};
-        auto &f = frames_.back();
+        auto &f = fib->frames.back();
         return { f.chunk, f.R };
     }
 
-    keel::usize frameCount() const { return frames_.size(); }
+    keel::usize frameCount() const
+    {
+        const VmFiber *fib = fibers_.current();
+        return fib ? fib->frames.size() : 0u;
+    }
 
     FrameView frameViewAt(keel::usize depthFromTop)
     {
-        if (depthFromTop >= frames_.size())
+        VmFiber *fib = fibers_.current();
+        if (!fib || depthFromTop >= fib->frames.size())
             return {};
-        auto &f = frames_[frames_.size() - 1 - depthFromTop];
+        auto &f = fib->frames[fib->frames.size() - 1u - depthFromTop];
         return { f.chunk, f.R };
     }
 
@@ -101,33 +112,41 @@ public:
 
     keel::StringRef currentMethodClass() const
     {
-        return frames_.empty() ? keel::StringRef{} : frames_.back().ownerClass.as_ref();
+        const VmFiber *fib = fibers_.current();
+        return (!fib || fib->frames.empty()) ? keel::StringRef{} : fib->frames.back().ownerClass.as_ref();
     }
     bool currentMethodIsCtor() const
     {
-        return !frames_.empty() && frames_.back().isCtor;
+        const VmFiber *fib = fibers_.current();
+        return fib && !fib->frames.empty() && fib->frames.back().isCtor;
     }
 
     keel::i64 currentFunctionNargin() const
     {
-        for (keel::usize i = frames_.size(); i > 0; --i) {
-            const auto &f = frames_[i - 1];
+        const VmFiber *fib = fibers_.current();
+        if (!fib) return -1;
+        for (keel::usize i = fib->frames.size(); i > 0; --i) {
+            const auto &f = fib->frames[i - 1];
             if (!f.isScriptFrame) return keel::as<keel::i64>(f.nargin);
         }
         return -1;
     }
     keel::i64 currentFunctionNargout() const
     {
-        for (keel::usize i = frames_.size(); i > 0; --i) {
-            const auto &f = frames_[i - 1];
+        const VmFiber *fib = fibers_.current();
+        if (!fib) return -1;
+        for (keel::usize i = fib->frames.size(); i > 0; --i) {
+            const auto &f = fib->frames[i - 1];
             if (!f.isScriptFrame) return keel::as<keel::i64>(f.nargout);
         }
         return -1;
     }
     keel::i32 currentFrameMaxInputArgs() const
     {
-        for (keel::usize i = frames_.size(); i > 0; --i) {
-            const auto &f = frames_[i - 1];
+        const VmFiber *fib = fibers_.current();
+        if (!fib) return -1;
+        for (keel::usize i = fib->frames.size(); i > 0; --i) {
+            const auto &f = fib->frames[i - 1];
             if (f.isScriptFrame || !f.chunk)
                 continue;
             const auto &params = f.chunk->paramNames;
@@ -144,16 +163,9 @@ public:
     Environment *callerEnvAtDepth(keel::i32 n);
     void assignInCallerFrame(keel::i32 n, keel::StringRef name, const Value &val);
 
-    bool inReentrantEval_ = false;
-
-    void setStopOnError(bool b) { stopOnError_ = b; }
-    bool atErrorPause() const { return atErrorPause_; }
-    const keel::String &errorPauseMessage() const { return errorPauseMsg_; }
-
-    bool stopOnError_ = false;
-    bool atErrorPause_ = false;
-    keel::UniquePtr<Error> pausedError_;
-    keel::String errorPauseMsg_;
+    void setStopOnError(bool b) { debug_.stopOnError = b; }
+    bool atErrorPause() const noexcept { return debug_.atErrorPause; }
+    const keel::String &errorPauseMessage() const noexcept { return debug_.errorPauseMsg; }
 
     void writeToFrameMatchingEnv(Environment *env, keel::StringRef name,
                                  const Value &val);
@@ -164,14 +176,16 @@ public:
 
     keel::ArrayRef<keel::String> currentFrameCallerArgNames() const
     {
-        if (frames_.size() < 2) return {};
-        return frames_.back().callerArgNames.as_ref();
+        const VmFiber *fib = fibers_.current();
+        if (!fib || fib->frames.size() < 2u) return {};
+        return fib->frames.back().callerArgNames.as_ref();
     }
 
     keel::String currentBuiltinCallArgName(keel::usize argIndex1Based) const
     {
-        if (frames_.empty() || argIndex1Based == 0u) return {};
-        const auto &f = frames_.back();
+        const VmFiber *fib = fibers_.current();
+        if (!fib || fib->frames.empty() || argIndex1Based == 0u) return {};
+        const auto &f = fib->frames.back();
         if (!f.chunk || !f.ip || f.ip < f.chunk->code.data()) return {};
         const keel::usize callIdx = keel::as<keel::usize>(f.ip - f.chunk->code.data());
         const auto *names = f.chunk->callSiteArgNames.get(keel::as<keel::u32>(callIdx));
@@ -184,167 +198,22 @@ public:
 
 private:
     VmHost host_;
+    FiberStack fibers_;
+    VmCallCache callCache_;
+    VmDebugState debug_;
 
-    // Register stack — grows dynamically via ensureRegStackCapacity
-    static constexpr keel::usize kInitialRegStackSize = 256 * 50;
-    keel::Array<Value> regStack_;
-    keel::usize regStackTop_ = 0;
-    Value *R_ = nullptr;
-    void ensureRegStackCapacity(keel::usize needed);
-
-    // ── Explicit call frame stack (non-recursive VM) ────────
-    struct CallFrame
-    {
-        // Pins compiled function chunks on the active call stack so
-        // `clear functions` or `rehash` mid-call cannot free `chunk`.
-        keel::Arc<BytecodeChunk> chunkOwner;
-        const BytecodeChunk *chunk = nullptr;
-        const Instruction *ip = nullptr; // saved instruction pointer
-        Value *R = nullptr;             // register base for this frame
-        keel::usize regBase = 0;              // offset in regStack_
-        keel::u32 nregs = 0;              // register count
-        keel::usize forStackBase = 0;         // forStack_.size() at frame entry
-        keel::usize tryStackBase = 0;         // tryStack_.size() at frame entry
-        keel::u16 destReg = 0;            // caller register for return value
-        bool isMultiReturn = false;      // CALL_MULTI?
-        keel::u16 outBase = 0;            // multi-return: output base register
-        keel::u16 nout = 0;               // multi-return: output count
-        keel::usize nargin = 0;
-        keel::usize nargout = 1;
-        keel::String ownerClass;
-        bool isCtor = false;
-        bool isScriptFrame = false;
-        bool packCsl = false;
-
-        keel::HashMap<keel::String, Value> *dynVars = nullptr;
-        Environment *scriptScope = nullptr;
-        keel::UniquePtr<Environment> env;
-        keel::Array<keel::String> callerArgNames;
-        keel::usize originDepth = 0;
-        keel::String scriptFile;
-        keel::Arc<VmContinuation> cont;
-    };
-    keel::Array<CallFrame> frames_;
-    Value lastResult_;
-
-    // For-loop state
-    struct ForState
-    {
-        Value range;
-        const keel::f64 *data = nullptr;
-        const void *rawData = nullptr; // for char/logical
-        ValueType rangeType = ValueType::DOUBLE;
-        keel::usize index = 0;
-        keel::usize count = 0;
-        keel::usize rows = 0;
-        bool   lazy = false;
-        keel::f64 lazyStart = 0.0;
-        keel::f64 lazyStep  = 1.0;
-    };
-    keel::Array<ForState> forStack_;
-
-    // Try/catch handler stack
-    struct TryHandler
-    {
-        const Instruction *catchIp; // where to jump on exception
-        keel::u16 exReg;             // register for exception struct
-        keel::usize forStackSize;        // forStack_ size at TRY_BEGIN (restore on catch)
-        keel::usize frameIndex;          // index in frames_ that owns this handler
-    };
-    keel::Array<TryHandler> tryStack_;
-
-    struct CallCacheEntry
-    {
-        const BytecodeChunk *userChunk = nullptr;
-        const ExternalFunc *extFunc = nullptr;
-        keel::u64 epoch = 0;
-        keel::Arc<BytecodeChunk> ownerArc;
-        bool isFeval = false;
-    };
-
-    struct LvalDetach
-    {
-        enum class Kind : keel::u8 { Field, Cell };
-        keel::usize containerRegAbs = 0;
-        keel::usize valRegAbs = 0;
-        Kind kind = Kind::Field;
-        keel::String fieldName;
-        keel::usize cellLinearIdx = 0;
-
-        LvalDetach clone(keel::Allocator *alloc = nullptr) const
-        {
-            return LvalDetach{
-                containerRegAbs,
-                valRegAbs,
-                kind,
-                fieldName.clone(alloc),
-                cellLinearIdx,
-            };
-        }
-    };
-
-public:
-    struct PausedState
-    {
-        keel::Array<CallFrame> frames;
-        keel::Array<ForState> forStack;
-        keel::Array<TryHandler> tryStack;
-        keel::Array<LvalDetach> lvalDetaches;
-        keel::Array<Value> regSnapshot;
-        keel::usize regStackTop = 0;
-        Value lastResult;
-        keel::HashMap<const BytecodeChunk *, keel::Array<CallCacheEntry>> chunkCallCache;
-        bool wasReentrantEval = false;
-    };
-    keel::Array<PausedState *> activePausedStates_;
-private:
-
-    // Per-chunk call target inline cache (user functions + external builtins)
-    keel::HashMap<const BytecodeChunk *, keel::Array<CallCacheEntry>> chunkCallCache_;
-    const BytecodeChunk *lastCallCacheChunk_ = nullptr;
-    keel::usize lastCallCacheMapSize_ = 0u;
-    keel::Array<CallCacheEntry> *lastCallCacheVec_ = nullptr;
-
-    struct FuncHandleCacheSlot {
-        keel::u64 epoch = 0u;
-        const keel::HashMap<keel::String, keel::String> *subfuncs = nullptr;
-        const CodeRegistry::ChunkMap *compiledMap = nullptr;
-        const CodeRegistry::ChunkMap *scriptLocalMap = nullptr;
-        keel::String name;
-        const BytecodeChunk *chunk = nullptr;
-        keel::Arc<BytecodeChunk> ownerArc;
-    };
-    FuncHandleCacheSlot fhCache_[4];
-    keel::u32 fhCacheCursor_ = 0u;
-
-    struct MethodCacheSlot {
-        keel::u64 epoch = 0u;
-        keel::String className;
-        keel::String methodName;
-        keel::String ownerClass;
-        const BytecodeChunk *chunk = nullptr;
-        bool allowDeletedHandle = false;
-    };
-    MethodCacheSlot methodCache_[4];
-    keel::u32 methodCacheCursor_ = 0u;
-
-    // Unwind-safe temporary unshare stack for compound lvalues (`s.arr(i) = x`)
-    keel::Array<LvalDetach> lvalDetaches_;
-    void rollbackLvalDetaches();
-
-    // Reusable Environment pool to avoid heap allocations per function call
     keel::Array<keel::UniquePtr<Environment>> envPool_;
-
-    // Exported variables after execution
     keel::Array<keel::Pair<keel::String, Value>> lastVarMap_;
+    Value lastCompletedResult_;
 
-    // Multi-return buffer (unbounded; cleared after distribution)
-    keel::Array<Value> returnBuf_;
+    VmFiber &activeFiber() { return *fibers_.current(); }
+    const VmFiber &activeFiber() const { return *fibers_.current(); }
 
     // ── Core dispatch loop (non-recursive) ──────────────────
-    ExecStatus startExecutionImpl(const BytecodeChunk &chunk, const Value *args, keel::usize nargs,
-                                    DebugAction initialAction, Environment *scriptScope,
-                                    keel::HashMap<keel::String, Value> *callerDynVars);
+    ExecStatus startExecutionOn(VmFiber &fib, const BytecodeChunk &chunk,
+                                const Value *args, keel::usize nargs,
+                                DebugAction initialAction, Environment *scriptScope,
+                                keel::HashMap<keel::String, Value> *callerDynVars);
     Environment &frameScriptEnv(const CallFrame &f) const;
     Value executeImpl(const BytecodeChunk &chunk, const Value *args, keel::usize nargs,
                       Environment *scriptScope, keel::HashMap<keel::String, Value> *callerDynVars);

@@ -266,6 +266,7 @@ struct EngineAccess
     static DebugController *debugController(Engine &e) noexcept;
     static void setDebugObserver(Engine &e, keel::Arc<DebugObserver> obs);
     static ExecStatus debugResume(Engine &e, DebugAction action);
+    static void abortPausedExecution(Engine &e) noexcept;
     static bool stopOnError(const Engine &e) noexcept;
     static void setStopOnError(Engine &e, bool enabled) noexcept;
     static const keel::Array<DynamicHelpTopic> &dynamicHelpTopics(const Engine &e) noexcept;

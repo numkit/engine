@@ -55,7 +55,7 @@ bool VM::execCallNamedMultiSpan(keel::u16 outBase, keel::i32 funcIdx, keel::u16 
         for (keel::usize i = 0; i < ncaps; ++i) cargsPtr[NF + i] = fn_handle::capture(fh, i);
         if (keel::Arc<BytecodeChunk> fcArc = host_.code().findArc(hName)) {
             frame.ip = ip + 1;
-            returnBuf_.clear();
+            activeFiber().returnBuf.clear();
             pushCallFrame(*fcArc, cargsPtr, totalCargs, 0, nout, true, outBase, nout,
                           {}, false, nullptr, true, packCsl, &fcArc);
             return true;
@@ -88,7 +88,7 @@ bool VM::execCallNamedMultiSpan(keel::u16 outBase, keel::i32 funcIdx, keel::u16 
         const auto &ce = resolvedFuncs[funcIdx];
         if (ce.userChunk) {
             frame.ip = ip + 1;
-            returnBuf_.clear();
+            activeFiber().returnBuf.clear();
             pushCallFrame(*ce.userChunk, AB, NF, 0, nout, true, outBase, nout,
                           {}, false, nullptr, true, packCsl, &ce.ownerArc);
             return true;
@@ -119,7 +119,7 @@ bool VM::execCallNamedMultiSpan(keel::u16 outBase, keel::i32 funcIdx, keel::u16 
                 if (mc) {
                     host_.enforceMethodAccess(objects::classNameRef(AB[0]), funcName);
                     frame.ip = ip + 1;
-                    returnBuf_.clear();
+                    activeFiber().returnBuf.clear();
                     pushCallFrame(*mc, AB, NF, 0, nout, true, outBase, nout,
                                   (*mfp)->ownerClass, false, nullptr, true, packCsl);
                     return true;
@@ -145,7 +145,7 @@ bool VM::execCallNamedMultiSpan(keel::u16 outBase, keel::i32 funcIdx, keel::u16 
             resolvedFuncs.resize(funcIdx + 1);
         resolvedFuncs[funcIdx] = {found, nullptr, curEpoch, foundArc};
         frame.ip = ip + 1;
-        returnBuf_.clear();
+        activeFiber().returnBuf.clear();
         pushCallFrame(*found, AB, NF, 0, nout, true, outBase, nout,
                       {}, false, nullptr, true, packCsl, &foundArc);
         return true;
@@ -162,7 +162,7 @@ bool VM::execCallNamedMultiSpan(keel::u16 outBase, keel::i32 funcIdx, keel::u16 
             resolvedFuncs[funcIdx] = {found, nullptr, curEpoch, foundArc};
         }
         frame.ip = ip + 1;
-        returnBuf_.clear();
+        activeFiber().returnBuf.clear();
         pushCallFrame(*found, AB, NF, 0, nout, true, outBase, nout,
                       {}, false, nullptr, true, packCsl,
                       foundArc ? &foundArc : nullptr);
@@ -303,7 +303,7 @@ bool VM::dispatchFuncHandle_(const Value &fh, const Value *userArgs, keel::usize
     auto pushChunk = [&](const BytecodeChunk &fc, const keel::Arc<BytecodeChunk> *ownerArc) -> bool {
         frame.ip = ip + 1;
         if (isMulti) {
-            returnBuf_.clear();
+            activeFiber().returnBuf.clear();
             pushCallFrame(fc, argsPtr, totalArgs, 0, nout, true, outBase, nout,
                           {}, false, nullptr, true, false, ownerArc);
         } else {
@@ -317,26 +317,16 @@ bool VM::dispatchFuncHandle_(const Value &fh, const Value *userArgs, keel::usize
     const auto *subfuncs = (frame.chunk && frame.chunk->fileSubfuncs)
                                ? frame.chunk->fileSubfuncs.get()
                                : nullptr;
-    for (const FuncHandleCacheSlot &slot : fhCache_) {
-        if (slot.chunk != nullptr
-            && slot.epoch == curEpoch
-            && slot.compiledMap == host_.code().workspaceMapPtr()
-            && slot.scriptLocalMap == host_.code().scriptLocalMapPtr()
-            && slot.subfuncs == subfuncs
-            && slot.name.as_ref() == funcName) {
-            return pushChunk(*slot.chunk, slot.ownerArc ? &slot.ownerArc : nullptr);
-        }
+    const auto *compiledMap = host_.code().workspaceMapPtr();
+    const auto *scriptLocalMap = host_.code().scriptLocalMapPtr();
+    if (const FuncHandleCacheSlot *slot =
+            callCache_.findFuncHandle(curEpoch, compiledMap, scriptLocalMap, subfuncs, funcName)) {
+        return pushChunk(*slot->chunk, slot->ownerArc ? &slot->ownerArc : nullptr);
     }
 
     auto recordFhCache = [&](const BytecodeChunk *fc, keel::Arc<BytecodeChunk> ownerArc) {
-        FuncHandleCacheSlot &slot = fhCache_[fhCacheCursor_++ & 3u];
-        slot.epoch = curEpoch;
-        slot.subfuncs = subfuncs;
-        slot.compiledMap = host_.code().workspaceMapPtr();
-        slot.scriptLocalMap = host_.code().scriptLocalMapPtr();
-        slot.name = keel::String::from(funcName);
-        slot.chunk = fc;
-        slot.ownerArc = keel::move(ownerArc);
+        callCache_.recordFuncHandle(curEpoch, compiledMap, scriptLocalMap, subfuncs, funcName,
+                                    fc, keel::move(ownerArc));
     };
 
     if (keel::Arc<BytecodeChunk> foundArc = host_.code().findArc(funcName)) {
@@ -378,7 +368,7 @@ bool VM::dispatchFuncHandle_(const Value &fh, const Value *userArgs, keel::usize
             for (keel::u16 i = 0; i < nout; ++i)
                 R[outBase + i] = keel::move(outPtr[i]);
         } else if (bufN > 0u && !outPtr[0].isUnset()) {
-            frames_.back().R[outBase] = keel::move(outPtr[0]);
+            activeFiber().frames.back().R[outBase] = keel::move(outPtr[0]);
         }
         return false;
     }
@@ -389,7 +379,7 @@ bool VM::dispatchFuncHandle_(const Value &fh, const Value *userArgs, keel::usize
         Value obj = res.builtinClass->construct(
             keel::ArrayRef<Value>(argsPtr, totalArgs), ctx);
         if (!isMulti || nout > 0)
-            frames_.back().R[outBase] = keel::move(obj);
+            activeFiber().frames.back().R[outBase] = keel::move(obj);
         return false;
     }
     case VmResolvedHandle::Kind::None:
@@ -445,25 +435,20 @@ bool VM::execCallMethod(const Instruction &I, Value *R,
         const keel::StringRef clsName = objects::classNameRef(obj);
         const keel::u64 curEpoch = host_.callCacheEpoch();
         if (frame.ownerClass.empty()) {
-            for (const MethodCacheSlot &ms : methodCache_) {
-                if (ms.chunk != nullptr
-                    && ms.epoch == curEpoch
-                    && ms.className.as_ref() == clsName
-                    && ms.methodName.as_ref() == mname) {
-                    if (!ms.allowDeletedHandle)
-                        ensureValidHandleObject(obj);
-                    const keel::usize totalArgs = argN + 1u;
-                    Value smallFrameArgs[16];
-                    keel::Array<Value> bigFrameArgs;
-                    Value *faPtr = (totalArgs <= 16u) ? smallFrameArgs : (bigFrameArgs.resize(totalArgs), bigFrameArgs.data());
-                    faPtr[0] = obj;
-                    for (keel::usize k = 0; k < argN; ++k)
-                        faPtr[1u + k] = argPtr[k];
-                    frame.ip = ip + 1;
-                    pushCallFrame(*ms.chunk, faPtr, totalArgs, I.a, 1, false,
-                                  0, 0, ms.ownerClass.as_ref(), false);
-                    return true;
-                }
+            if (const MethodCacheSlot *ms = callCache_.findMethod(curEpoch, clsName, mname)) {
+                if (!ms->allowDeletedHandle)
+                    ensureValidHandleObject(obj);
+                const keel::usize totalArgs = argN + 1u;
+                Value smallFrameArgs[16];
+                keel::Array<Value> bigFrameArgs;
+                Value *faPtr = (totalArgs <= 16u) ? smallFrameArgs : (bigFrameArgs.resize(totalArgs), bigFrameArgs.data());
+                faPtr[0] = obj;
+                for (keel::usize k = 0; k < argN; ++k)
+                    faPtr[1u + k] = argPtr[k];
+                frame.ip = ip + 1;
+                pushCallFrame(*ms->chunk, faPtr, totalArgs, I.a, 1, false,
+                              0, 0, ms->ownerClass.as_ref(), false);
+                return true;
             }
         }
         const bool allowDeleted = isDeletedHandleAllowedMethod(mname);
@@ -475,15 +460,8 @@ bool VM::execCallMethod(const Instruction &I, Value *R,
                 const BytecodeChunk *mc = host_.ensureClassMethodChunk(**mfp);
                 if (mc) {
                     host_.enforceMethodAccess(clsName, mname);
-                    if (frame.ownerClass.empty()) {
-                        MethodCacheSlot &ms = methodCache_[methodCacheCursor_++ & 3u];
-                        ms.epoch = curEpoch;
-                        ms.className = keel::String::from(clsName);
-                        ms.methodName = mname.clone();
-                        ms.ownerClass = (*mfp)->ownerClass.clone();
-                        ms.chunk = mc;
-                        ms.allowDeletedHandle = allowDeleted;
-                    }
+                    if (frame.ownerClass.empty())
+                        callCache_.recordMethod(curEpoch, clsName, mname, (*mfp)->ownerClass, mc, allowDeleted);
                     const keel::usize totalArgs = argN + 1u;
                     Value smallFrameArgs[16];
                     keel::Array<Value> bigFrameArgs;
@@ -545,26 +523,21 @@ bool VM::execCallMethodMulti(const Instruction &I, Value *R,
     const keel::StringRef clsName = objects::classNameRef(obj);
     const keel::u64 curEpoch = host_.callCacheEpoch();
     if (frame.ownerClass.empty()) {
-        for (const MethodCacheSlot &ms : methodCache_) {
-            if (ms.chunk != nullptr
-                && ms.epoch == curEpoch
-                && ms.className.as_ref() == clsName
-                && ms.methodName.as_ref() == mname) {
-                if (!ms.allowDeletedHandle)
-                    ensureValidHandleObject(obj);
-                const keel::usize totalArgs = argN + 1u;
-                Value smallFrameArgs[16];
-                keel::Array<Value> bigFrameArgs;
-                Value *faPtr = (totalArgs <= 16u) ? smallFrameArgs : (bigFrameArgs.resize(totalArgs), bigFrameArgs.data());
-                faPtr[0] = obj;
-                for (keel::usize k = 0; k < argN; ++k)
-                    faPtr[1u + k] = argPtr[k];
-                frame.ip = ip + 1;
-                returnBuf_.clear();
-                pushCallFrame(*ms.chunk, faPtr, totalArgs, 0, nout, true,
-                              outBase, nout, ms.ownerClass.as_ref(), false);
-                return true;
-            }
+        if (const MethodCacheSlot *ms = callCache_.findMethod(curEpoch, clsName, mname)) {
+            if (!ms->allowDeletedHandle)
+                ensureValidHandleObject(obj);
+            const keel::usize totalArgs = argN + 1u;
+            Value smallFrameArgs[16];
+            keel::Array<Value> bigFrameArgs;
+            Value *faPtr = (totalArgs <= 16u) ? smallFrameArgs : (bigFrameArgs.resize(totalArgs), bigFrameArgs.data());
+            faPtr[0] = obj;
+            for (keel::usize k = 0; k < argN; ++k)
+                faPtr[1u + k] = argPtr[k];
+            frame.ip = ip + 1;
+            activeFiber().returnBuf.clear();
+            pushCallFrame(*ms->chunk, faPtr, totalArgs, 0, nout, true,
+                          outBase, nout, ms->ownerClass.as_ref(), false);
+            return true;
         }
     }
     const bool allowDeleted = isDeletedHandleAllowedMethod(mname);
@@ -576,15 +549,8 @@ bool VM::execCallMethodMulti(const Instruction &I, Value *R,
             const BytecodeChunk *mc = host_.ensureClassMethodChunk(**mfp);
             if (mc) {
                 host_.enforceMethodAccess(clsName, mname);
-                if (frame.ownerClass.empty()) {
-                    MethodCacheSlot &ms = methodCache_[methodCacheCursor_++ & 3u];
-                    ms.epoch = curEpoch;
-                    ms.className = keel::String::from(clsName);
-                    ms.methodName = mname.clone();
-                    ms.ownerClass = (*mfp)->ownerClass.clone();
-                    ms.chunk = mc;
-                    ms.allowDeletedHandle = allowDeleted;
-                }
+                if (frame.ownerClass.empty())
+                    callCache_.recordMethod(curEpoch, clsName, mname, (*mfp)->ownerClass, mc, allowDeleted);
                 const keel::usize totalArgs = argN + 1u;
                 Value smallFrameArgs[16];
                 keel::Array<Value> bigFrameArgs;
@@ -593,7 +559,7 @@ bool VM::execCallMethodMulti(const Instruction &I, Value *R,
                 for (keel::usize k = 0; k < argN; ++k)
                     faPtr[1u + k] = argPtr[k];
                 frame.ip = ip + 1;
-                returnBuf_.clear();
+                activeFiber().returnBuf.clear();
                 pushCallFrame(*mc, faPtr, totalArgs, 0, nout, true,
                               outBase, nout, (*mfp)->ownerClass, false);
                 return true;

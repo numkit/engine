@@ -502,28 +502,4 @@ bool tryVectorMulAddSub(Value &dst, bool isPlus, bool isElemwise,
 }
 
 
-// ============================================================
-// Internal dispatch — Value directly, scalar fast paths
-// ============================================================
-
-void VM::rollbackLvalDetaches()
-{
-    while (!lvalDetaches_.empty()) {
-        LvalDetach d = keel::move(lvalDetaches_.back());
-        lvalDetaches_.pop_back();
-        if (d.containerRegAbs < regStack_.size() && d.valRegAbs < regStack_.size()) {
-            Value &cont = regStack_[d.containerRegAbs];
-            Value &val = regStack_[d.valRegAbs];
-            if (d.kind == LvalDetach::Kind::Field) {
-                if (cont.isStruct() && !structs::isArray(cont))
-                    structs::fieldMut(cont, d.fieldName) = keel::move(val);
-            } else {
-                if (cont.isCell() && d.cellLinearIdx < cont.numel())
-                    cells::atMut(cont, d.cellLinearIdx) = keel::move(val);
-            }
-        }
-    }
-}
-
-
 } // namespace numkit

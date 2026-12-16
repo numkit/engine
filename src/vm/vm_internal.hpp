@@ -195,6 +195,9 @@ void exportChunkGlobalsAndPersistents(VmHost &host, Environment &globalsEnv,
 void importChunkGlobalsAndPersistents(VmHost &host, Environment &globalsEnv,
                                       const BytecodeChunk &chunk, Value *R,
                                       keel::u32 nregs, bool isTopLevel, bool seedMissing);
+struct VmFiber;
+void exportFiberGlobals(VmHost &host, const VmFiber &fib);
+void importFiberGlobals(VmHost &host, VmFiber &fib);
 void rebuildLocalVarMap(keel::Array<keel::Pair<keel::String, Value>> &out,
                         const BytecodeChunk &chunk, const Value *R, keel::u32 nregs);
 

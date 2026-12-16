@@ -194,8 +194,9 @@ bool VM::execForInitRange(const Instruction &I, Value *R, const BytecodeChunk &c
             R[I.a] = Value::matrix(0, 0, ValueType::DOUBLE, host_.allocator());
             return true;
         }
-        forStack_.push_back(keel::move(fs));
-        forSetVar(R[I.a], forStack_.back());
+        VmFiber &fib = activeFiber();
+        fib.forStack.push_back(keel::move(fs));
+        forSetVar(R[I.a], fib.forStack.back());
         return false;
     }
     if (R[I.b].isEmpty() || R[I.c].isEmpty()
@@ -225,8 +226,9 @@ bool VM::execForInitRange(const Instruction &I, Value *R, const BytecodeChunk &c
     fs.lazy = true;
     fs.lazyStart = start;
     fs.lazyStep  = step;
-    forStack_.push_back(keel::move(fs));
-    forSetVar(R[I.a], forStack_.back());
+    VmFiber &fib = activeFiber();
+    fib.forStack.push_back(keel::move(fs));
+    forSetVar(R[I.a], fib.forStack.back());
     return false;
 }
 

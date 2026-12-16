@@ -374,6 +374,11 @@ void EngineAccess::setDebugObserver(Engine &e, keel::Arc<DebugObserver> obs)
         e.debug_->controller.reset();
 }
 ExecStatus EngineAccess::debugResume(Engine &e, DebugAction action) { return e.debugResume(action); }
+void EngineAccess::abortPausedExecution(Engine &e) noexcept
+{
+    if (e.vm_)
+        e.vm_->abortPausedExecution();
+}
 bool EngineAccess::stopOnError(const Engine &e) noexcept { return e.debug_->stopOnError; }
 void EngineAccess::setStopOnError(Engine &e, bool enabled) noexcept { e.debug_->stopOnError = enabled; }
 const keel::Array<DynamicHelpTopic> &EngineAccess::dynamicHelpTopics(const Engine &e) noexcept

@@ -1,5 +1,5 @@
-// src/core/vm_frame.cpp
-// VM execution lifecycle, re-entrancy, call-frame management, variable sync, and introspection.
+// src/vm/vm_frame.cpp
+// VM execution lifecycle, re-entrancy via VmFiber stack, and debug/paused-state management.
 #include <keel/array.h>
 #include <keel/algo.h>
 #include <keel/core.h>
@@ -17,74 +17,54 @@
 #include <numkit/value/index.hpp>
 #include "vm/vm_internal.hpp"
 
-
 namespace numkit {
+
+struct VM::PausedState
+{
+    keel::UniquePtr<VmFiber> fiber;
+};
 
 VM::VM(Engine &engine, const CodeRegistry &codeReg)
     : host_(engine, codeReg)
-{
-    regStack_.resize(kInitialRegStackSize);
-}
+{}
+
+VM::~VM() = default;
 
 Environment &VM::frameScriptEnv(const CallFrame &f) const
 {
     return f.scriptScope ? *f.scriptScope : host_.workspaceEnv();
 }
 
-void VM::ensureRegStackCapacity(keel::usize needed)
-{
-    if (needed <= regStack_.size())
-        return;
-    keel::usize newCap = keel::max(regStack_.size(), kInitialRegStackSize);
-    while (newCap < needed)
-        newCap *= 2;
-    regStack_.resize(newCap);
-    for (auto &f : frames_)
-        f.R = regStack_.data() + f.regBase;
-    R_ = frames_.empty() ? regStack_.data() : frames_.back().R;
-    if (auto *ctl = debugCtl()) {
-        auto &stack = ctl->callStack();
-        const keel::usize n = keel::min(stack.size(), frames_.size());
-        for (keel::usize i = 0; i < n; ++i)
-            stack[i].registers = frames_[i].R;
-    }
-}
-
 keel::i32 VM::callDepth() const
 {
     keel::i32 d = 0;
-    for (const auto &f : frames_) {
-        if (!f.isScriptFrame)
-            ++d;
-    }
-    for (const PausedState *ps : activePausedStates_) {
-        if (!ps) continue;
-        for (const auto &f : ps->frames) {
+    fibers_.forEachFiberTopDown([&](const VmFiber &fib, bool) {
+        for (const auto &f : fib.frames) {
             if (!f.isScriptFrame)
                 ++d;
         }
-    }
+    });
     return d;
 }
 
 bool VM::hasActiveFrameNamed(keel::StringRef funcName) const
 {
-    for (const auto &f : frames_) {
-        if (f.chunk && f.chunk->name == funcName)
-            return true;
-    }
-    for (const PausedState *ps : activePausedStates_) {
-        if (!ps) continue;
-        for (const auto &f : ps->frames) {
-            if (f.chunk && f.chunk->name == funcName)
-                return true;
+    bool found = false;
+    fibers_.forEachFiberTopDown([&](const VmFiber &fib, bool) {
+        if (found)
+            return;
+        for (const auto &f : fib.frames) {
+            if (f.chunk && f.chunk->name == funcName) {
+                found = true;
+                return;
+            }
         }
-    }
-    return false;
+    });
+    return found;
 }
 
 // ============================================================
-// Public API
+// Public execution & re-entrancy API
 // ============================================================
 
 Value VM::execute(const BytecodeChunk &chunk, const Value *args, keel::usize nargs)
@@ -101,74 +81,55 @@ Value VM::executeInScope(const BytecodeChunk &chunk, Environment *scope,
 Value VM::executeImpl(const BytecodeChunk &chunk, const Value *args, keel::usize nargs,
                       Environment *scriptScope, keel::HashMap<keel::String, Value> *callerDynVars)
 {
-    // Re-entrancy: a builtin invoked during dispatch (e.g. the `run`
-    // builtin or any future eval-from-handler) may call back into
-    // engine.eval(), which lands here while the outer chunk is mid-
-    // execution. Snapshot the running VM state, run the inner chunk
-    // through the normal startExecution / dispatch path, then restore
-    // so the outer dispatch loop resumes seamlessly.
-    const bool reentrant = !frames_.empty();
-    keel::UniquePtr<PausedState> outerState;
-    if (reentrant)
-        outerState = savePausedState();
+    VmFiber *outer = fibers_.current();
+    const bool reentrant = (outer != nullptr) || fibers_.hasParked();
+    if (outer)
+        exportFiberGlobals(host_, *outer);
 
-    // RAII: cleanup abandoned inner frames (including truncating leaked
-    // scriptOriginStack_ entries) and restore any outer PausedState on EVERY
-    // exit path (success, exception, interrupt, or debug stop).
-    struct ExecuteGuard
+    VmFiber &fib = fibers_.pushFiber(reentrant);
+
+    struct FiberGuard
     {
         VM &vm;
+        VmFiber *outerFiber;
         bool reentrant = false;
-        keel::UniquePtr<PausedState> outerState;
         bool committed = false;
 
-        ExecuteGuard(VM &v, bool r, keel::UniquePtr<PausedState> st)
-            : vm(v), reentrant(r), outerState(keel::move(st))
+        FiberGuard(VM &v, VmFiber *o, bool r) noexcept
+            : vm(v), outerFiber(o), reentrant(r)
         {}
-
-        void cleanupCurrentFrames(bool exportVars)
-        {
-            if (!vm.frames_.empty()) {
-                if (exportVars)
-                    vm.exportTopLevelVariables();
-                vm.host_.truncateScriptOrigins(vm.frames_.front().originDepth);
-            }
-            vm.frames_.clear();
-            vm.forStack_.clear();
-            vm.tryStack_.clear();
-            vm.regStackTop_ = 0;
-            vm.R_ = nullptr;
-        }
 
         void finish(bool exportVars)
         {
             if (committed)
                 return;
             committed = true;
-            cleanupCurrentFrames(exportVars);
-            if (reentrant && outerState)
-                vm.restorePausedState(keel::move(outerState));
+            if (VmFiber *cur = vm.fibers_.current()) {
+                if (!cur->frames.empty()) {
+                    if (exportVars)
+                        vm.exportTopLevelVariables();
+                }
+            }
+            vm.fibers_.popFiber(vm.host_);
+            if (outerFiber && vm.fibers_.current() == outerFiber)
+                importFiberGlobals(vm.host_, *outerFiber);
         }
 
-        ~ExecuteGuard()
-        {
-            finish(/*exportVars=*/!reentrant);
-        }
-        ExecuteGuard(const ExecuteGuard &) = delete;
-        ExecuteGuard &operator=(const ExecuteGuard &) = delete;
-    } guard(*this, reentrant, keel::move(outerState));
+        ~FiberGuard() { finish(/*exportVars=*/!reentrant); }
+        FiberGuard(const FiberGuard &) = delete;
+        FiberGuard &operator=(const FiberGuard &) = delete;
+    } guard(*this, outer, reentrant);
 
-    ExecStatus status = startExecutionImpl(chunk, args, nargs, DebugAction::StepInto,
-                                           scriptScope, callerDynVars);
+    ExecStatus status = startExecutionOn(fib, chunk, args, nargs, DebugAction::StepInto,
+                                         scriptScope, callerDynVars);
 
     if (status == ExecStatus::Paused) {
-        // Legacy API: convert pause to exception. Clean inner frames and
-        // restore outer state before unwinding.
         guard.finish(/*exportVars=*/!reentrant);
         throw DebugStopException();
     }
 
-    Value result = keel::move(lastResult_);
+    Value result = keel::move(fib.lastResult);
+    lastCompletedResult_ = result;
     guard.finish(/*exportVars=*/true);
     return result;
 }
@@ -192,11 +153,11 @@ keel::Array<Value> VM::callReentrant(const BytecodeChunk &chunk, keel::ArrayRef<
         jitOuts.resize(reqOuts);
         const bool jitHit = host_.tieredJitFastHook()
             ? host_.tieredJitFastHook()(host_.engineForCallback(), chunk.name, chunk.sourceCode->as_ref(),
-                                          chunk.sourceFingerprint(), args, nargout,
-                                          keel::MutArrayRef<Value>(jitOuts.data(), reqOuts))
+                                        chunk.sourceFingerprint(), args, nargout,
+                                        keel::MutArrayRef<Value>(jitOuts.data(), reqOuts))
             : host_.tieredJitHook()(host_.engineForCallback(), chunk.name, chunk.sourceCode->as_ref(),
-                                      args, nargout,
-                                      keel::MutArrayRef<Value>(jitOuts.data(), reqOuts));
+                                    args, nargout,
+                                    keel::MutArrayRef<Value>(jitOuts.data(), reqOuts));
         if (jitHit) {
             if (reqOuts == 1u && jitOuts[0].isUnset())
                 jitOuts.clear();
@@ -204,33 +165,24 @@ keel::Array<Value> VM::callReentrant(const BytecodeChunk &chunk, keel::ArrayRef<
         }
     }
 
-    // Save the outer VM state and run `chunk` as a fresh top-level frame, then
-    // restore. Mirrors execute()'s re-entrancy (which is why it is safe: the
-    // outer dispatch loop's frame/register references survive — savePausedState
-    // parks the frames_ buffer and restorePausedState move-assigns it back, so
-    // the buffer address is preserved). Unlike execute() we do NOT reset the
-    // debug controller, so the callee's frames nest on the live debug stack.
-    const bool reentrant = !frames_.empty();
-    keel::UniquePtr<PausedState> outerState;
-    if (reentrant)
-        outerState = savePausedState(); // frames_ now empty; outer buffer parked
+    VmFiber *outer = fibers_.current();
+    const bool reentrant = (outer != nullptr) || fibers_.hasParked();
+    if (outer)
+        exportFiberGlobals(host_, *outer);
 
-    // popCallFrame's top-level (frames_.size()==1) branch repopulates
-    // lastVarMap_ from the callee's locals; snapshot+restore so the outer's
-    // pending workspace export is not clobbered by this nested run.
+    // Preserve lastVarMap_ so top-level exports of the outer run aren't clobbered.
     keel::Array<keel::Pair<keel::String, Value>> savedVarMap = keel::move(lastVarMap_);
+    VmFiber &fib = fibers_.pushFiber(reentrant);
 
     struct Restorer
     {
         VM &vm;
-        bool reentrant = false;
-        keel::UniquePtr<PausedState> st;
-        keel::Array<keel::Pair<keel::String, Value>> vm_savedVarMap;
+        VmFiber *outerFiber;
+        keel::Array<keel::Pair<keel::String, Value>> savedVarMap;
         bool done = false;
 
-        Restorer(VM &v, bool r, keel::UniquePtr<PausedState> s,
-                 keel::Array<keel::Pair<keel::String, Value>> svm)
-            : vm(v), reentrant(r), st(keel::move(s)), vm_savedVarMap(keel::move(svm))
+        Restorer(VM &v, VmFiber *o, keel::Array<keel::Pair<keel::String, Value>> svm)
+            : vm(v), outerFiber(o), savedVarMap(keel::move(svm))
         {}
 
         void run()
@@ -238,31 +190,20 @@ keel::Array<Value> VM::callReentrant(const BytecodeChunk &chunk, keel::ArrayRef<
             if (done)
                 return;
             done = true;
-            // Clean up any abandoned inner frames (exception / interrupt /
-            // debug-stop unwind) so scriptOriginStack_ and frames_ never leak.
-            if (!vm.frames_.empty()) {
-                vm.host_.truncateScriptOrigins(vm.frames_.front().originDepth);
-                vm.frames_.clear();
-                vm.forStack_.clear();
-                vm.tryStack_.clear();
-                vm.regStackTop_ = 0;
-                vm.R_ = nullptr;
-            }
-            vm.lastVarMap_ = keel::move(vm_savedVarMap);
-            if (reentrant && st)
-                vm.restorePausedState(keel::move(st));
+            vm.fibers_.popFiber(vm.host_);
+            vm.lastVarMap_ = keel::move(savedVarMap);
+            if (outerFiber && vm.fibers_.current() == outerFiber)
+                importFiberGlobals(vm.host_, *outerFiber);
         }
         ~Restorer() { run(); }
         Restorer(const Restorer &) = delete;
         Restorer &operator=(const Restorer &) = delete;
-    } restorer(*this, reentrant, keel::move(outerState), keel::move(savedVarMap));
+    } restorer(*this, outer, keel::move(savedVarMap));
 
     const keel::usize nout = keel::max<keel::usize>(nargout, 1);
     const bool multi = nout > 1;
     keel::Array<Value> argbuf(args);
 
-    returnBuf_.clear();
-    lastResult_ = Value();
     pushCallFrame(chunk, argbuf.empty() ? nullptr : argbuf.data(),
                   argbuf.size(), /*destReg=*/0, nout,
                   /*isMulti=*/multi, /*outBase=*/0, /*nout=*/keel::as<keel::u16>(nout),
@@ -270,167 +211,107 @@ keel::Array<Value> VM::callReentrant(const BytecodeChunk &chunk, keel::ArrayRef<
 
     ExecStatus status = dispatchLoop();
     if (status == ExecStatus::Paused) {
-        // A debugger pause cannot suspend across the C++ re-entry boundary.
-        restorer.run(); // restore the outer before unwinding
+        restorer.run();
         throw DebugStopException();
     }
 
     keel::Array<Value> results;
-    if (!returnBuf_.empty()) {
-        results = keel::move(returnBuf_);
-        returnBuf_.clear();
-    } else if (!lastResult_.isUnset()) {
-        results.push_back(keel::move(lastResult_));
+    if (!fib.returnBuf.empty()) {
+        results = keel::move(fib.returnBuf);
+        fib.returnBuf.clear();
+    } else if (!fib.lastResult.isUnset()) {
+        results.push_back(keel::move(fib.lastResult));
     }
-    lastResult_ = Value();
-    return results; // restorer dtor restores the outer state
+    fib.lastResult = Value();
+    return results;
 }
 
-// ── Paused state save/restore (for debug eval) ────────────
+// ── Paused fiber park/unpark (zero-copy debug eval) ──────────
 
 keel::UniquePtr<VM::PausedState> VM::savePausedState()
 {
-    for (keel::usize fi = 0; fi < frames_.size(); ++fi) {
-        const auto &f = frames_[fi];
-        if (!f.chunk) continue;
-        exportChunkGlobalsAndPersistents(host_, host_.globalsEnv(), *f.chunk, f.R, f.nregs,
-                                         f.isScriptFrame);
-    }
+    if (VmFiber *cur = fibers_.current())
+        exportFiberGlobals(host_, *cur);
     auto s = keel::make_unique<PausedState>();
-    // Move (not copy) — CallFrame holds a UniquePtr<Environment>. The
-    // inner re-entrant execution will clear frames_ in startExecution()
-    // anyway, so move semantics drop nothing we need.
-    s->frames = keel::move(frames_);
-    s->forStack = keel::move(forStack_);
-    s->tryStack = keel::move(tryStack_);
-    s->lvalDetaches = keel::move(lvalDetaches_);
-    s->regStackTop = regStackTop_;
-    s->lastResult = keel::move(lastResult_);
-    // BUG #3: rescue chunkCallCache_ before startExecution clears it.
-    // The outer dispatch loop holds a reference into one of the map's
-    // value arrays; HashMap move preserves table buffer addresses, so
-    // taking custody here keeps the outer's reference valid.
-    s->chunkCallCache = keel::move(chunkCallCache_);
-    lastCallCacheChunk_ = nullptr;
-    lastCallCacheMapSize_ = 0u;
-    lastCallCacheVec_ = nullptr;
-    // Snapshot only the used portion of the register stack
-    s->regSnapshot.assign(keel::ArrayRef<Value>(regStack_.data(), regStackTop_));
-    s->wasReentrantEval = inReentrantEval_;
-    inReentrantEval_ = true;
-    activePausedStates_.push_back(s.get());
+    s->fiber = fibers_.parkCurrent();
     return s;
 }
 
 void VM::restorePausedState(keel::UniquePtr<PausedState> s)
 {
-    if (!s) return;
-    for (keel::usize i = activePausedStates_.size(); i-- > 0;) {
-        if (activePausedStates_[i] == s.get()) {
-            activePausedStates_.remove_at(i);
-            break;
-        }
-    }
-    // The frames being replaced belong to an inner, abandoned run — drop
-    // their origin pushes before the outer's frames (whose pushes are still
-    // on the stack) become current again.
-    if (!frames_.empty())
-        host_.truncateScriptOrigins(frames_.front().originDepth);
-    inReentrantEval_ = s->wasReentrantEval;
-    frames_ = keel::move(s->frames);
-    forStack_ = keel::move(s->forStack);
-    tryStack_ = keel::move(s->tryStack);
-    lvalDetaches_ = keel::move(s->lvalDetaches);
-    regStackTop_ = s->regStackTop;
-    lastResult_ = keel::move(s->lastResult);
-    // BUG #3: restore the outer's call-target cache. The inner's
-    // cache (built up during re-entry) is destroyed by this move-assign;
-    // outer's table buffers reclaim their original addresses, so the dispatch
-    // loop's captured `resolvedFuncs` reference becomes live again.
-    chunkCallCache_ = keel::move(s->chunkCallCache);
-    lastCallCacheChunk_ = nullptr;
-    lastCallCacheMapSize_ = 0u;
-    lastCallCacheVec_ = nullptr;
-    // Restore registers (grow regStack_ first if needed)
-    ensureRegStackCapacity(keel::max(s->regSnapshot.size(), s->regStackTop));
-    keel::copy(s->regSnapshot.begin(), s->regSnapshot.end(), regStack_.begin());
-    // Fix R pointers in frames (they pointed into regStack_)
-    R_ = regStack_.data();
-    for (keel::usize fi = 0; fi < frames_.size(); ++fi) {
-        auto &f = frames_[fi];
-        f.R = &regStack_[f.regBase];
-        if (f.chunk) {
-            importChunkGlobalsAndPersistents(host_, host_.globalsEnv(), *f.chunk, f.R, f.nregs,
-                                             f.isScriptFrame, /*seedMissing=*/false);
-        }
-    }
-    // Fix ForState data pointers (they point into ForState::range).
-    // Lazy ranges (FOR_INIT_RANGE) don't have a backing range Value —
-    // the iteration value is recomputed from lazyStart/lazyStep each
-    // step — so skip the pointer fixup. Calling doubleData() on a
-    // default-constructed empty Value would throw because empty
-    // MValues hold the emptyTag() sentinel rather than nullptr.
-    for (auto &fs : forStack_) {
-        if (fs.lazy)
-            continue;
-        if (fs.rangeType == ValueType::DOUBLE && fs.range.data<keel::f64>())
-            fs.data = fs.range.data<keel::f64>();
-        else
-            fs.rawData = fs.range.rawData();
-    }
+    if (!s || !s->fiber)
+        return;
+    fibers_.unpark(keel::move(s->fiber), host_);
+    if (VmFiber *cur = fibers_.current())
+        importFiberGlobals(host_, *cur);
 }
 
 // ── Debug-aware execution API ───────────────────────────────
 
+void VM::abortPausedExecution()
+{
+    debug_.clearPause();
+    while (!fibers_.empty() && !fibers_.current()->onCppStack) {
+        if (!fibers_.current()->frames.empty())
+            exportTopLevelVariables();
+        fibers_.popFiber(host_);
+    }
+}
+
 ExecStatus VM::startExecution(const BytecodeChunk &chunk, const Value *args, keel::usize nargs,
                               DebugAction initialAction)
 {
-    return startExecutionImpl(chunk, args, nargs, initialAction, nullptr, nullptr);
+    abortPausedExecution();
+
+    VmFiber *outer = fibers_.current();
+    const bool reentrant = (outer != nullptr) || fibers_.hasParked();
+    if (outer)
+        exportFiberGlobals(host_, *outer);
+
+    VmFiber &fib = fibers_.pushFiber(reentrant);
+    ExecStatus status = ExecStatus::Completed;
+    try {
+        status = startExecutionOn(fib, chunk, args, nargs, initialAction, nullptr, nullptr);
+    } catch (...) {
+        fibers_.popFiber(host_);
+        if (outer && fibers_.current() == outer)
+            importFiberGlobals(host_, *outer);
+        throw;
+    }
+    if (status == ExecStatus::Completed) {
+        lastCompletedResult_ = keel::move(fib.lastResult);
+        fibers_.popFiber(host_);
+        if (outer && fibers_.current() == outer)
+            importFiberGlobals(host_, *outer);
+    }
+    return status;
 }
 
-ExecStatus VM::startExecutionImpl(const BytecodeChunk &chunk, const Value *args, keel::usize nargs,
-                                  DebugAction initialAction, Environment *scriptScope,
-                                  keel::HashMap<keel::String, Value> *callerDynVars)
+ExecStatus VM::startExecutionOn(VmFiber &fib, const BytecodeChunk &chunk,
+                                const Value *args, keel::usize nargs,
+                                DebugAction initialAction, Environment *scriptScope,
+                                keel::HashMap<keel::String, Value> *callerDynVars)
 {
-    chunkCallCache_.clear();
-    lastCallCacheChunk_ = nullptr;
-    lastCallCacheMapSize_ = 0u;
-    lastCallCacheVec_ = nullptr;
-    if (!frames_.empty()) {
-        host_.truncateScriptOrigins(frames_.front().originDepth);
-    }
-    frames_.clear();
-    forStack_.clear();
-    tryStack_.clear();
-    lvalDetaches_.clear();
-    regStackTop_ = 0;
-    returnBuf_.clear();
-    lastResult_ = Value();
-    atErrorPause_ = false;
-    pausedError_ = nullptr;
-
-    keel::u32 nregs = chunk.numRegisters;
-    keel::usize pc = args ? keel::min(nargs, keel::as<keel::usize>(chunk.numParams)) : 0;
+    const keel::u32 nregs = chunk.numRegisters;
+    const keel::usize pc = args ? keel::min(nargs, keel::as<keel::usize>(chunk.numParams)) : 0;
     keel::Array<Value> argsCopy(pc);
     for (keel::usize i = 0; i < pc; ++i)
         argsCopy[i] = args[i];
 
-    ensureRegStackCapacity(nregs);
-    R_ = regStack_.data();
+    fib.ensureRegCapacity(nregs, host_.debugController());
+    Value *baseR = fib.regStack.data();
 
     for (keel::u32 i = 0; i < nregs; ++i)
-        R_[i] = Value();
-
+        baseR[i] = Value();
     for (keel::usize i = 0; i < pc; ++i)
-        R_[i] = keel::move(argsCopy[i]);
+        baseR[i] = keel::move(argsCopy[i]);
 
-    regStackTop_ = nregs;
+    fib.regStackTop = nregs;
 
-    // Push initial call frame
     CallFrame cf;
     cf.chunk = &chunk;
     cf.ip = chunk.code.data();
-    cf.R = R_;
+    cf.R = baseR;
     cf.regBase = 0;
     cf.nregs = nregs;
     cf.forStackBase = 0;
@@ -445,16 +326,15 @@ ExecStatus VM::startExecutionImpl(const BytecodeChunk &chunk, const Value *args,
     }
     if (callerDynVars)
         cf.dynVars = callerDynVars;
-    frames_.push_back(keel::move(cf));
+    fib.frames.push_back(keel::move(cf));
 
-    // Debug: push top-level debug frame
     if (auto *ctl = debugCtl()) {
         ctl->reset(initialAction);
         StackFrame sf;
-        sf.file = frames_.back().scriptFile.clone();
+        sf.file = fib.frames.back().scriptFile.clone();
         sf.functionName = chunk.name.clone();
         sf.chunk = &chunk;
-        sf.registers = R_;
+        sf.registers = baseR;
         ctl->pushFrame(keel::move(sf));
     }
 
@@ -463,38 +343,35 @@ ExecStatus VM::startExecutionImpl(const BytecodeChunk &chunk, const Value *args,
 
 ExecStatus VM::resumeExecution()
 {
-    if (frames_.empty())
+    if (!fibers_.hasActiveFrames())
         return ExecStatus::Completed;
 
-    // Resuming from a dbstop-if-error pause: the error was deferred, not
-    // handled — let it propagate now (the debug session ends with the error).
-    // Clean up the parked frames first, mirroring execute()'s guard.
-    if (atErrorPause_) {
-        atErrorPause_ = false;
-        keel::UniquePtr<Error> ep = keel::move(pausedError_);
-        pausedError_ = nullptr;
-        if (!frames_.empty())
-            host_.truncateScriptOrigins(frames_.front().originDepth);
-        frames_.clear();
-        forStack_.clear();
-        tryStack_.clear();
-        regStackTop_ = 0;
-        R_ = nullptr;
+    if (debug_.atErrorPause) {
+        keel::UniquePtr<Error> ep = debug_.takePausedError();
+        fibers_.popFiber(host_);
         if (ep)
             throw keel::move(*ep);
+        return ExecStatus::Completed;
     }
 
-    return dispatchLoop();
+    ExecStatus status = ExecStatus::Completed;
+    try {
+        status = dispatchLoop();
+    } catch (...) {
+        fibers_.popFiber(host_);
+        if (VmFiber *below = fibers_.current())
+            importFiberGlobals(host_, *below);
+        throw;
+    }
+    if (status == ExecStatus::Completed) {
+        if (VmFiber *fib = fibers_.current())
+            lastCompletedResult_ = keel::move(fib->lastResult);
+        fibers_.popFiber(host_);
+        if (VmFiber *below = fibers_.current())
+            importFiberGlobals(host_, *below);
+    }
+    return status;
 }
-
-
-// Exception helpers (dispatchTryCatch, describeInstruction, enrichError,
-// enrichAndThrow, captureCallStack) live in src/vm/vm_error.cpp.
-// Variable sync, frame env materialization, and continuations live in src/vm/vm_closure_oop.cpp.
-
-// ============================================================
-// Debugger helpers
-// ============================================================
 
 DebugController *VM::debugCtl()
 {

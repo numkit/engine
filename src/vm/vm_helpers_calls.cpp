@@ -197,39 +197,35 @@ keel::Optional<Value> VM::lookupDynamicVar(const BytecodeChunk &chunk, const Cal
             return *lv;
     }
     if (checkParentFunc && !chunk.parentFuncName.empty()) {
-        for (keel::i32 fi = keel::as<keel::i32>(frames_.size()) - 2; fi >= 0; --fi) {
-            const CallFrame &pf = frames_[fi];
-            if (!pf.chunk || pf.chunk->name != chunk.parentFuncName)
-                continue;
-            for (const auto &[vname, reg] : pf.chunk->varMap) {
-                if (vname == name && reg < pf.nregs) {
-                    Value v = readChunkVar(*pf.chunk, pf.R, pf.nregs, vname, reg);
-                    if (!v.isUnset() && !v.isDeleted())
-                        return v;
-                    break;
-                }
+        keel::Optional<Value> foundVal;
+        bool isCurrentFib = true;
+        fibers_.forEachFiberTopDown([&](const VmFiber &fib, bool) {
+            if (foundVal.has_value()) {
+                isCurrentFib = false;
+                return;
             }
-        }
-        for (keel::i32 psi = keel::as<keel::i32>(activePausedStates_.size()) - 1; psi >= 0; --psi) {
-            const VM::PausedState *ps = activePausedStates_[psi];
-            if (!ps) continue;
-            for (keel::i32 fi = keel::as<keel::i32>(ps->frames.size()) - 1; fi >= 0; --fi) {
-                const CallFrame &pf = ps->frames[fi];
+            const keel::usize start = isCurrentFib
+                ? (fib.frames.size() >= 2u ? fib.frames.size() - 1u : 0u)
+                : fib.frames.size();
+            isCurrentFib = false;
+            for (keel::usize fi = start; fi-- > 0;) {
+                const CallFrame &pf = fib.frames[fi];
                 if (!pf.chunk || pf.chunk->name != chunk.parentFuncName)
                     continue;
-                if (pf.regBase + pf.nregs > ps->regSnapshot.size())
-                    continue;
-                const Value *psR = &ps->regSnapshot[pf.regBase];
                 for (const auto &[vname, reg] : pf.chunk->varMap) {
                     if (vname == name && reg < pf.nregs) {
-                        Value v = readChunkVar(*pf.chunk, psR, pf.nregs, vname, reg);
-                        if (!v.isUnset() && !v.isDeleted())
-                            return v;
+                        Value v = readChunkVar(*pf.chunk, pf.R, pf.nregs, vname, reg);
+                        if (!v.isUnset() && !v.isDeleted()) {
+                            foundVal = keel::move(v);
+                            return;
+                        }
                         break;
                     }
                 }
             }
-        }
+        });
+        if (foundVal.has_value())
+            return foundVal;
     }
     return keel::kNullOpt;
 }
@@ -321,7 +317,7 @@ bool VM::execCallNamedSingleSpan(keel::u16 dstReg, keel::i32 funcIdx, keel::u16 
             keel::MutArrayRef<Value> os(ob, 1);
             CallContext ctx{&host_.engineForCallback(), currentCallEnv()};
             (*ce.extFunc)(as, nargout_val, os, ctx);
-            R = frames_.back().R;
+            R = activeFiber().frames.back().R;
             R[dstReg] = keel::move(ob[0]);
             return false;
         }
@@ -420,7 +416,7 @@ bool VM::execCallNamedSingleSpan(keel::u16 dstReg, keel::i32 funcIdx, keel::u16 
             frame.ip = ip + 1;
             if (startContinuation(keel::move(cont)))
                 return true;
-            R = frames_.back().R;
+            R = activeFiber().frames.back().R;
             return false;
         }
     }
@@ -442,7 +438,7 @@ bool VM::execCallNamedSingleSpan(keel::u16 dstReg, keel::i32 funcIdx, keel::u16 
         keel::MutArrayRef<Value> os(ob, 1);
         CallContext ctx{&host_.engineForCallback(), currentCallEnv()};
         (*fnPtr)(as, nargout_val, os, ctx);
-        R = frames_.back().R;
+        R = activeFiber().frames.back().R;
         R[dstReg] = keel::move(ob[0]);
         return false;
     }

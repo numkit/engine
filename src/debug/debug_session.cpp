@@ -69,8 +69,10 @@ struct DebugSession::Impl
         if (auto *ctl = EngineAccess::debugController(engine))
             ctl->setPaused(false);
         EngineAccess::setDebugObserver(engine, nullptr);
-        if (engine.vm_)
+        if (engine.vm_) {
+            engine.vm_->abortPausedExecution();
             engine.vm_->setStopOnError(false);
+        }
         engine.endScript();
         engine.setOutputFunc(keel::move(savedOutputFunc));
         savedOutputFunc = nullptr;
@@ -439,6 +441,7 @@ void DebugSession::stop()
     if (!impl_->active)
         return;
 
+    EngineAccess::abortPausedExecution(engine_);
     engine_.syncVMToWorkspace();
     impl_->deactivate();
     impl_->clearScreenPending = false;

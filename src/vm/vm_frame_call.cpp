@@ -58,8 +58,9 @@ void VM::pushCallFrame(const BytecodeChunk &funcChunk, const Value *args, keel::
 
     // Tiered Native JIT fast-path: intercept pure user functions & file-private
     // subfunctions when a TieredJitHook is attached and no debugger is active.
+    VmFiber &fib = activeFiber();
     if (allowTieredJit && !funcChunk.isAnonymous && host_.hasTieredJitHook()
-        && !frames_.empty() && debugCtl() == nullptr
+        && !fib.frames.empty() && debugCtl() == nullptr
         && funcChunk.sourceCode && !funcChunk.sourceCode->empty()
         && ownerClass.empty() && !isCtor && ctorSeed == nullptr
         && !va && nUpvals == 0 && userNargs == keel::as<keel::usize>(funcChunk.numParams)
@@ -83,8 +84,7 @@ void VM::pushCallFrame(const BytecodeChunk &funcChunk, const Value *args, keel::
                                       effNargout,
                                       keel::MutArrayRef<Value>(outsPtr, reqOuts));
         if (jitHit) {
-            CallFrame &caller = frames_.back();
-            R_                = caller.R;
+            CallFrame &caller = fib.frames.back();
             if (isMulti) {
                 if (packCsl) {
                     Value csl = cells::createCsl(reqOuts, host_.allocator());
@@ -98,7 +98,7 @@ void VM::pushCallFrame(const BytecodeChunk &funcChunk, const Value *args, keel::
             } else {
                 caller.R[destReg] = keel::move(outsPtr[0]);
             }
-            returnBuf_.clear();
+            fib.returnBuf.clear();
             return;
         }
     }
@@ -136,10 +136,10 @@ void VM::pushCallFrame(const BytecodeChunk &funcChunk, const Value *args, keel::
     if (hasSeed)
         seedCopy = *ctorSeed;
 
-    ensureRegStackCapacity(regStackTop_ + nregs);
+    fib.ensureRegCapacity(fib.regStackTop + nregs, debugCtl());
 
     // Allocate registers
-    Value *newR = regStack_.data() + regStackTop_;
+    Value *newR = fib.regStack.data() + fib.regStackTop;
     for (keel::u32 i = 0; i < nregs; ++i)
         newR[i] = Value();
 
@@ -195,8 +195,8 @@ void VM::pushCallFrame(const BytecodeChunk &funcChunk, const Value *args, keel::
     }
 
     // Sync caller's live global/persistent registers before importing into callee
-    if (!frames_.empty()) {
-        const auto &cf0 = frames_.back();
+    if (!fib.frames.empty()) {
+        const auto &cf0 = fib.frames.back();
         if (cf0.chunk && (!cf0.chunk->globalNames.empty() || !cf0.chunk->persistentNames.empty())) {
             exportChunkGlobalsAndPersistents(host_, host_.globalsEnv(), *cf0.chunk, cf0.R,
                                              cf0.nregs, cf0.isScriptFrame);
@@ -211,8 +211,8 @@ void VM::pushCallFrame(const BytecodeChunk &funcChunk, const Value *args, keel::
 
     // Pre-compute caller's CALL-site arg names only when callee may inspect inputname(k).
     keel::Array<keel::String> callerArgNames;
-    if (funcChunk.mayUseInputname && !frames_.empty()) {
-        const auto &callerFrame = frames_.back();
+    if (funcChunk.mayUseInputname && !fib.frames.empty()) {
+        const auto &callerFrame = fib.frames.back();
         if (callerFrame.chunk && callerFrame.ip
             && callerFrame.ip > callerFrame.chunk->code.data()) {
             keel::usize callIdx = keel::as<keel::usize>(
@@ -254,10 +254,10 @@ void VM::pushCallFrame(const BytecodeChunk &funcChunk, const Value *args, keel::
     cf.chunk = &funcChunk;
     cf.ip = funcChunk.code.data();
     cf.R = newR;
-    cf.regBase = regStackTop_;
+    cf.regBase = fib.regStackTop;
     cf.nregs = nregs;
-    cf.forStackBase = forStack_.size();
-    cf.tryStackBase = tryStack_.size();
+    cf.forStackBase = fib.forStack.size();
+    cf.tryStackBase = fib.tryStack.size();
     cf.destReg = destReg;
     cf.nargin = userNargs;
     cf.nargout = nargout;
@@ -274,17 +274,16 @@ void VM::pushCallFrame(const BytecodeChunk &funcChunk, const Value *args, keel::
             cf.scriptFile = sf->clone();
     }
     cf.callerArgNames = keel::move(callerArgNames);
-    frames_.push_back(keel::move(cf));
+    fib.frames.push_back(keel::move(cf));
 
-    regStackTop_ += nregs;
-    R_ = newR;
+    fib.regStackTop += nregs;
 
     // Push debug frame
     if (auto *ctl = debugCtl()) {
         StackFrame sf;
         sf.file = funcChunk.originKnown
             ? funcChunk.originFile.clone()
-            : frames_.back().scriptFile.clone();
+            : fib.frames.back().scriptFile.clone();
         sf.functionName = funcChunk.name.clone();
         sf.chunk = &funcChunk;
         sf.registers = newR;
@@ -294,7 +293,8 @@ void VM::pushCallFrame(const BytecodeChunk &funcChunk, const Value *args, keel::
 
 void VM::popCallFrame(Value retVal)
 {
-    CallFrame &frame = frames_.back();
+    VmFiber &fib = activeFiber();
+    CallFrame &frame = fib.frames.back();
 
     // State-machine callback: detach the continuation so we can route this
     // frame's result into it (instead of a caller register) after the frame's
@@ -307,8 +307,8 @@ void VM::popCallFrame(Value retVal)
     // so onFunctionExit sees correct parent variables.
     if (auto *ctl = debugCtl()) {
         auto &stack = ctl->callStack();
-        if (stack.size() >= 2 && frames_.size() >= 2)
-            stack[stack.size() - 2].registers = frames_[frames_.size() - 2].R;
+        if (stack.size() >= 2 && fib.frames.size() >= 2)
+            stack[stack.size() - 2].registers = fib.frames[fib.frames.size() - 2].R;
         ctl->popFrame();
     }
 
@@ -339,22 +339,20 @@ void VM::popCallFrame(Value retVal)
     }
 
     // Restore stack pointers
-    regStackTop_ = frame.regBase;
-    forStack_.resize(keel::min(forStack_.size(), frame.forStackBase));
-    tryStack_.resize(keel::min(tryStack_.size(), frame.tryStackBase));
+    fib.regStackTop = frame.regBase;
+    fib.forStack.resize(keel::min(fib.forStack.size(), frame.forStackBase));
+    fib.tryStack.resize(keel::min(fib.tryStack.size(), frame.tryStackBase));
 
-    frames_.pop_back();
+    fib.frames.pop_back();
     host_.truncateScriptOrigins(originDepth);
 
     if (cont) {
-        R_ = frames_.empty() ? nullptr : frames_.back().R;
         cont->step(*this, &retVal, cont);
         return;
     }
 
-    if (!frames_.empty()) {
-        CallFrame &caller = frames_.back();
-        R_ = caller.R;
+    if (!fib.frames.empty()) {
+        CallFrame &caller = fib.frames.back();
         if (caller.chunk && (!caller.chunk->globalNames.empty() || !caller.chunk->persistentNames.empty())) {
             importChunkGlobalsAndPersistents(host_, host_.globalsEnv(), *caller.chunk, caller.R,
                                              caller.nregs, caller.isScriptFrame,
@@ -362,27 +360,27 @@ void VM::popCallFrame(Value retVal)
         }
 
         if (isMultiReturn) {
-            keel::usize produced = !returnBuf_.empty()
-                                   ? returnBuf_.size()
+            keel::usize produced = !fib.returnBuf.empty()
+                                   ? fib.returnBuf.size()
                                    : (retVal.isUnset() ? 0u : 1u);
             if (produced < nout) {
-                returnBuf_.clear();
+                fib.returnBuf.clear();
                 throw numkit::Error("Too many output arguments.");
             }
             if (packCsl) {
                 Value csl = cells::createCsl(nout, host_.allocator());
-                if (!returnBuf_.empty()) {
-                    for (keel::usize i = 0; i < nout && i < returnBuf_.size(); ++i)
-                        cells::cslAtMut(csl, i) = keel::move(returnBuf_[i]);
-                    returnBuf_.clear();
+                if (!fib.returnBuf.empty()) {
+                    for (keel::usize i = 0; i < nout && i < fib.returnBuf.size(); ++i)
+                        cells::cslAtMut(csl, i) = keel::move(fib.returnBuf[i]);
+                    fib.returnBuf.clear();
                 } else if (nout >= 1u) {
                     cells::cslAtMut(csl, 0u) = keel::move(retVal);
                 }
                 caller.R[outBase] = keel::move(csl);
-            } else if (!returnBuf_.empty()) {
-                for (keel::usize i = 0; i < nout && i < returnBuf_.size(); ++i)
-                    caller.R[outBase + i] = keel::move(returnBuf_[i]);
-                returnBuf_.clear();
+            } else if (!fib.returnBuf.empty()) {
+                for (keel::usize i = 0; i < nout && i < fib.returnBuf.size(); ++i)
+                    caller.R[outBase + i] = keel::move(fib.returnBuf[i]);
+                fib.returnBuf.clear();
             } else {
                 caller.R[outBase] = keel::move(retVal);
                 for (keel::usize i = 1; i < nout; ++i)
@@ -390,19 +388,18 @@ void VM::popCallFrame(Value retVal)
             }
         } else {
             caller.R[destReg] = keel::move(retVal);
-            returnBuf_.clear();
+            fib.returnBuf.clear();
         }
     } else {
-        R_ = nullptr;
-        lastResult_ = keel::move(retVal);
+        fib.lastResult = keel::move(retVal);
     }
     if (!isScriptFrame && host_.hasPendingFinalizers()) {
-        if (frames_.empty()) {
-            Value savedLast = keel::move(lastResult_);
-            keel::Array<Value> savedBuf = keel::move(returnBuf_);
+        if (fib.frames.empty()) {
+            Value savedLast = keel::move(fib.lastResult);
+            keel::Array<Value> savedBuf = keel::move(fib.returnBuf);
             host_.drainUnreferencedFinalizers();
-            lastResult_ = keel::move(savedLast);
-            returnBuf_ = keel::move(savedBuf);
+            fib.lastResult = keel::move(savedLast);
+            fib.returnBuf = keel::move(savedBuf);
         } else {
             host_.drainUnreferencedFinalizers();
         }
