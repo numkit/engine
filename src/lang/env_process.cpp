@@ -69,7 +69,7 @@ Value getenv(const Value &name, keel::Allocator *mr)
 const keel::Array<keel::String> &keywords()
 {
     static const keel::Array<keel::String> kw = [] {
-        static constexpr const char *kNames[] = {
+        static constexpr keel::StringRef kNames[] = {
             "break", "case", "catch", "classdef", "continue", "else",
             "elseif", "end", "for", "function", "global", "if",
             "otherwise", "parfor", "persistent", "return", "spmd",
@@ -77,8 +77,8 @@ const keel::Array<keel::String> &keywords()
         };
         keel::Array<keel::String> out;
         out.reserve(sizeof(kNames) / sizeof(kNames[0]));
-        for (const char *s : kNames)
-            out.push_back(keel::String(s));
+        for (const keel::StringRef s : kNames)
+            out.push_back(keel::String::from(s));
         return out;
     }();
     return kw;
@@ -298,7 +298,7 @@ void builtin_nargchk(keel::ArrayRef<Value> args, keel::usize nargout,
     }
     auto *mr = ctx.engine->allocator();
     const keel::f64 lo = args[0].toScalar(), hi = args[1].toScalar(), n = args[2].toScalar();
-    auto makeErrStruct = [&](const char *msg, const char *id) {
+    auto makeErrStruct = [&](keel::StringRef msg, keel::StringRef id) {
         Value s = structs::create(mr);
         structs::fieldMut(s, "message") = Value::fromString(msg, mr);
         structs::fieldMut(s, "identifier") = Value::fromString(id, mr);

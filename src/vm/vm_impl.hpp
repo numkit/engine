@@ -2,6 +2,7 @@
 // Private VM runtime state and frame-lifecycle contract (behind opaque VM::impl_).
 #pragma once
 
+#include <keel/ref.h>
 #include "common/debug_hook.hpp"
 #include "common/environment.hpp"
 #include "vm/call_cache.hpp"
@@ -79,7 +80,7 @@ struct VmImpl
     // Bytecode dispatch & exception unwinding (dispatch_loop.cpp, error.cpp)
     ExecStatus dispatchLoop();
     keel::Array<CallStackFrame> captureCallStack() const;
-    bool dispatchTryCatch(const char *msg, const char *identifier);
+    bool dispatchTryCatch(keel::StringRef msg, keel::StringRef identifier);
 };
 
 } // namespace numkit

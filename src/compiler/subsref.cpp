@@ -2,6 +2,7 @@
 // Compilation of chained object subsref/subsasgn postfix/lvalue expressions.
 #include <keel/array.h>
 #include <keel/core.h>
+#include <keel/ref.h>
 #include "compiler/chunk_compiler.hpp"
 #include "compiler/internal.hpp"
 #include <numkit/value/error.hpp>
@@ -102,7 +103,7 @@ bool ChunkCompiler::tryCompileChainedSubsref(const ASTNode *node, keel::u16 &out
             emitAD(OpCode::LOAD_STRING, typeReg, addStringConstant("."));
             subsReg = compileNode(lk->children[1].get());
         } else {
-            const char *tstr = (lk->type == NodeType::CELL_INDEX) ? "{}" : "()";
+            const keel::StringRef tstr = (lk->type == NodeType::CELL_INDEX) ? "{}" : "()";
             emitAD(OpCode::LOAD_STRING, typeReg, addStringConstant(tstr));
             const keel::usize nsub = lk->children.size() - 1u;
             keel::Array<keel::u16> sregs;
@@ -229,7 +230,7 @@ bool ChunkCompiler::tryCompileChainedSubsasgn(const ASTNode *lhs, const ASTNode 
             emitAD(OpCode::LOAD_STRING, typeReg, addStringConstant("."));
             subsReg = compileNode(lk->children[1].get());
         } else {
-            const char *tstr = (lk->type == NodeType::CELL_INDEX) ? "{}" : "()";
+            const keel::StringRef tstr = (lk->type == NodeType::CELL_INDEX) ? "{}" : "()";
             emitAD(OpCode::LOAD_STRING, typeReg, addStringConstant(tstr));
             const keel::usize nsub = lk->children.size() - 1u;
             keel::Array<keel::u16> sregs;

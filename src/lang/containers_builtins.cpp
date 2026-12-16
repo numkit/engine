@@ -195,7 +195,7 @@ keel::StringRef containerValTypeName(const Value &self)
 void registerDictionaryAndMapClasses(PluginContext &ctx)
 {
     keel::Allocator *clsAlloc = ctx.allocator();
-    auto put = [clsAlloc](BuiltinClass &cls, const char *name, ObjectMethod fn) {
+    auto put = [clsAlloc](BuiltinClass &cls, keel::StringRef name, ObjectMethod fn) {
         cls.methods.put(keel::String::from(name, clsAlloc), keel::move(fn));
     };
     auto subsrefFn = [](Value &s, keel::ArrayRef<Value> a, keel::usize, keel::MutArrayRef<Value> o, CallContext &) {
@@ -267,7 +267,7 @@ void registerDictionaryAndMapClasses(PluginContext &ctx)
         BuiltinClass cm;
         cm.name = keel::String::from("containers.Map", clsAlloc);
         cm.isHandle = true;
-        for (const char *pn : {"Count", "KeyType", "ValueType"})
+        for (const keel::StringRef pn : {"Count", "KeyType", "ValueType"})
             cm.propNames.push_back(keel::String::from(pn, clsAlloc));
         cm.construct = [](keel::ArrayRef<Value> args, CallContext &cctx) -> Value {
             return containers::makeContainersMap(args, ctxAlloc(cctx));

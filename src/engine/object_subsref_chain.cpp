@@ -4,6 +4,7 @@
 #include <keel/array.h>
 #include <keel/core.h>
 #include <keel/format.h>
+#include <keel/ref.h>
 #include <keel/string.h>
 #include <numkit/engine/engine.hpp>
 #include <numkit/value/error.hpp>
@@ -428,7 +429,7 @@ const BytecodeChunk *ClassSystem::resolveSubsStructChunk(const Value &self, cons
     if (shouldBypassCustomSubs(cn))
         return nullptr;
     const BuiltinClass *cls = findClass(cn);
-    const char *mname = isAssign ? "subsasgn" : "subsref";
+    const keel::StringRef mname = isAssign ? "subsasgn" : "subsref";
     if (!cls || !(isAssign ? cls->subsasgn : cls->subsref))
         return nullptr;
     const auto *mfp = cls->methodFns.get(mname);

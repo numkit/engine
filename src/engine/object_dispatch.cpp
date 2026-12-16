@@ -121,7 +121,7 @@ bool ClassSystem::tryObjectBinaryOp(keel::StringRef op, const Value &lhs, const 
     const Value &dom = lhs.isObject() ? lhs : rhs;
     const keel::StringRef clsName = objects::classNameRef(dom);
     const BuiltinClass *cls = findClass(clsName);
-    if (const char *mname = operatorMethodName(op); cls && mname) {
+    if (const keel::StringRef mname = operatorMethodName(op); cls && !mname.empty()) {
         if (const auto *m = cls->ops.get(mname)) {
             Value self = dom;                 // class context for the hook
             Value operands[2] = {lhs, rhs};   // args in source order
@@ -143,7 +143,7 @@ bool ClassSystem::tryObjectUnaryOp(keel::StringRef op, const Value &operand,
         return false;
     const keel::StringRef clsName = objects::classNameRef(operand);
     const BuiltinClass *cls = findClass(clsName);
-    if (const char *mname = unaryOperatorMethodName(op); cls && mname) {
+    if (const keel::StringRef mname = unaryOperatorMethodName(op); cls && !mname.empty()) {
         if (const auto *m = cls->ops.get(mname)) {
             Value self = operand;
             Value res[1];
@@ -200,8 +200,8 @@ const BytecodeChunk *ClassSystem::resolveBinaryOpChunk(keel::StringRef op, const
     const Value &dom = lhs.isObject() ? lhs : rhs; // first object operand wins
     const keel::StringRef cn = objects::classNameRef(dom);
     const BuiltinClass *cls = findClass(cn);
-    const char *mname = operatorMethodName(op);
-    if (!cls || !mname)
+    const keel::StringRef mname = operatorMethodName(op);
+    if (!cls || mname.empty())
         return nullptr;
     // methodFns holds user-defined operator methods (real UserFunctions);
     // synthetic enum eq/ne live only in `ops` (no UserFunction) -> not found
@@ -225,8 +225,8 @@ const BytecodeChunk *ClassSystem::resolveUnaryOpChunk(keel::StringRef op, const 
         return nullptr;
     const keel::StringRef cn = objects::classNameRef(operand);
     const BuiltinClass *cls = findClass(cn);
-    const char *mname = unaryOperatorMethodName(op);
-    if (!cls || !mname)
+    const keel::StringRef mname = unaryOperatorMethodName(op);
+    if (!cls || mname.empty())
         return nullptr;
     const auto *mfp = cls->methodFns.get(mname);
     if (!mfp)

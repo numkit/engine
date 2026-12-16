@@ -27,7 +27,7 @@ void builtin_pause(keel::ArrayRef<Value> args, keel::usize nargout,
     auto &eng = coreEngine(ctx);
     const bool wasEnabled = eng.pauseEnabled();
     if (!args.empty() && args[0].isText()) {
-        const char *prev = wasEnabled ? "on" : "off";
+        const keel::StringRef prev = wasEnabled ? "on" : "off";
         keel::String mode = args[0].toString();
         mode.to_ascii_lower_in_place();
         if (mode == "off") {

@@ -58,7 +58,7 @@ static Value allocCellShape(const Dims &d, keel::Allocator *mr)
 }
 
 static Value packHigherOrderOutput(const keel::Array<Value> &results, const Dims &outDims,
-                                   bool uniform, const char *fn, keel::Allocator *mr)
+                                   bool uniform, keel::StringRef fn, keel::Allocator *mr)
 {
     const keel::usize n = results.size();
     if (!uniform) {
@@ -72,7 +72,7 @@ static Value packHigherOrderOutput(const keel::Array<Value> &results, const Dims
     for (keel::usize k = 0u; k < n; ++k) {
         if (!results[k].isScalar())
             throw Error(keel::format("{}: fn returned a non-scalar; pass 'UniformOutput', false", fn),
-                        0, 0, fn, "", keel::format_small<96>("numkit:{}:notScalar", fn).c_str());
+                        0, 0, fn, "", keel::format_small<96>("numkit:{}:notScalar", fn));
     }
     if (results[0].isObject())
         return objects::concatN(results.data(), n, outDims, mr);
@@ -143,7 +143,7 @@ static Value packHigherOrderOutput(const keel::Array<Value> &results, const Dims
 
 template <typename Apply>
 static void runHigherOrderMulti(keel::usize nElem, const Dims &outDims, bool uniform,
-                                keel::usize nout, const char *fn, Apply applyElem,
+                                keel::usize nout, keel::StringRef fn, Apply applyElem,
                                 keel::MutArrayRef<Value> outs, keel::Allocator *mr)
 {
     keel::Array<keel::Array<Value>> cols(nout);

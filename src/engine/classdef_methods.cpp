@@ -28,7 +28,7 @@ namespace {
 
 // Attribute string for reflection (metaclass / meta.property / meta.method
 // GetAccess/SetAccess/Access).
-const char *accessName(Access a)
+keel::StringRef accessName(Access a)
 {
     switch (a) {
     case Access::Private:   return "private";
@@ -369,7 +369,7 @@ void populateReflectionMeta(const ClassDefDesc &desc, BuiltinClass &cls)
     }
     struct TmpMethodMeta
     {
-        const char *access = "public";
+        keel::StringRef access = "public";
         bool isStatic = false;
         bool isAbstract = false;
     };

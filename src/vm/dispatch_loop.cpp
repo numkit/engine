@@ -583,7 +583,7 @@ enter_frame:
                                        ? keel::SmallString<64>("numkit:error")
                                        : mle.identifier().clone();
         if (id != "numkit:interrupted" && id != "numkit:ExecutionTimeout"
-            && dispatchTryCatch(mle.what(), id.c_str()))
+            && dispatchTryCatch(mle.what(), id.as_ref()))
             goto enter_frame;
         vm_exec::enrichError(*this, mle, ip, chunk);
         if (debug.stopOnError && debugCtl()) {

@@ -3,6 +3,7 @@
 #pragma once
 
 #include <keel/core.h>
+#include <keel/ref.h>
 #include "common/opcode.hpp"
 #include "vm/vm_host.hpp"
 #include <numkit/value/value.hpp>
@@ -29,8 +30,8 @@ bool tryVectorMulAddSub(Value &dst, bool isPlus, bool isElemwise,
                         keel::Allocator *mr);
 
 // Scalar/slow arithmetic, builtin fast paths, & loop iteration (kernels_arith.cpp)
-const char *binaryOpString(OpCode op) noexcept;
-const char *unaryOpString(OpCode op) noexcept;
+keel::StringRef binaryOpString(OpCode op) noexcept;
+keel::StringRef unaryOpString(OpCode op) noexcept;
 Value binarySlowPath(VmHost &host, CallEnvRef callEnv, OpCode op,
                      const Value &lhs, const Value &rhs);
 Value unarySlowPath(VmHost &host, CallEnvRef callEnv, OpCode op,

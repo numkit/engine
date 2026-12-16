@@ -5,6 +5,7 @@
 #include <keel/core.h>
 #include <keel/format.h>
 #include <keel/memory.h>
+#include <keel/ref.h>
 #include <keel/smart_ptr.h>
 #include <keel/string.h>
 #include <numkit/engine/engine.hpp>
@@ -68,7 +69,7 @@ public:
 
 EventListenerRegistry &ensureEventRegistry(Engine &eng)
 {
-    static constexpr const char *kKey = "__numkit_event_registry__";
+    static constexpr keel::StringRef kKey = "__numkit_event_registry__";
     if (auto *att = dynamic_cast<EventListenerRegistry *>(eng.findAttachment(kKey)))
         return *att;
     auto reg = keel::make_unique<EventListenerRegistry>();

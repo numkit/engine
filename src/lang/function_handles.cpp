@@ -26,7 +26,7 @@ namespace numkit::lang {
 
 namespace {
 
-const char *kInlineClassSource = R"NUMKIT_M(
+constexpr keel::StringRef kInlineClassSource = R"NUMKIT_M(
 
 classdef inline
     % inline(expr, arg1, ...) — the legacy anonymous-function constructor.

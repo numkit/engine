@@ -2,6 +2,7 @@
 #pragma once
 
 #include <keel/core.h>
+#include <keel/ref.h>
 
 namespace numkit {
 
@@ -10,9 +11,9 @@ class StackGuard
 public:
     static constexpr keel::usize SAFETY_MARGIN_BYTES = 64 * 1024; // 64 KB
 
-    static void check(const char *stage = nullptr);
+    static void check(keel::StringRef stage = {});
 
-    explicit StackGuard(const char *stage = nullptr)
+    explicit StackGuard(keel::StringRef stage = {})
     {
         check(stage);
     }

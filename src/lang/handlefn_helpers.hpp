@@ -46,7 +46,7 @@ inline bool builtinReturnsString(BuiltinFn f)
 // Returns false otherwise (caller routes through engine callback).
 // Accepts both raw funcHandle and the {handle, captures...} closure
 // cell that VM produces for anonymous functions.
-inline bool tryParseBuiltinHandle(const Value &h, BuiltinFn &out, const char *fn)
+inline bool tryParseBuiltinHandle(const Value &h, BuiltinFn &out, keel::StringRef fn)
 {
     if (!h.isFuncHandle())
         throw Error(keel::format("{}: fn argument must be a function handle", fn),
@@ -79,7 +79,7 @@ inline keel::StringRef classNameOf(const Value &v)
 }
 
 inline Value applyBuiltin(keel::Allocator *mr, BuiltinFn f, const Value &v,
-                           const char *fn)
+                           keel::StringRef fn)
 {
     switch (f) {
     case BuiltinFn::Numel:
@@ -140,7 +140,7 @@ struct HigherOrderOpts {
 };
 
 inline HigherOrderOpts parseHigherOrderOpts(keel::ArrayRef<Value> args, keel::usize dataArgCount,
-                                            const char *fn)
+                                            keel::StringRef fn)
 {
     HigherOrderOpts opts;
     for (keel::usize i = dataArgCount; i + 1 < args.size(); i += 2) {
@@ -167,7 +167,7 @@ inline HigherOrderOpts parseHigherOrderOpts(keel::ArrayRef<Value> args, keel::us
 }
 
 inline bool parseUniformOutputFlag(keel::ArrayRef<Value> args, keel::usize dataArgCount,
-                                   const char *fn)
+                                   keel::StringRef fn)
 {
     return parseHigherOrderOpts(args, dataArgCount, fn).uniform;
 }

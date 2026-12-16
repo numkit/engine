@@ -51,7 +51,7 @@ BytecodeChunk BytecodeChunk::clone(keel::Allocator *alloc) const
     return cp;
 }
 
-const char *fastBuiltinName(FastBuiltinId id) noexcept
+keel::StringRef fastBuiltinName(FastBuiltinId id) noexcept
 {
     switch (id) {
     case FastBuiltinId::Abs:   return "abs";
@@ -76,9 +76,9 @@ const char *fastBuiltinName(FastBuiltinId id) noexcept
     case FastBuiltinId::Min:   return "min";
     case FastBuiltinId::Pow:   return "pow";
     case FastBuiltinId::Atan2: return "atan2";
-    case FastBuiltinId::None:  return nullptr;
+    case FastBuiltinId::None:  return {};
     }
-    return nullptr;
+    return {};
 }
 
 } // namespace numkit

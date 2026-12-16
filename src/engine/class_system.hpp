@@ -240,8 +240,8 @@ void registerClassStaticAndConstExternals(ClassSystem &classes, const keel::Arc<
 
 struct OpMethod
 {
-    const char *token;
-    const char *method;
+    keel::StringRef token;
+    keel::StringRef method;
     bool unary;
 };
 
@@ -256,20 +256,20 @@ inline constexpr OpMethod kOpMethods[] = {
     {"'", "ctranspose", true}, {".'", "transpose", true},
 };
 
-inline const char *operatorMethodName(keel::StringRef op)
+inline keel::StringRef operatorMethodName(keel::StringRef op)
 {
     for (const auto &e : kOpMethods)
         if (!e.unary && op == e.token)
             return e.method;
-    return nullptr;
+    return {};
 }
 
-inline const char *unaryOperatorMethodName(keel::StringRef op)
+inline keel::StringRef unaryOperatorMethodName(keel::StringRef op)
 {
     for (const auto &e : kOpMethods)
         if (e.unary && op == e.token)
             return e.method;
-    return nullptr;
+    return {};
 }
 
 inline bool isOperatorMethodName(keel::StringRef n)
@@ -280,7 +280,7 @@ inline bool isOperatorMethodName(keel::StringRef n)
     return false;
 }
 
-inline const char *accessWord(Access a)
+inline keel::StringRef accessWord(Access a)
 {
     switch (a) {
     case Access::Private:   return "private";
@@ -299,7 +299,7 @@ inline const PropInfo *findProp(const ClassDefDesc &d, keel::StringRef name)
 }
 
 inline void enforceAccess(ClassSystem &classes, Access level, keel::StringRef declClass,
-                          const char *kind, keel::StringRef name)
+                          keel::StringRef kind, keel::StringRef name)
 {
     if (level == Access::Public)
         return;

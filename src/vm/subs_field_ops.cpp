@@ -27,8 +27,8 @@ bool tryBinaryOpFrame(VmImpl &vm, keel::u16 dst, OpCode op, keel::u16 lhsReg, ke
     Value *R = frame.R;
     if (!R[lhsReg].isObject() && !R[rhsReg].isObject())
         return false;
-    const char *opStr = vm_kernels::binaryOpString(op);
-    if (!opStr)
+    const keel::StringRef opStr = vm_kernels::binaryOpString(op);
+    if (opStr.empty())
         return false;
     keel::String ownerClass;
     const BytecodeChunk *cc =
@@ -47,8 +47,8 @@ bool tryUnaryOpFrame(VmImpl &vm, keel::u16 dst, OpCode op, keel::u16 operandReg,
     Value *R = frame.R;
     if (!R[operandReg].isObject())
         return false;
-    const char *opStr = vm_kernels::unaryOpString(op);
-    if (!opStr)
+    const keel::StringRef opStr = vm_kernels::unaryOpString(op);
+    if (opStr.empty())
         return false;
     keel::String ownerClass;
     const BytecodeChunk *cc = vm.host.resolveUnaryOpChunk(opStr, R[operandReg], ownerClass);

@@ -3,6 +3,7 @@
 #include <keel/core.h>
 #include <keel/format.h>
 #include <keel/number.h>
+#include <keel/ref.h>
 #include <keel/utf8.h>
 #include "frontend/parser_runner.hpp"
 #include <numkit/engine/parser.hpp>
@@ -530,8 +531,8 @@ ASTNodePtr ParserRunner::parseArrayLiteral(TokenType open, TokenType close, Node
 {
     NestingGuard guard(*this);
     auto [ln, cl] = loc();
-    const char *openStr = (open == TokenType::LBRACKET) ? "[" : "{";
-    const char *closeStr = (close == TokenType::RBRACKET) ? "]" : "}";
+    const keel::StringRef openStr = (open == TokenType::LBRACKET) ? "[" : "{";
+    const keel::StringRef closeStr = (close == TokenType::RBRACKET) ? "]" : "}";
     consume(open, openStr);
 
     auto node = makeNode(nodeType, ln, cl);

@@ -17,12 +17,12 @@
 
 namespace numkit {
 
-inline Value buildSubsStruct(const char *type, keel::ArrayRef<Value> subscripts,
+inline Value buildSubsStruct(keel::StringRef type, keel::ArrayRef<Value> subscripts,
                              keel::Allocator *mr)
 {
     Value s = structs::create(mr);
     structs::setField(s, 0, "type", Value::fromString(type, mr));
-    if (keel::StringRef(type) == ".") {
+    if (type == ".") {
         structs::setField(s, 0, "subs", subscripts.empty() ? Value::fromString("", mr) : subscripts[0]);
     } else {
         Value subs = cells::create(1, subscripts.size(), mr);

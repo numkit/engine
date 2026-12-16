@@ -1,6 +1,7 @@
 // src/compiler/functions.cpp
 #include <keel/core.h>
 #include <keel/format.h>
+#include <keel/ref.h>
 #include <keel/utf8.h>
 #include <keel/array.h>
 #include "compiler/compiler.hpp"
@@ -163,7 +164,7 @@ keel::String Compiler::disassemble(const BytecodeChunk &chunk)
                                    (keel::i32) chunk.numParams,
                                    (keel::i32) chunk.numReturns);
 
-    auto opName = [](OpCode op) -> const char * {
+    auto opName = [](OpCode op) -> keel::StringRef {
         switch (op) {
         case OpCode::LOAD_CONST:
             return "LOAD_CONST";

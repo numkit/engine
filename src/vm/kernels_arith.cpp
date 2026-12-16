@@ -6,6 +6,7 @@
 #include <keel/format.h>
 #include <keel/math.h>
 #include <keel/memory.h>
+#include <keel/ref.h>
 #include <keel/string.h>
 #include "vm/internal.hpp"
 #include "vm/kernels.hpp"
@@ -19,7 +20,7 @@
 
 namespace numkit::vm_kernels {
 
-const char *binaryOpString(OpCode op) noexcept
+keel::StringRef binaryOpString(OpCode op) noexcept
 {
     switch (op) {
     case OpCode::ADD:   return "+";
@@ -40,31 +41,31 @@ const char *binaryOpString(OpCode op) noexcept
     case OpCode::GE:    return ">=";
     case OpCode::AND:   return "&";
     case OpCode::OR:    return "|";
-    default:            return nullptr;
+    default:            return {};
     }
 }
 
-const char *unaryOpString(OpCode op) noexcept
+keel::StringRef unaryOpString(OpCode op) noexcept
 {
     switch (op) {
     case OpCode::NEG:        return "-";
     case OpCode::NOT:        return "~";
     case OpCode::CTRANSPOSE: return "'";
     case OpCode::TRANSPOSE:  return ".'";
-    default:                 return nullptr;
+    default:                 return {};
     }
 }
 
 Value binarySlowPath(VmHost &host, CallEnvRef callEnv, OpCode op,
                      const Value &lhs, const Value &rhs)
 {
-    const char *opStr = binaryOpString(op);
-    if (opStr && (lhs.isObject() || rhs.isObject())) {
+    const keel::StringRef opStr = binaryOpString(op);
+    if (!opStr.empty() && (lhs.isObject() || rhs.isObject())) {
         Value out;
         if (host.tryObjectBinaryOp(opStr, lhs, rhs, callEnv.get(), out))
             return out;
     }
-    if (opStr) {
+    if (!opStr.empty()) {
         if (const auto fn = host.findBinaryOpFn(opStr))
             return fn(lhs, rhs, host.allocator());
     }
@@ -74,13 +75,13 @@ Value binarySlowPath(VmHost &host, CallEnvRef callEnv, OpCode op,
 Value unarySlowPath(VmHost &host, CallEnvRef callEnv, OpCode op,
                     const Value &operand)
 {
-    const char *opStr = unaryOpString(op);
-    if (opStr && operand.isObject()) {
+    const keel::StringRef opStr = unaryOpString(op);
+    if (!opStr.empty() && operand.isObject()) {
         Value out;
         if (host.tryObjectUnaryOp(opStr, operand, callEnv.get(), out))
             return out;
     }
-    if (opStr) {
+    if (!opStr.empty()) {
         if (const auto fn = host.findUnaryOpFn(opStr))
             return fn(operand, host.allocator());
     }
@@ -201,7 +202,7 @@ void mulAddSubSlow(VmHost &host, CallEnvRef callEnv, const Instruction &I, Value
             R[I.a] = host.callMtimesAccumulate(R[I.a], isAdd, R[I.c], trA, R[I.e], trB, host.allocator());
         } else {
             Value prod = host.callMtimesTransposed(R[I.c], trA, R[I.e], trB, host.allocator());
-            const char *opSym = isAdd ? "+" : "-";
+            const keel::StringRef opSym = isAdd ? "+" : "-";
             const auto opFn = host.findBinaryOpFn(opSym);
             if (!opFn)
                 throw Error(keel::format("No binary operator '{}' registered", opSym).as_ref());
@@ -430,8 +431,8 @@ void callBuiltin(VmHost &host, CallEnvRef callEnv, const Instruction &I, Value *
         }
     }
 
-    const char *fname = fastBuiltinName(bid);
-    if (fname) {
+    const keel::StringRef fname = fastBuiltinName(bid);
+    if (!fname.empty()) {
         Environment *env = callEnv.get();
         if (na >= 1 && R[argBase].isObject()) {
             const BuiltinClass *cls = host.findClass(objects::classNameRef(R[argBase]));

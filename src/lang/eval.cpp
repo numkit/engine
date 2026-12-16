@@ -161,7 +161,7 @@ void builtin_str2num(keel::ArrayRef<Value> args, keel::usize nargout,
         const keel::usize rows = s.dims().rows();
         const keel::usize cols = s.dims().cols();
         if (s.isChar() && !s.dims().is3D() && rows > 1 && cols == 1) {
-            const char *cd = s.data<char>();
+            const keel::ArrayRef<char> cd = s.span<char>();
             bool allDigits = true;
             for (keel::usize r = 0; r < rows; ++r) {
                 if (cd[r] < '0' || cd[r] > '9') {
@@ -181,7 +181,7 @@ void builtin_str2num(keel::ArrayRef<Value> args, keel::usize nargout,
             try {
                 keel::String expr = keel::String::from("[", mr);
                 if (s.isChar() && !s.dims().is3D() && rows > 1) {
-                    const char *cd = s.data<char>();
+                    const keel::ArrayRef<char> cd = s.span<char>();
                     expr.reserve(rows * (cols + 1) + 2);
                     for (keel::usize r = 0; r < rows; ++r) {
                         if (r > 0) expr.push_back(';');

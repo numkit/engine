@@ -54,7 +54,7 @@ struct BlockAccess
     bool any = false;
 };
 
-const keel::String *findAttrValue(const keel::Array<keel::String> &attrs, const char *key)
+const keel::String *findAttrValue(const keel::Array<keel::String> &attrs, keel::StringRef key)
 {
     for (keel::usize i = 0; i + 1 < attrs.size(); ++i)
         if (attrs[i] == key)
@@ -83,7 +83,7 @@ BlockAccess parseBlockAccess(const keel::Array<keel::String> &attrs)
     return ba;
 }
 
-void forwardHandleBuiltinMethod(const char *fnName, Value &self, keel::ArrayRef<Value> args,
+void forwardHandleBuiltinMethod(keel::StringRef fnName, Value &self, keel::ArrayRef<Value> args,
                                 keel::usize nargout, keel::MutArrayRef<Value> outs, CallContext &ctx)
 {
     Engine &eng = coreEngine(ctx);
@@ -97,7 +97,7 @@ void forwardHandleBuiltinMethod(const char *fnName, Value &self, keel::ArrayRef<
     (*ef)(fwd.as_ref(), nargout, outs, ctx);
 }
 
-bool hasAttr(const ASTNode *n, const char *attr)
+bool hasAttr(const ASTNode *n, keel::StringRef attr)
 {
     for (const auto &s : n->classAttrs)
         if (s == attr)

@@ -5,6 +5,7 @@
 #pragma once
 
 #include <keel/core.h>
+#include <keel/ref.h>
 
 namespace numkit {
 
@@ -247,6 +248,6 @@ enum class FastBuiltinId : keel::i8
         && v <= keel::to_underlying(FastBuiltinId::IsInf);
 }
 
-[[nodiscard]] const char *fastBuiltinName(FastBuiltinId id) noexcept;
+[[nodiscard]] keel::StringRef fastBuiltinName(FastBuiltinId id) noexcept;
 
 } // namespace numkit

@@ -7,6 +7,7 @@
 #include <keel/array.h>
 #include <keel/core.h>
 #include <keel/format.h>
+#include <keel/ref.h>
 #include <keel/string.h>
 #include "common/bytecode.hpp"
 #include "common/debug_hook.hpp"
@@ -59,7 +60,7 @@ keel::Array<CallStackFrame> VmImpl::captureCallStack() const
     return out;
 }
 
-bool VmImpl::dispatchTryCatch(const char *msg, const char *identifier)
+bool VmImpl::dispatchTryCatch(keel::StringRef msg, keel::StringRef identifier)
 {
     VmFiber &fib = activeFiber();
     if (fib.tryStack.empty())
@@ -151,9 +152,9 @@ keel::String describeInstruction(const Instruction &instr,
         return keel::String::from("in function call");
     }
     case OpCode::CALL_BUILTIN: {
-        const char *nm = fastBuiltinName(static_cast<FastBuiltinId>(instr.d));
-        return nm ? keel::format("in call to '{}'", nm)
-                  : keel::String::from("in builtin call");
+        const keel::StringRef nm = fastBuiltinName(static_cast<FastBuiltinId>(instr.d));
+        return !nm.empty() ? keel::format("in call to '{}'", nm)
+                           : keel::String::from("in builtin call");
     }
     case OpCode::CALL_INDIRECT:
     case OpCode::CALL_INDIRECT_FLATTEN:

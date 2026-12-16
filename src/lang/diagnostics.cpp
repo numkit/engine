@@ -501,7 +501,7 @@ void rt_dbstack(keel::ArrayRef<Value> args, keel::usize nargout, keel::MutArrayR
     if (nargout == 0) {
         for (keel::usize i = 0; i < count; ++i) {
             const auto &fr = fullStack[startIdx + i];
-            const char *prefix = (i == 0) ? "> In " : "  In ";
+            const keel::StringRef prefix = (i == 0) ? "> In " : "  In ";
             if (fr.line > 0)
                 coreEngine(ctx).outputText(keel::format("{}{} (line {})\n",
                                                     prefix, displayName(fr.name), fr.line));
@@ -570,7 +570,7 @@ void registerDiagnosticsRuntime(Engine &engine)
     BuiltinClass meCls;
     meCls.name = keel::String::from("MException", clsAlloc);
     meCls.isHandle = false;
-    for (const char *pn : {"identifier", "message", "stack", "cause"})
+    for (const keel::StringRef pn : {"identifier", "message", "stack", "cause"})
         meCls.propNames.push_back(keel::String::from(pn, clsAlloc));
     meCls.construct = [](keel::ArrayRef<Value> args, CallContext &c) -> Value {
         return mexception(args, c.engine->allocator());

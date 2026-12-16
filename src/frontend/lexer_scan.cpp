@@ -1,5 +1,6 @@
 #include <keel/core.h>
 #include <keel/format.h>
+#include <keel/ref.h>
 #include <keel/utf8.h>
 #include "frontend/lexer_scanner.hpp"
 #include <numkit/engine/lexer.hpp>
@@ -373,13 +374,13 @@ bool LexerScanner::readOperator()
     keel::i32 startLine = line_;
     keel::i32 startCol = col_;
 
-    auto twoChar = [&](TokenType t, const char *s) {
+    auto twoChar = [&](TokenType t, keel::StringRef s) {
         advance();
         advance();
         addToken(t, s, startLine, startCol);
         return true;
     };
-    auto oneChar = [&](TokenType t, const char *s) {
+    auto oneChar = [&](TokenType t, keel::StringRef s) {
         advance();
         addToken(t, s, startLine, startCol);
         return true;

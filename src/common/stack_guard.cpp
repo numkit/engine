@@ -7,12 +7,12 @@
 
 namespace numkit {
 
-void StackGuard::check(const char *stage)
+void StackGuard::check(keel::StringRef stage)
 {
     if (auto remaining = keel::thread_stack_remaining_bytes();
         remaining && *remaining < SAFETY_MARGIN_BYTES) {
         auto msg = keel::format("Stack exhaustion limit reached during {}",
-                                stage ? stage : "operation");
+                                !stage.empty() ? stage : keel::StringRef("operation"));
         throw numkit::Error(msg.c_str());
     }
 }

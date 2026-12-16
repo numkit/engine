@@ -28,6 +28,7 @@
 #include <keel/function.h>
 #include <keel/memory.h>
 #include <keel/optional.h>
+#include <keel/ref.h>
 
 namespace numkit {
 
@@ -35,7 +36,7 @@ struct ASTNode;
 class Value;
 
 struct FusionRule {
-    const char *name = "";
+    keel::StringRef name;
 
     // AST match → operand sub-expressions (executor order), or kNullOpt.
     keel::Function<keel::Optional<keel::Array<const ASTNode *>>(const ASTNode *)>

@@ -427,7 +427,7 @@ void rt_namelengthmax(keel::ArrayRef<Value> args, keel::usize nargout,
 }
 
 struct RegEntry {
-    const char *name;
+    keel::StringRef name;
     void (*fn)(keel::ArrayRef<Value>, keel::usize, keel::MutArrayRef<Value>, CallContext &);
 };
 
@@ -456,21 +456,21 @@ void registerReflectionRuntime(Engine &engine)
     {
         BuiltinClass mp;
         mp.name = keel::String::from("meta.property");
-        for (const char *pn : {"Name", "GetAccess", "SetAccess", "Constant", "Dependent"})
+        for (const keel::StringRef pn : {"Name", "GetAccess", "SetAccess", "Constant", "Dependent"})
             mp.propNames.push_back(keel::String::from(pn));
         mp.propGet = &metaPropGet;
         engine.registerClass(keel::move(mp));
 
         BuiltinClass mm;
         mm.name = keel::String::from("meta.method");
-        for (const char *pn : {"Name", "Static", "Access", "Abstract"})
+        for (const keel::StringRef pn : {"Name", "Static", "Access", "Abstract"})
             mm.propNames.push_back(keel::String::from(pn));
         mm.propGet = &metaPropGet;
         engine.registerClass(keel::move(mm));
 
         BuiltinClass mc;
         mc.name = keel::String::from("meta.class");
-        for (const char *pn : {"Name", "SuperclassList", "PropertyList", "MethodList",
+        for (const keel::StringRef pn : {"Name", "SuperclassList", "PropertyList", "MethodList",
                                "Sealed", "Abstract"})
             mc.propNames.push_back(keel::String::from(pn));
         mc.propGet = &metaPropGet;

@@ -245,9 +245,9 @@ void SessionContext::registerHelpTopic(keel::StringRef category, keel::StringRef
             existing.isToolbox = isToolbox;
             for (const auto &it : items) {
                 existing.items.push_back(DynamicHelpItem{
-                    keel::String::from(it.name ? it.name : ""),
-                    keel::String::from(it.signature ? it.signature : ""),
-                    keel::String::from(it.summary ? it.summary : ""),
+                    keel::String::from(it.name),
+                    keel::String::from(it.signature),
+                    keel::String::from(it.summary),
                 });
             }
             return;
@@ -260,9 +260,9 @@ void SessionContext::registerHelpTopic(keel::StringRef category, keel::StringRef
     topic.items.reserve(items.size());
     for (const auto &it : items) {
         topic.items.push_back(DynamicHelpItem{
-            keel::String::from(it.name ? it.name : ""),
-            keel::String::from(it.signature ? it.signature : ""),
-            keel::String::from(it.summary ? it.summary : ""),
+            keel::String::from(it.name),
+            keel::String::from(it.signature),
+            keel::String::from(it.summary),
         });
     }
     state_.dynamicHelpTopics.push_back(keel::move(topic));
