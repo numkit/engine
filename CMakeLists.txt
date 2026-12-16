@@ -123,6 +123,7 @@ if(NUMKIT_BUILD_TESTS)
         tests/gtest/dep_graph_test.cpp
         tests/gtest/engine_runtime_test.cpp
         tests/gtest/lang_test.cpp
+        tests/gtest/vm_architecture_test.cpp
     )
     target_include_directories(numkit_engine_test PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/src

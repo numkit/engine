@@ -594,8 +594,8 @@ enter_frame:
             goto enter_frame;
         vm_exec::enrichError(*this, mle, ip, chunk);
         if (debug.stopOnError && debugCtl()) {
-            const char *msg = mle.what();
-            debug.enterErrorPause(keel::move(mle), msg);
+            keel::String msgCopy = keel::String::from(mle.what());
+            debug.enterErrorPause(keel::move(mle), msgCopy);
             return ExecStatus::Paused;
         }
         throw;
