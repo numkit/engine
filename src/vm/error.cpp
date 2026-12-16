@@ -1,21 +1,22 @@
-// src/core/vm_error.cpp
+// src/vm/error.cpp
 // VM exception dispatch, source-location enrichment, and call-stack capture.
-#include "vm/vm_internal.hpp"
+#include "vm/internal.hpp"
+#include "vm/vm_impl.hpp"
+#include "vm/env_bridge.hpp"
+#include "vm/exec_ops.hpp"
 #include <keel/array.h>
 #include <keel/core.h>
 #include <keel/format.h>
 #include <keel/string.h>
 #include "compiler/bytecode.hpp"
 #include "debug/debugger.hpp"
-#include <numkit/core/engine.hpp>
-#include "vm/vm.hpp"
 #include <numkit/value/error.hpp>
 #include <numkit/value/object.hpp>
 #include <numkit/value/struct_ops.hpp>
 
 namespace numkit {
 
-keel::Array<CallStackFrame> VM::captureCallStack() const
+keel::Array<CallStackFrame> VmImpl::captureCallStack() const
 {
     keel::Array<CallStackFrame> out;
 
@@ -52,13 +53,13 @@ keel::Array<CallStackFrame> VM::captureCallStack() const
         }
     };
 
-    fibers_.forEachFiberTopDown([&](const VmFiber &fib, bool) {
+    fibers.forEachFiberTopDown([&](const VmFiber &fib, bool) {
         appendFrames(fib.frames);
     });
     return out;
 }
 
-bool VM::dispatchTryCatch(const char *msg, const char *identifier)
+bool VmImpl::dispatchTryCatch(const char *msg, const char *identifier)
 {
     VmFiber &fib = activeFiber();
     if (fib.tryStack.empty())
@@ -66,7 +67,7 @@ bool VM::dispatchTryCatch(const char *msg, const char *identifier)
 
     // Capture the call stack BEFORE unwinding frames to the catch handler.
     // If an inner re-entrant call already captured the deeper stack, preserve it.
-    keel::Array<CallStackFrame> stack = host_.takeLastErrorStack();
+    keel::Array<CallStackFrame> stack = host.takeLastErrorStack();
     if (stack.empty())
         stack = captureCallStack();
 
@@ -77,13 +78,13 @@ bool VM::dispatchTryCatch(const char *msg, const char *identifier)
     while (fib.frames.size() > th.frameIndex + 1) {
         CallFrame &f = fib.frames.back();
         if (f.chunk) {
-            exportChunkGlobalsAndPersistents(host_, host_.globalsEnv(), *f.chunk, f.R, f.nregs,
-                                             f.isScriptFrame);
+            vm_env::exportChunkGlobalsAndPersistents(host, host.globalsEnv(), *f.chunk, f.R, f.nregs,
+                                                     f.isScriptFrame);
         }
         // Drop the unwound frames' provenance pushes: the lowest unwound
         // frame's originDepth is the cut point — entries below it belong to
         // surviving frames or non-VM scopes (the run() builtin).
-        host_.truncateScriptOrigins(f.originDepth);
+        host.truncateScriptOrigins(f.originDepth);
         // Pop debug frame
         if (auto *ctl = debugCtl())
             ctl->popFrame();
@@ -98,8 +99,8 @@ bool VM::dispatchTryCatch(const char *msg, const char *identifier)
                 f.R[i] = Value();
         fib.regStackTop = f.regBase;
         fib.frames.pop_back();
-        if (host_.hasPendingFinalizers())
-            host_.drainUnreferencedFinalizers();
+        if (host.hasPendingFinalizers())
+            host.drainUnreferencedFinalizers();
     }
 
     // Restore for-loop stack to the state at TRY_BEGIN
@@ -109,30 +110,32 @@ bool VM::dispatchTryCatch(const char *msg, const char *identifier)
     // Set up catch context in the handler's frame
     CallFrame &frame = fib.frames.back();
     if (frame.chunk) {
-        importChunkGlobalsAndPersistents(host_, host_.globalsEnv(), *frame.chunk, frame.R,
-                                         frame.nregs, frame.isScriptFrame, /*seedMissing=*/false);
+        vm_env::importChunkGlobalsAndPersistents(host, host.globalsEnv(), *frame.chunk, frame.R,
+                                                 frame.nregs, frame.isScriptFrame, /*seedMissing=*/false);
     }
 
-    host_.recordLastError(msg, identifier, stack.as_ref());
+    host.recordLastError(msg, identifier, stack.as_ref());
     Value exObj = makeMExceptionObject(msg, identifier, stack.as_ref(), keel::default_allocator());
-    Value cause = host_.takePendingThrowCause();
+    Value cause = host.takePendingThrowCause();
     if (!cause.isUnset() && cause.isCell()) {
         if (auto *st = objects::stateMut(exObj))
             st->props.put(keel::String("cause", keel::default_allocator()), cause);
-        Value le = host_.lastError();
+        Value le = host.lastError();
         structs::fieldMut(le, "cause") = keel::move(cause);
-        host_.setLastError(le);
+        host.setLastError(le);
     }
     frame.R[th.exReg] = keel::move(exObj);
     frame.ip = th.catchIp;
     return true;
 }
 
+namespace vm_exec {
+
 // Derive error context description from the opcode + operands at throw time.
 // This is the VM equivalent of the reference engine's describeNode() — zero storage overhead,
 // only runs on the error path.
-keel::String VM::describeInstruction(const Instruction &instr,
-                                     const BytecodeChunk &chunk)
+keel::String describeInstruction(const Instruction &instr,
+                                 const BytecodeChunk &chunk)
 {
     switch (instr.op) {
     // Function calls
@@ -254,14 +257,14 @@ keel::String VM::describeInstruction(const Instruction &instr,
     }
 }
 
-void VM::enrichError(Error &mle, const Instruction *ip, const BytecodeChunk &chunk)
+void enrichError(VmImpl &vm, Error &mle, const Instruction *ip, const BytecodeChunk &chunk)
 {
-    if (host_.lastErrorStack().empty())
-        host_.setLastErrorStack(captureCallStack());
+    if (vm.host.lastErrorStack().empty())
+        vm.host.setLastErrorStack(vm.captureCallStack());
     keel::StringRef id = mle.identifier().empty()
                              ? keel::StringRef("numkit:error")
                              : mle.identifier().as_ref();
-    host_.recordLastError(mle.what(), id, host_.lastErrorStack().as_ref());
+    vm.host.recordLastError(mle.what(), id, vm.host.lastErrorStack().as_ref());
     keel::usize instrIdx = keel::as<keel::usize>(ip - chunk.code.data());
     if (instrIdx < chunk.sourceMap.size() && chunk.sourceMap[instrIdx].line > 0) {
         mle.attachIfMissing(chunk.sourceMap[instrIdx].line,
@@ -271,13 +274,13 @@ void VM::enrichError(Error &mle, const Instruction *ip, const BytecodeChunk &chu
     }
 }
 
-Error VM::buildEnrichedError(const keel::Exception &ex,
-                               const Instruction *ip,
-                               const BytecodeChunk &chunk)
+Error buildEnrichedError(VmImpl &vm, const keel::Exception &ex,
+                         const Instruction *ip,
+                         const BytecodeChunk &chunk)
 {
-    if (host_.lastErrorStack().empty())
-        host_.setLastErrorStack(captureCallStack());
-    host_.recordLastError(ex.what(), "numkit:error", host_.lastErrorStack().as_ref());
+    if (vm.host.lastErrorStack().empty())
+        vm.host.setLastErrorStack(vm.captureCallStack());
+    vm.host.recordLastError(ex.what(), "numkit:error", vm.host.lastErrorStack().as_ref());
     keel::usize instrIdx = keel::as<keel::usize>(ip - chunk.code.data());
     if (instrIdx < chunk.sourceMap.size() && chunk.sourceMap[instrIdx].line > 0) {
         keel::String context = describeInstruction(*ip, chunk);
@@ -291,11 +294,13 @@ Error VM::buildEnrichedError(const keel::Exception &ex,
     return Error(ex.what());
 }
 
-[[noreturn]] void VM::enrichAndThrow(const keel::Exception &ex,
-                                     const Instruction *ip,
-                                     const BytecodeChunk &chunk)
+[[noreturn]] void enrichAndThrow(VmImpl &vm, const keel::Exception &ex,
+                                 const Instruction *ip,
+                                 const BytecodeChunk &chunk)
 {
-    throw buildEnrichedError(ex, ip, chunk);
+    throw buildEnrichedError(vm, ex, ip, chunk);
 }
+
+} // namespace vm_exec
 
 } // namespace numkit

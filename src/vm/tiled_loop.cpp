@@ -20,12 +20,11 @@
 #include <keel/memory.h>
 #include <keel/small_array.h>
 #include <keel/thread_pool.h>
-#include "vm/vm.hpp"
-#include "vm/vm_internal.hpp"
-#include "vm/vm_tiled_internal.hpp"
-#include <numkit/core/engine.hpp>
+#include "vm/internal.hpp"
+#include "vm/kernels.hpp"
+#include "vm/tiled_internal.hpp"
 
-namespace numkit {
+namespace numkit::vm_kernels {
 
 namespace {
 
@@ -165,13 +164,13 @@ inline RowTileSlot &ensureRowBlock(RowMatCache &mc, keel::usize blk, bool needRe
 
 } // namespace
 
-bool VM::tryExecTiledSliceLoop(const BytecodeChunk &chunk,
-                               const Instruction *forInitIp,
-                               const Instruction &forInitInstr,
-                               keel::f64 start,
-                               keel::f64 step,
-                               keel::usize count,
-                               Value *R)
+bool tryTiledSliceLoop(VmHost &host, const BytecodeChunk &chunk,
+                       const Instruction *forInitIp,
+                       const Instruction &forInitInstr,
+                       keel::f64 start,
+                       keel::f64 step,
+                       keel::usize count,
+                       Value *R)
 {
     TiledLoopPlan plan;
     if (!tiled_detail::analyzeTiledSliceLoop(chunk, forInitIp, forInitInstr,
@@ -179,7 +178,7 @@ bool VM::tryExecTiledSliceLoop(const BytecodeChunk &chunk,
         return false;
     }
 
-    host_.checkCancelled();
+    host.checkCancelled();
 
     const SliceMode mode = plan.mode;
     const keel::u16 vReg = plan.vReg;
@@ -226,7 +225,7 @@ bool VM::tryExecTiledSliceLoop(const BytecodeChunk &chunk,
                 && vm::heapDims(R[r]).cols() == vecOutCols) {
                 outVecPtrs[vs] = vm::doubleDataMutFast(R[r]);
             } else {
-                R[r] = Value::matrixUninit(vecOutRows, vecOutCols, ValueType::DOUBLE, host_.allocator());
+                R[r] = Value::matrixUninit(vecOutRows, vecOutCols, ValueType::DOUBLE, host.allocator());
                 outVecPtrs[vs] = vm::doubleDataMutFast(R[r]);
             }
         }
@@ -596,4 +595,4 @@ bool VM::tryExecTiledSliceLoop(const BytecodeChunk &chunk,
     return true;
 }
 
-} // namespace numkit
+} // namespace numkit::vm_kernels

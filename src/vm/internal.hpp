@@ -1,5 +1,5 @@
-// src/core/vm_internal.hpp
-// Private internal helpers shared across vm.cpp and vm_helpers.cpp.
+// src/vm/internal.hpp
+// Private low-level subscript and register helpers shared within src/vm/.
 #pragma once
 
 #include <keel/array.h>
@@ -100,16 +100,6 @@ inline keel::usize checkedIndex(keel::f64 idx, keel::usize numel)
     return 0;
 }
 
-// Visibility rule for `who`/`whos` over a chunk's register file: hide
-// reserved names unless the chunk has actually assigned them.
-inline bool whoVisible(const VmHost &host, keel::StringRef name,
-                       const BytecodeChunk &chunk)
-{
-    if (!host.isReservedName(name))
-        return true;
-    return chunk.assignedVars.contains(name);
-}
-
 inline Value readChunkVar(const BytecodeChunk &chunk, const Value *R, keel::u32 nregs,
                           keel::StringRef name, keel::u16 reg)
 {
@@ -189,18 +179,6 @@ inline SplatArgs splatCallArgs(const Value *R, keel::u16 base, keel::u16 n)
     return r;
 }
 
-void exportChunkGlobalsAndPersistents(VmHost &host, Environment &globalsEnv,
-                                      const BytecodeChunk &chunk, const Value *R,
-                                      keel::u32 nregs, bool isTopLevel);
-void importChunkGlobalsAndPersistents(VmHost &host, Environment &globalsEnv,
-                                      const BytecodeChunk &chunk, Value *R,
-                                      keel::u32 nregs, bool isTopLevel, bool seedMissing);
-struct VmFiber;
-void exportFiberGlobals(VmHost &host, const VmFiber &fib);
-void importFiberGlobals(VmHost &host, VmFiber &fib);
-void rebuildLocalVarMap(keel::Array<keel::Pair<keel::String, Value>> &out,
-                        const BytecodeChunk &chunk, const Value *R, keel::u32 nregs);
-
 inline bool isArithScalar(const Value &v) noexcept
 {
     return vm::isDoubleScalar(v) || vm::isLogicalScalar(v);
@@ -210,11 +188,5 @@ inline keel::f64 asScalar(const Value &v) noexcept
 {
     return vm::fastScalarVal(v);
 }
-
-bool tryInPlaceBinaryOp(Value &dst, OpCode op, const Value &lhs, const Value &rhs,
-                        keel::Allocator *mr);
-bool tryVectorMulAddSub(Value &dst, bool isPlus, bool isElemwise,
-                        const Value &acc, const Value &mulA, const Value &mulB,
-                        keel::Allocator *mr);
 
 } // namespace numkit

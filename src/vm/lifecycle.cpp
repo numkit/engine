@@ -10,35 +10,19 @@
 #include <keel/ref.h>
 #include <keel/smart_ptr.h>
 #include <keel/string.h>
-#include <numkit/core/engine.hpp>
-#include "vm/vm.hpp"
+#include "vm/vm_impl.hpp"
+#include "vm/env_bridge.hpp"
+#include "vm/internal.hpp"
 #include "debug/debugger.hpp"
 #include <numkit/value/error.hpp>
 #include <numkit/value/index.hpp>
-#include "vm/vm_internal.hpp"
 
 namespace numkit {
 
-struct VM::PausedState
-{
-    keel::UniquePtr<VmFiber> fiber;
-};
-
-VM::VM(Engine &engine, const CodeRegistry &codeReg)
-    : host_(engine, codeReg)
-{}
-
-VM::~VM() = default;
-
-Environment &VM::frameScriptEnv(const CallFrame &f) const
-{
-    return f.scriptScope ? *f.scriptScope : host_.workspaceEnv();
-}
-
-keel::i32 VM::callDepth() const
+keel::i32 VmImpl::callDepth() const
 {
     keel::i32 d = 0;
-    fibers_.forEachFiberTopDown([&](const VmFiber &fib, bool) {
+    fibers.forEachFiberTopDown([&](const VmFiber &fib, bool) {
         for (const auto &f : fib.frames) {
             if (!f.isScriptFrame)
                 ++d;
@@ -47,10 +31,10 @@ keel::i32 VM::callDepth() const
     return d;
 }
 
-bool VM::hasActiveFrameNamed(keel::StringRef funcName) const
+bool VmImpl::hasActiveFrameNamed(keel::StringRef funcName) const
 {
     bool found = false;
-    fibers_.forEachFiberTopDown([&](const VmFiber &fib, bool) {
+    fibers.forEachFiberTopDown([&](const VmFiber &fib, bool) {
         if (found)
             return;
         for (const auto &f : fib.frames) {
@@ -64,38 +48,27 @@ bool VM::hasActiveFrameNamed(keel::StringRef funcName) const
 }
 
 // ============================================================
-// Public execution & re-entrancy API
+// Execution & re-entrancy lifecycle
 // ============================================================
 
-Value VM::execute(const BytecodeChunk &chunk, const Value *args, keel::usize nargs)
+Value VmImpl::executeImpl(const BytecodeChunk &chunk, const Value *args, keel::usize nargs,
+                          Environment *scriptScope, keel::HashMap<keel::String, Value> *callerDynVars)
 {
-    return executeImpl(chunk, args, nargs, nullptr, nullptr);
-}
-
-Value VM::executeInScope(const BytecodeChunk &chunk, Environment *scope,
-                         keel::HashMap<keel::String, Value> *callerDynVars)
-{
-    return executeImpl(chunk, nullptr, 0, scope, callerDynVars);
-}
-
-Value VM::executeImpl(const BytecodeChunk &chunk, const Value *args, keel::usize nargs,
-                      Environment *scriptScope, keel::HashMap<keel::String, Value> *callerDynVars)
-{
-    VmFiber *outer = fibers_.current();
-    const bool reentrant = (outer != nullptr) || fibers_.hasParked();
+    VmFiber *outer = fibers.current();
+    const bool reentrant = (outer != nullptr) || fibers.hasParked();
     if (outer)
-        exportFiberGlobals(host_, *outer);
+        vm_env::exportFiberGlobals(host, *outer);
 
-    VmFiber &fib = fibers_.pushFiber(reentrant);
+    VmFiber &fib = fibers.pushFiber(reentrant);
 
     struct FiberGuard
     {
-        VM &vm;
+        VmImpl &vm;
         VmFiber *outerFiber;
         bool reentrant = false;
         bool committed = false;
 
-        FiberGuard(VM &v, VmFiber *o, bool r) noexcept
+        FiberGuard(VmImpl &v, VmFiber *o, bool r) noexcept
             : vm(v), outerFiber(o), reentrant(r)
         {}
 
@@ -104,15 +77,15 @@ Value VM::executeImpl(const BytecodeChunk &chunk, const Value *args, keel::usize
             if (committed)
                 return;
             committed = true;
-            if (VmFiber *cur = vm.fibers_.current()) {
+            if (VmFiber *cur = vm.fibers.current()) {
                 if (!cur->frames.empty()) {
                     if (exportVars)
-                        vm.exportTopLevelVariables();
+                        vm_env::exportTopLevelVariables(vm);
                 }
             }
-            vm.fibers_.popFiber(vm.host_);
-            if (outerFiber && vm.fibers_.current() == outerFiber)
-                importFiberGlobals(vm.host_, *outerFiber);
+            vm.fibers.popFiber(vm.host);
+            if (outerFiber && vm.fibers.current() == outerFiber)
+                vm_env::importFiberGlobals(vm.host, *outerFiber);
         }
 
         ~FiberGuard() { finish(/*exportVars=*/!reentrant); }
@@ -129,19 +102,19 @@ Value VM::executeImpl(const BytecodeChunk &chunk, const Value *args, keel::usize
     }
 
     Value result = keel::move(fib.lastResult);
-    lastCompletedResult_ = result;
+    lastCompletedResult = result;
     guard.finish(/*exportVars=*/true);
     return result;
 }
 
-keel::Array<Value> VM::callReentrant(const BytecodeChunk &chunk, keel::ArrayRef<Value> args,
-                                     keel::usize nargout, keel::StringRef ownerClass,
-                                     bool isCtor, const Value *ctorSeed)
+keel::Array<Value> VmImpl::callReentrant(const BytecodeChunk &chunk, keel::ArrayRef<Value> args,
+                                         keel::usize nargout, keel::StringRef ownerClass,
+                                         bool isCtor, const Value *ctorSeed)
 {
     const keel::usize nUpvals = chunk.upvalueParamRegs.size();
     const bool va = !chunk.paramNames.empty() && chunk.paramNames.back() == "varargin";
     const keel::usize reqOuts = keel::max<keel::usize>(nargout, 1u);
-    if (!chunk.isAnonymous && host_.hasTieredJitHook() && debugCtl() == nullptr
+    if (!chunk.isAnonymous && host.hasTieredJitHook() && debugCtl() == nullptr
         && chunk.sourceCode && !chunk.sourceCode->empty()
         && ownerClass.empty() && !isCtor && ctorSeed == nullptr
         && !va && nUpvals == 0u && args.size() == keel::as<keel::usize>(chunk.numParams)
@@ -151,11 +124,11 @@ keel::Array<Value> VM::callReentrant(const BytecodeChunk &chunk, keel::ArrayRef<
         && (reqOuts <= 1u || chunk.returnNames.size() >= reqOuts)) {
         keel::Array<Value> jitOuts;
         jitOuts.resize(reqOuts);
-        const bool jitHit = host_.tieredJitFastHook()
-            ? host_.tieredJitFastHook()(host_.engineForCallback(), chunk.name, chunk.sourceCode->as_ref(),
+        const bool jitHit = host.tieredJitFastHook()
+            ? host.tieredJitFastHook()(host.engineForCallback(), chunk.name, chunk.sourceCode->as_ref(),
                                         chunk.sourceFingerprint(), args, nargout,
                                         keel::MutArrayRef<Value>(jitOuts.data(), reqOuts))
-            : host_.tieredJitHook()(host_.engineForCallback(), chunk.name, chunk.sourceCode->as_ref(),
+            : host.tieredJitHook()(host.engineForCallback(), chunk.name, chunk.sourceCode->as_ref(),
                                     args, nargout,
                                     keel::MutArrayRef<Value>(jitOuts.data(), reqOuts));
         if (jitHit) {
@@ -165,23 +138,23 @@ keel::Array<Value> VM::callReentrant(const BytecodeChunk &chunk, keel::ArrayRef<
         }
     }
 
-    VmFiber *outer = fibers_.current();
-    const bool reentrant = (outer != nullptr) || fibers_.hasParked();
+    VmFiber *outer = fibers.current();
+    const bool reentrant = (outer != nullptr) || fibers.hasParked();
     if (outer)
-        exportFiberGlobals(host_, *outer);
+        vm_env::exportFiberGlobals(host, *outer);
 
-    // Preserve lastVarMap_ so top-level exports of the outer run aren't clobbered.
-    keel::Array<keel::Pair<keel::String, Value>> savedVarMap = keel::move(lastVarMap_);
-    VmFiber &fib = fibers_.pushFiber(reentrant);
+    // Preserve lastVarMap so top-level exports of the outer run aren't clobbered.
+    keel::Array<keel::Pair<keel::String, Value>> savedVarMap = keel::move(lastVarMap);
+    VmFiber &fib = fibers.pushFiber(reentrant);
 
     struct Restorer
     {
-        VM &vm;
+        VmImpl &vm;
         VmFiber *outerFiber;
         keel::Array<keel::Pair<keel::String, Value>> savedVarMap;
         bool done = false;
 
-        Restorer(VM &v, VmFiber *o, keel::Array<keel::Pair<keel::String, Value>> svm)
+        Restorer(VmImpl &v, VmFiber *o, keel::Array<keel::Pair<keel::String, Value>> svm)
             : vm(v), outerFiber(o), savedVarMap(keel::move(svm))
         {}
 
@@ -190,10 +163,10 @@ keel::Array<Value> VM::callReentrant(const BytecodeChunk &chunk, keel::ArrayRef<
             if (done)
                 return;
             done = true;
-            vm.fibers_.popFiber(vm.host_);
-            vm.lastVarMap_ = keel::move(savedVarMap);
-            if (outerFiber && vm.fibers_.current() == outerFiber)
-                importFiberGlobals(vm.host_, *outerFiber);
+            vm.fibers.popFiber(vm.host);
+            vm.lastVarMap = keel::move(savedVarMap);
+            if (outerFiber && vm.fibers.current() == outerFiber)
+                vm_env::importFiberGlobals(vm.host, *outerFiber);
         }
         ~Restorer() { run(); }
         Restorer(const Restorer &) = delete;
@@ -228,69 +201,69 @@ keel::Array<Value> VM::callReentrant(const BytecodeChunk &chunk, keel::ArrayRef<
 
 // ── Paused fiber park/unpark (zero-copy debug eval) ──────────
 
-keel::UniquePtr<VM::PausedState> VM::savePausedState()
+keel::UniquePtr<VM::PausedState> VmImpl::savePausedState()
 {
-    if (VmFiber *cur = fibers_.current())
-        exportFiberGlobals(host_, *cur);
-    auto s = keel::make_unique<PausedState>();
-    s->fiber = fibers_.parkCurrent();
+    if (VmFiber *cur = fibers.current())
+        vm_env::exportFiberGlobals(host, *cur);
+    auto s = keel::make_unique<VM::PausedState>();
+    s->fiber = fibers.parkCurrent();
     return s;
 }
 
-void VM::restorePausedState(keel::UniquePtr<PausedState> s)
+void VmImpl::restorePausedState(keel::UniquePtr<VM::PausedState> s)
 {
     if (!s || !s->fiber)
         return;
-    fibers_.unpark(keel::move(s->fiber), host_);
-    if (VmFiber *cur = fibers_.current())
-        importFiberGlobals(host_, *cur);
+    fibers.unpark(keel::move(s->fiber), host);
+    if (VmFiber *cur = fibers.current())
+        vm_env::importFiberGlobals(host, *cur);
 }
 
 // ── Debug-aware execution API ───────────────────────────────
 
-void VM::abortPausedExecution()
+void VmImpl::abortPausedExecution()
 {
-    debug_.clearPause();
-    while (!fibers_.empty() && !fibers_.current()->onCppStack) {
-        if (!fibers_.current()->frames.empty())
-            exportTopLevelVariables();
-        fibers_.popFiber(host_);
+    debug.clearPause();
+    while (!fibers.empty() && !fibers.current()->onCppStack) {
+        if (!fibers.current()->frames.empty())
+            vm_env::exportTopLevelVariables(*this);
+        fibers.popFiber(host);
     }
 }
 
-ExecStatus VM::startExecution(const BytecodeChunk &chunk, const Value *args, keel::usize nargs,
-                              DebugAction initialAction)
+ExecStatus VmImpl::startExecution(const BytecodeChunk &chunk, const Value *args, keel::usize nargs,
+                                  DebugAction initialAction)
 {
     abortPausedExecution();
 
-    VmFiber *outer = fibers_.current();
-    const bool reentrant = (outer != nullptr) || fibers_.hasParked();
+    VmFiber *outer = fibers.current();
+    const bool reentrant = (outer != nullptr) || fibers.hasParked();
     if (outer)
-        exportFiberGlobals(host_, *outer);
+        vm_env::exportFiberGlobals(host, *outer);
 
-    VmFiber &fib = fibers_.pushFiber(reentrant);
+    VmFiber &fib = fibers.pushFiber(reentrant);
     ExecStatus status = ExecStatus::Completed;
     try {
         status = startExecutionOn(fib, chunk, args, nargs, initialAction, nullptr, nullptr);
     } catch (...) {
-        fibers_.popFiber(host_);
-        if (outer && fibers_.current() == outer)
-            importFiberGlobals(host_, *outer);
+        fibers.popFiber(host);
+        if (outer && fibers.current() == outer)
+            vm_env::importFiberGlobals(host, *outer);
         throw;
     }
     if (status == ExecStatus::Completed) {
-        lastCompletedResult_ = keel::move(fib.lastResult);
-        fibers_.popFiber(host_);
-        if (outer && fibers_.current() == outer)
-            importFiberGlobals(host_, *outer);
+        lastCompletedResult = keel::move(fib.lastResult);
+        fibers.popFiber(host);
+        if (outer && fibers.current() == outer)
+            vm_env::importFiberGlobals(host, *outer);
     }
     return status;
 }
 
-ExecStatus VM::startExecutionOn(VmFiber &fib, const BytecodeChunk &chunk,
-                                const Value *args, keel::usize nargs,
-                                DebugAction initialAction, Environment *scriptScope,
-                                keel::HashMap<keel::String, Value> *callerDynVars)
+ExecStatus VmImpl::startExecutionOn(VmFiber &fib, const BytecodeChunk &chunk,
+                                    const Value *args, keel::usize nargs,
+                                    DebugAction initialAction, Environment *scriptScope,
+                                    keel::HashMap<keel::String, Value> *callerDynVars)
 {
     const keel::u32 nregs = chunk.numRegisters;
     const keel::usize pc = args ? keel::min(nargs, keel::as<keel::usize>(chunk.numParams)) : 0;
@@ -298,7 +271,7 @@ ExecStatus VM::startExecutionOn(VmFiber &fib, const BytecodeChunk &chunk,
     for (keel::usize i = 0; i < pc; ++i)
         argsCopy[i] = args[i];
 
-    fib.ensureRegCapacity(nregs, host_.debugController());
+    fib.ensureRegCapacity(nregs, host.debugController());
     Value *baseR = fib.regStack.data();
 
     for (keel::u32 i = 0; i < nregs; ++i)
@@ -318,10 +291,10 @@ ExecStatus VM::startExecutionOn(VmFiber &fib, const BytecodeChunk &chunk,
     cf.tryStackBase = 0;
     cf.isScriptFrame = true;
     cf.scriptScope = scriptScope;
-    cf.originDepth = host_.scriptOriginDepth();
+    cf.originDepth = host.scriptOriginDepth();
     if (chunk.originKnown) {
         cf.scriptFile = chunk.originFile.clone();
-    } else if (const keel::String *sf = host_.currentScriptFile()) {
+    } else if (const keel::String *sf = host.currentScriptFile()) {
         cf.scriptFile = sf->clone();
     }
     if (callerDynVars)
@@ -341,14 +314,14 @@ ExecStatus VM::startExecutionOn(VmFiber &fib, const BytecodeChunk &chunk,
     return dispatchLoop();
 }
 
-ExecStatus VM::resumeExecution()
+ExecStatus VmImpl::resumeExecution()
 {
-    if (!fibers_.hasActiveFrames())
+    if (!fibers.hasActiveFrames())
         return ExecStatus::Completed;
 
-    if (debug_.atErrorPause) {
-        keel::UniquePtr<Error> ep = debug_.takePausedError();
-        fibers_.popFiber(host_);
+    if (debug.atErrorPause) {
+        keel::UniquePtr<Error> ep = debug.takePausedError();
+        fibers.popFiber(host);
         if (ep)
             throw keel::move(*ep);
         return ExecStatus::Completed;
@@ -358,24 +331,19 @@ ExecStatus VM::resumeExecution()
     try {
         status = dispatchLoop();
     } catch (...) {
-        fibers_.popFiber(host_);
-        if (VmFiber *below = fibers_.current())
-            importFiberGlobals(host_, *below);
+        fibers.popFiber(host);
+        if (VmFiber *below = fibers.current())
+            vm_env::importFiberGlobals(host, *below);
         throw;
     }
     if (status == ExecStatus::Completed) {
-        if (VmFiber *fib = fibers_.current())
-            lastCompletedResult_ = keel::move(fib->lastResult);
-        fibers_.popFiber(host_);
-        if (VmFiber *below = fibers_.current())
-            importFiberGlobals(host_, *below);
+        if (VmFiber *fib = fibers.current())
+            lastCompletedResult = keel::move(fib->lastResult);
+        fibers.popFiber(host);
+        if (VmFiber *below = fibers.current())
+            vm_env::importFiberGlobals(host, *below);
     }
     return status;
-}
-
-DebugController *VM::debugCtl()
-{
-    return host_.debugController();
 }
 
 } // namespace numkit

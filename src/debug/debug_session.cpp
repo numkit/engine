@@ -15,6 +15,7 @@
 #include "debug/debug_workspace.hpp"
 #include "debug/debugger.hpp"
 #include "engine/engine_internal.hpp"
+#include "engine/environment.hpp"
 #include "vm/vm.hpp"
 #include <numkit/core/engine.hpp>
 #include <numkit/core/lexer.hpp>

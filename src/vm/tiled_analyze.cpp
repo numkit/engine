@@ -9,7 +9,7 @@
 #include <keel/math.h>
 #include <keel/memory.h>
 #include <keel/small_array.h>
-#include "vm/vm_tiled_internal.hpp"
+#include "vm/tiled_internal.hpp"
 
 namespace numkit::tiled_detail {
 

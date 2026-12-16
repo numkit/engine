@@ -1,4 +1,4 @@
-// src/vm.cpp
+﻿// src/vm.cpp
 #include <keel/algo.h>
 #include <keel/array.h>
 #include <keel/atomic.h>
@@ -15,23 +15,17 @@
 #include <keel/string.h>
 #include <keel/thread_pool.h>
 #include <keel/utf8.h>
-#include "vm/vm.hpp"
-#include <numkit/value/error.hpp>
-#include <numkit/core/engine.hpp>
-#include <numkit/value/index.hpp>
-#include <numkit/value/subscripts.hpp>
-#include <numkit/value/tensor_ops.hpp>
-#include <numkit/value/object.hpp>
-#include <numkit/value/cell_ops.hpp>
-#include <numkit/value/struct_ops.hpp>
 #include <keel/vmath.h>
 
-#include "vm/vm_internal.hpp"
+#include "vm/internal.hpp"
+#include "vm/kernels.hpp"
+#include <numkit/value/struct_ops.hpp>
+#include <numkit/value/tensor_ops.hpp>
 
-namespace numkit {
+namespace numkit::vm_kernels {
 
 
-void VM::execCatOp(const Instruction &I, Value *R, const BytecodeChunk &chunk)
+void catOp(VmHost &host, CallEnvRef callEnv, const Instruction &I, Value *R, const BytecodeChunk &chunk)
 {
     switch (I.op) {
             case OpCode::HORZCAT: {
@@ -42,13 +36,13 @@ void VM::execCatOp(const Instruction &I, Value *R, const BytecodeChunk &chunk)
                 bool handled = false;
                 for (keel::u16 k = 0; k < I.c; ++k) {
                     if (R[I.b + k].isObject()) {
-                        const BuiltinClass *cls = host_.findClass(objects::classNameRef(R[I.b + k]));
+                        const BuiltinClass *cls = host.findClass(objects::classNameRef(R[I.b + k]));
                         if (cls) {
-                            if (const auto *catOp = cls->ops.get("horzcat")) {
+                            if (const auto *catFn = cls->ops.get("horzcat")) {
                                 Value self = R[I.b];
                                 Value out[1];
-                                CallContext ctx{&host_.engineForCallback(), currentCallEnv()};
-                                (*catOp)(self, keel::ArrayRef<Value>(&R[I.b + 1], I.c - 1), 1,
+                                CallContext ctx{&host.engineForCallback(), callEnv.get()};
+                                (*catFn)(self, keel::ArrayRef<Value>(&R[I.b + 1], I.c - 1), 1,
                                          keel::MutArrayRef<Value>(out, 1), ctx);
                                 R[I.a] = keel::move(out[0]);
                                 handled = true;
@@ -58,7 +52,7 @@ void VM::execCatOp(const Instruction &I, Value *R, const BytecodeChunk &chunk)
                     }
                 }
                 if (!handled)
-                    R[I.a] = horzcat(keel::ArrayRef<Value>(&R[I.b], I.c), host_.allocator());
+                    R[I.a] = horzcat(keel::ArrayRef<Value>(&R[I.b], I.c), host.allocator());
                 break;
             }
             case OpCode::HORZCAT_APPEND: {
@@ -72,26 +66,26 @@ void VM::execCatOp(const Instruction &I, Value *R, const BytecodeChunk &chunk)
                     && vm::heapRefCount(dst) == 1
                     && (dst.isEmpty()
                         || (vm::isHeapDouble(dst) && dst.dims().rows() == 1))) {
-                    appendScalar(dst, val.toScalar(), host_.allocator());
+                    appendScalar(dst, val.toScalar(), host.allocator());
                     break;
                 }
                 Value elems[2] = { dst, val };
                 if (dst.isObject() || val.isObject()) {
                     const Value &obj = dst.isObject() ? dst : val;
-                    const BuiltinClass *cls = host_.findClass(objects::classNameRef(obj));
+                    const BuiltinClass *cls = host.findClass(objects::classNameRef(obj));
                     if (cls) {
-                        if (const auto *catOp = cls->ops.get("horzcat")) {
+                        if (const auto *catFn = cls->ops.get("horzcat")) {
                             Value self = dst;
                             Value out[1];
-                            CallContext ctx{&host_.engineForCallback(), currentCallEnv()};
-                            (*catOp)(self, keel::ArrayRef<Value>(&elems[1], 1), 1,
+                            CallContext ctx{&host.engineForCallback(), callEnv.get()};
+                            (*catFn)(self, keel::ArrayRef<Value>(&elems[1], 1), 1,
                                      keel::MutArrayRef<Value>(out, 1), ctx);
                             R[I.a] = keel::move(out[0]);
                             break;
                         }
                     }
                 }
-                R[I.a] = horzcat(keel::ArrayRef<Value>(elems, 2), host_.allocator());
+                R[I.a] = horzcat(keel::ArrayRef<Value>(elems, 2), host.allocator());
                 break;
             }
             case OpCode::VERTCAT: {
@@ -102,13 +96,13 @@ void VM::execCatOp(const Instruction &I, Value *R, const BytecodeChunk &chunk)
                 bool handled = false;
                 for (keel::u16 k = 0; k < I.c; ++k) {
                     if (R[I.b + k].isObject()) {
-                        const BuiltinClass *cls = host_.findClass(objects::classNameRef(R[I.b + k]));
+                        const BuiltinClass *cls = host.findClass(objects::classNameRef(R[I.b + k]));
                         if (cls) {
-                            if (const auto *catOp = cls->ops.get("vertcat")) {
+                            if (const auto *catFn = cls->ops.get("vertcat")) {
                                 Value self = R[I.b];
                                 Value out[1];
-                                CallContext ctx{&host_.engineForCallback(), currentCallEnv()};
-                                (*catOp)(self, keel::ArrayRef<Value>(&R[I.b + 1], I.c - 1), 1,
+                                CallContext ctx{&host.engineForCallback(), callEnv.get()};
+                                (*catFn)(self, keel::ArrayRef<Value>(&R[I.b + 1], I.c - 1), 1,
                                          keel::MutArrayRef<Value>(out, 1), ctx);
                                 R[I.a] = keel::move(out[0]);
                                 handled = true;
@@ -118,11 +112,11 @@ void VM::execCatOp(const Instruction &I, Value *R, const BytecodeChunk &chunk)
                     }
                 }
                 if (!handled)
-                    R[I.a] = vertcat(keel::ArrayRef<Value>(&R[I.b], I.c), host_.allocator());
+                    R[I.a] = vertcat(keel::ArrayRef<Value>(&R[I.b], I.c), host.allocator());
                 break;
             }
             case OpCode::VERTCAT_APPEND: {
-                // dst = [dst; val] — vertical twin of HORZCAT_APPEND:
+                // dst = [dst; val] â€” vertical twin of HORZCAT_APPEND:
                 // appendScalarCol fast path when dst is an (or empty)
                 // uniquely-owned column and val a real scalar; generic
                 // two-element vertcat otherwise.
@@ -132,26 +126,26 @@ void VM::execCatOp(const Instruction &I, Value *R, const BytecodeChunk &chunk)
                     && vm::heapRefCount(dst) == 1
                     && (dst.isEmpty()
                         || (vm::isHeapDouble(dst) && dst.dims().cols() == 1))) {
-                    appendScalarCol(dst, val.toScalar(), host_.allocator());
+                    appendScalarCol(dst, val.toScalar(), host.allocator());
                     break;
                 }
                 Value elems[2] = { dst, val };
                 if (dst.isObject() || val.isObject()) {
                     const Value &obj = dst.isObject() ? dst : val;
-                    const BuiltinClass *cls = host_.findClass(objects::classNameRef(obj));
+                    const BuiltinClass *cls = host.findClass(objects::classNameRef(obj));
                     if (cls) {
-                        if (const auto *catOp = cls->ops.get("vertcat")) {
+                        if (const auto *catFn = cls->ops.get("vertcat")) {
                             Value self = dst;
                             Value out[1];
-                            CallContext ctx{&host_.engineForCallback(), currentCallEnv()};
-                            (*catOp)(self, keel::ArrayRef<Value>(&elems[1], 1), 1,
+                            CallContext ctx{&host.engineForCallback(), callEnv.get()};
+                            (*catFn)(self, keel::ArrayRef<Value>(&elems[1], 1), 1,
                                      keel::MutArrayRef<Value>(out, 1), ctx);
                             R[I.a] = keel::move(out[0]);
                             break;
                         }
                     }
                 }
-                R[I.a] = vertcat(keel::ArrayRef<Value>(elems, 2), host_.allocator());
+                R[I.a] = vertcat(keel::ArrayRef<Value>(elems, 2), host.allocator());
                 break;
             }
             case OpCode::HORZCAT_APPEND_CSL: {
@@ -181,13 +175,13 @@ void VM::execCatOp(const Instruction &I, Value *R, const BytecodeChunk &chunk)
                 } else if (src.isObject()) {
                     // OBJECT array CSL: [arr.prop] expands prop over each
                     // element via the class propGet hook.
-                    const BuiltinClass *cls = host_.findClass(objects::classNameRef(src));
+                    const BuiltinClass *cls = host.findClass(objects::classNameRef(src));
                     keel::usize n = objects::count(src);
                     elems.reserve(n + 1);
-                    CallContext ctx{&host_.engineForCallback(), currentCallEnv()};
+                    CallContext ctx{&host.engineForCallback(), callEnv.get()};
                     for (keel::usize i = 0; i < n; ++i) {
                         keel::usize idx = i;
-                        Value elem = objects::subArray(src, keel::ArrayRef<keel::usize>(&idx, 1), host_.allocator());
+                        Value elem = objects::subArray(src, keel::ArrayRef<keel::usize>(&idx, 1), host.allocator());
                         Value out;
                         if (!cls || !cls->propGet || !cls->propGet(elem, fname, out, ctx))
                             throw numkit::Error(
@@ -201,11 +195,11 @@ void VM::execCatOp(const Instruction &I, Value *R, const BytecodeChunk &chunk)
                         "Comma-separated list expansion needs a struct or object");
                 }
                 if (elems.empty())
-                    dst = Value::matrix(0, 0, ValueType::DOUBLE, host_.allocator());
+                    dst = Value::matrix(0, 0, ValueType::DOUBLE, host.allocator());
                 else if (elems.size() == 1)
                     dst = keel::move(elems[0]);
                 else
-                    dst = horzcat(keel::ArrayRef<Value>(elems.data(), elems.size()), host_.allocator());
+                    dst = horzcat(keel::ArrayRef<Value>(elems.data(), elems.size()), host.allocator());
                 break;
             }
             case OpCode::HORZCAT_APPEND_FLATTEN: {
@@ -224,23 +218,23 @@ void VM::execCatOp(const Instruction &I, Value *R, const BytecodeChunk &chunk)
                 else
                     elems.push_back(elem);
                 if (elems.empty())
-                    dst = Value::matrix(0, 0, ValueType::DOUBLE, host_.allocator());
+                    dst = Value::matrix(0, 0, ValueType::DOUBLE, host.allocator());
                 else if (elems.size() == 1)
                     dst = keel::move(elems[0]);
                 else
-                    dst = horzcat(keel::ArrayRef<Value>(elems.data(), elems.size()), host_.allocator());
+                    dst = horzcat(keel::ArrayRef<Value>(elems.data(), elems.size()), host.allocator());
                 break;
             }
 
-            // ── Array indexing ───────────────────────────────────
+            // â”€â”€ Array indexing â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     default:
         break;
     }
 }
 
-bool VM::execSlice2DBinOpSet(const Instruction &I, Value *R)
+bool slice2DBinOpSet(VmHost &host, const Instruction &I, Value *R)
 {
-                if (host_.fusionEnabled()) {
+                if (host.fusionEnabled()) {
                     Value &dst = R[I.a];
                     const Value &va = R[I.b];
                     const Value &vb = R[I.b + 1];
@@ -388,138 +382,12 @@ bool VM::execSlice2DBinOpSet(const Instruction &I, Value *R)
                                 }
                             }
 
-                            host_.noteFusionHit();
+                            host.noteFusionHit();
                             return true;
                         }
                     }
                 }
                 return false;
 }
+} // namespace numkit::vm_kernels
 
-bool VM::execCallTransposedTry(const Instruction &I, Value *&R, CallFrame &frame,
-                               keel::Array<CallCacheEntry> &resolvedFuncs)
-{
-                if (host_.tieredJitHook() && fibers_.hasActiveFrames() && debugCtl() == nullptr
-                    && I.c >= 1 && I.c <= 15) {
-                    const BytecodeChunk &curChunk  = *frame.chunk;
-                    const keel::String  &rawSymbol = curChunk.strings[I.d];
-                    const keel::usize    hashPos   = rawSymbol.rfind('#');
-                    const keel::StringRef baseRef =
-                        (hashPos != keel::kInvalidIndex) ? rawSymbol.substr(0, hashPos)
-                                                         : rawSymbol.as_ref();
-                    const keel::StringRef viewTag =
-                        (hashPos != keel::kInvalidIndex) ? rawSymbol.substr(hashPos)
-                                                         : keel::StringRef("#T");
-                    keel::i32 expectedRank = 0;
-                    if (viewTag == "#T") {
-                        expectedRank = 2;
-                    } else if (viewTag.size() >= 4u && viewTag.size() <= 10u && viewTag[1] == 'P') {
-                        expectedRank = keel::as<keel::i32>(viewTag.size() - 2u);
-                    }
-
-                    bool      argsOk   = (expectedRank >= 2 && !baseRef.empty());
-                    bool      anyArr   = false;
-                    ValueType arrDtype = ValueType::EMPTY;
-                    for (keel::u16 k = 0; k < I.c && argsOk; ++k) {
-                        const Value &av = R[I.b + k];
-                        const bool wasPermuted =
-                            (I.e & keel::as<keel::u16>(1u << k)) != 0;
-                        if (!wasPermuted) {
-                            if (vm::isDoubleScalar(av)
-                                || (av.isScalar() && !av.isComplex()
-                                    && (av.isNumeric() || av.isLogical()))) {
-                                continue;
-                            }
-                            argsOk = false;
-                            return false;
-                        }
-                        const bool isFloatHeap =
-                            vm::isHeapDouble(av) || vm::isHeapType(av, ValueType::SINGLE);
-                        if (!isFloatHeap || vm::heapDims(av).ndim() != expectedRank || av.numel() <= 1u) {
-                            argsOk = false;
-                            return false;
-                        }
-                        if (expectedRank == 2 && (vm::heapDims(av).rows() <= 1u || vm::heapDims(av).cols() <= 1u)) {
-                            argsOk = false;
-                            return false;
-                        }
-                        if (arrDtype == ValueType::EMPTY)
-                            arrDtype = av.type();
-                        else if (av.type() != arrDtype) {
-                            argsOk = false;
-                            return false;
-                        }
-                        anyArr = true;
-                    }
-                    if (argsOk && anyArr) {
-                        const keel::String funcName = keel::String::from(baseRef);
-                        if (!findDynLocalVar(curChunk, frame, R, funcName)) {
-                            const keel::u64    curEpoch = host_.callCacheEpoch();
-                            const Environment *scopeForImports = frame.isScriptFrame
-                                ? &frameScriptEnv(frame)
-                                : frame.env.get();
-                            const bool hasImports =
-                                scopeForImports && scopeForImports->hasAnyActiveImports();
-                            const bool originStable =
-                                curChunk.originKnown || !host_.currentScriptDir()
-                                || host_.currentScriptDir()->empty();
-
-                            const BytecodeChunk *tc = nullptr;
-                            if (I.d < keel::as<keel::i32>(resolvedFuncs.size())
-                                && resolvedFuncs[I.d].epoch == curEpoch
-                                && resolvedFuncs[I.d].userChunk != nullptr) {
-                                tc = resolvedFuncs[I.d].userChunk;
-                            }
-                            if (!tc) {
-                                if (const BytecodeChunk *found = host_.code().find(funcName)) {
-                                    if (I.d >= keel::as<keel::i32>(resolvedFuncs.size()))
-                                        resolvedFuncs.resize(I.d + 1);
-                                    resolvedFuncs[I.d] = {found, nullptr, curEpoch};
-                                    tc = found;
-                                } else if (!host_.findClass(funcName)) {
-                                    if (auto *uf = host_.lookupUserFunction(
-                                            funcName, currentCallEnv())) {
-                                        const BytecodeChunk *mc = host_.code().find(uf->name);
-                                        if (!mc)
-                                            mc = host_.ensureClassMethodChunk(*uf);
-                                        if (mc && !hasImports && originStable) {
-                                            if (I.d >= keel::as<keel::i32>(resolvedFuncs.size()))
-                                                resolvedFuncs.resize(I.d + 1);
-                                            resolvedFuncs[I.d] = {mc, nullptr, curEpoch};
-                                        }
-                                        tc = mc;
-                                    }
-                                }
-                            }
-                            if (tc && tc->sourceCode && !tc->sourceCode->empty()
-                                && tc->returnNames.size() == 1
-                                && tc->returnNames[0] != "varargout"
-                                && tc->upvalueParamRegs.empty()
-                                && (tc->paramNames.empty()
-                                    || tc->paramNames.back() != "varargin")
-                                && I.c == tc->numParams
-                                && tc->globalNames.empty()
-                                && tc->persistentNames.empty()
-                                && !tc->mayUseInputname) {
-                                Value smallArgs[16];
-                                for (keel::u16 k = 0; k < I.c; ++k)
-                                    smallArgs[k] = R[I.b + k];
-                                Value        outVal;
-                                keel::String tName = keel::format("{}{}", tc->name, viewTag);
-                                if (host_.tieredJitHook()(
-                                        host_.engineForCallback(), tName.as_ref(), tc->sourceCode->as_ref(),
-                                        keel::ArrayRef<Value>(smallArgs, I.c), 1,
-                                        keel::MutArrayRef<Value>(&outVal, 1))) {
-                                    R       = activeFiber().frames.back().R;
-                                    R[I.a]  = keel::move(outVal);
-                                    return true;
-                                }
-                                R = activeFiber().frames.back().R;
-                            }
-                        }
-                    }
-                }
-                return false;
-}
-
-} // namespace numkit

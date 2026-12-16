@@ -1,4 +1,4 @@
-// src/vm.cpp
+// src/vm/inplace_ops.cpp
 #include <keel/algo.h>
 #include <keel/array.h>
 #include <keel/atomic.h>
@@ -15,9 +15,7 @@
 #include <keel/string.h>
 #include <keel/thread_pool.h>
 #include <keel/utf8.h>
-#include "vm/vm.hpp"
 #include <numkit/value/error.hpp>
-#include <numkit/core/engine.hpp>
 #include <numkit/value/index.hpp>
 #include <numkit/value/cell_ops.hpp>
 #include <numkit/value/struct_ops.hpp>
@@ -25,9 +23,10 @@
 #include <keel/vmath.h>
 #include <keel/vmath_fused.h>
 
-#include "vm/vm_internal.hpp"
+#include "vm/internal.hpp"
+#include "vm/kernels.hpp"
 
-namespace numkit {
+namespace numkit::vm_kernels {
 
 
 static bool mapDoubleBinOp(OpCode op, bool hasScalarOperand, bool rhsIsScalar,
@@ -502,4 +501,4 @@ bool tryVectorMulAddSub(Value &dst, bool isPlus, bool isElemwise,
 }
 
 
-} // namespace numkit
+} // namespace numkit::vm_kernels
