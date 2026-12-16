@@ -11,6 +11,8 @@
 #include <keel/string.h>
 
 #include <numkit/engine/engine.hpp>
+#include "engine/engine_impl.hpp"
+#include "engine/eval_driver.hpp"
 #include <numkit/sys/bind.hpp>
 #include <numkit/sys/plugin.hpp>
 #include <numkit/value/argcheck.hpp>
@@ -107,7 +109,7 @@ void fnCelldisp(keel::ArrayRef<Value> args, keel::usize nargout, keel::MutArrayR
             throw Error("celldisp: second argument must be text", 0, 0, "celldisp", "", "numkit:celldisp:badName");
         name = args[1].toString();
     } else {
-        name = coreEngine(ctx).currentBuiltinArgName(1u);
+        name = engineImpl(coreEngine(ctx)).eval->currentBuiltinArgName(1u);
     }
     if (name.empty())
         name = keel::String::from("ans");

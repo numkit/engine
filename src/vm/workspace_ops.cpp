@@ -8,7 +8,7 @@
 #include <keel/hash_set.h>
 #include <keel/optional.h>
 #include <keel/string.h>
-#include "engine/runtime_utils.hpp"
+#include "common/runtime_utils.hpp"
 #include "vm/env_bridge.hpp"
 #include "vm/internal.hpp"
 #include "vm/vm_impl.hpp"

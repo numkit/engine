@@ -15,9 +15,10 @@
 #include <numkit/value/error.hpp>
 #include "lang/lang_internal.hpp"
 
-#include "engine/callback_builtin.hpp"
+#include "common/callback_builtin.hpp"
 #include "engine/engine_impl.hpp"
-#include "engine/environment.hpp"
+#include "engine/eval_driver.hpp"
+#include "common/environment.hpp"
 #include "engine/func_registry.hpp"
 #include <numkit/engine/engine.hpp>
 #include <numkit/value/value.hpp>
@@ -39,7 +40,7 @@ struct FevalCallbackBuiltin : CallbackBuiltin
     {
         if (args.empty() || nargout > 1)
             return nullptr;
-        if (!eng.isUserCodeHandle(args[0]))
+        if (!engineImpl(eng).eval->isUserCodeHandle(args[0]))
             return nullptr;
         keel::Array<Value> callArgs;
         callArgs.reserve(args.size() - 1);

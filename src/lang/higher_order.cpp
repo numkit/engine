@@ -22,8 +22,9 @@
 #include <numkit/value/string_ops.hpp>
 #include <numkit/value/struct_ops.hpp>
 #include <numkit/value/coercions.hpp>
-#include "engine/callback_builtin.hpp"
+#include "common/callback_builtin.hpp"
 #include "engine/engine_impl.hpp"
+#include "engine/eval_driver.hpp"
 #include "engine/func_registry.hpp"
 #include "lang/handlefn_helpers.hpp"
 #include "lang/lang_internal.hpp"
@@ -165,7 +166,7 @@ struct CellfunCallbackBuiltin : CallbackBuiltin
     {
         if (args.size() < 2u || nargout > 1u)
             return nullptr;
-        if (!eng.isUserCodeHandle(args[0]))
+        if (!engineImpl(eng).eval->isUserCodeHandle(args[0]))
             return nullptr;
         if (!args[1].isCell())
             return nullptr;
@@ -340,7 +341,7 @@ struct ArrayfunCallbackBuiltin : CallbackBuiltin
     {
         if (args.size() < 2u || nargout > 1u)
             return nullptr;
-        if (!eng.isUserCodeHandle(args[0]))
+        if (!engineImpl(eng).eval->isUserCodeHandle(args[0]))
             return nullptr;
         bool uniform = true;
         auto inputs = keel::make_arc<keel::Array<Value>>();
@@ -470,7 +471,7 @@ struct StructfunCallbackBuiltin : CallbackBuiltin
     {
         if (args.size() < 2u || nargout > 1u)
             return nullptr;
-        if (!eng.isUserCodeHandle(args[0]))
+        if (!engineImpl(eng).eval->isUserCodeHandle(args[0]))
             return nullptr;
         if (!args[1].isStruct() || structs::isArray(args[1]))
             return nullptr;

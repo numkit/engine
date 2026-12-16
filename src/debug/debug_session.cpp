@@ -10,12 +10,12 @@
 #include <keel/array.h>
 #include <numkit/engine/debug_session.hpp>
 
-#include "compiler/bytecode.hpp"
+#include "common/bytecode.hpp"
 #include "compiler/compiler.hpp"
 #include "debug/debug_workspace.hpp"
-#include "debug/debugger.hpp"
+#include "common/debugger.hpp"
 #include "engine/engine_impl.hpp"
-#include "engine/environment.hpp"
+#include "common/environment.hpp"
 #include "engine/eval_driver.hpp"
 #include "engine/session_context.hpp"
 #include "vm/vm.hpp"

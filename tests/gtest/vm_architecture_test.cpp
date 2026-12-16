@@ -6,8 +6,8 @@
 #include <keel/core.h>
 #include <keel/smart_ptr.h>
 #include <keel/string.h>
-#include "compiler/bytecode.hpp"
-#include "engine/code_registry.hpp"
+#include "common/bytecode.hpp"
+#include "common/code_registry.hpp"
 #include "vm/vm.hpp"
 #include <numkit/engine/debug_session.hpp>
 #include <numkit/engine/engine.hpp>

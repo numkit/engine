@@ -11,8 +11,8 @@
 #include <keel/hash_map.h>
 #include <keel/smart_ptr.h>
 #include <keel/string.h>
-#include "compiler/bytecode.hpp"
-#include "engine/code_registry.hpp"
+#include "common/bytecode.hpp"
+#include "common/code_registry.hpp"
 #include <numkit/engine/types.hpp>
 #include <numkit/sys/plugin.hpp>
 

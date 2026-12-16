@@ -2,7 +2,6 @@
 #pragma once
 
 #include <keel/array.h>
-#include <keel/atomic.h>
 #include <keel/core.h>
 #include <keel/function.h>
 #include <keel/hash_map.h>
@@ -11,8 +10,6 @@
 #include <keel/small_array.h>
 #include <keel/smart_ptr.h>
 #include <keel/string.h>
-#include <numkit/engine/ast.hpp>
-#include <numkit/engine/debug_session.hpp>
 #include <numkit/engine/fusion_rule.hpp>
 #include <numkit/engine/types.hpp>
 #include <numkit/sys/env.hpp>
@@ -24,16 +21,12 @@
 #include <numkit/value/text_format.hpp>
 #include <numkit/value/value.hpp>
 
-namespace keel { class QuotaAllocator; }
-
 namespace numkit {
 
 class Environment;
 class EngineAttachment;
 class PluginLoader;
-struct BytecodeChunk;
 struct EngineImpl;
-struct SessionState;
 
 enum class NamespaceMode { Standard, Isolated };
 
@@ -69,24 +62,17 @@ public:
 
     void registerDynamicFunction(keel::StringRef name, ExternalFunc func);
     void registerDynamicFunction(keel::StringRef ns, keel::StringRef name, ExternalFunc func);
-    bool registerDynamicFunctionIfAbsent(keel::StringRef name, ExternalFunc func);
-    bool registerDynamicFunctionIfAbsent(keel::StringRef ns, keel::StringRef name, ExternalFunc func);
 
     void registerClass(BuiltinClass cls) override;
-    bool registerClassIfAbsent(BuiltinClass cls);
     const BuiltinClass *findClass(keel::StringRef name) const override;
 
     void registerBuiltinMSource(keel::StringRef src) override;
     void registerBuiltinClassSource(keel::StringRef src) override;
-    void registerEventAndLegacyBuiltins();
 
     void deleteHandleObject(const Value &obj);
     Value isValidHandleObject(const Value &obj) const;
     keel::usize collectHandleCycles();
-    bool hasPendingFinalizers() const noexcept;
-    void drainUnreferencedFinalizers();
 
-    keel::String formatObjectDisplay(keel::StringRef name, const Value &obj) const;
     Value applyBinaryOp(keel::StringRef op, const Value &lhs, const Value &rhs);
     Value applyUnaryOp(keel::StringRef op, const Value &operand);
     bool tryObjectSubsref(Value &self, keel::ArrayRef<Value> args, keel::usize nargout, Value &out, Environment *env);
@@ -96,15 +82,10 @@ public:
     void setNamespaceMode(NamespaceMode mode) noexcept;
     NamespaceMode namespaceMode() const noexcept;
     void markPluginNamespace(keel::StringRef topNs, bool isolated = false);
-    bool isPluginNamespace(keel::StringRef topNs) const;
     bool isIsolatedPluginNamespace(keel::StringRef topNs) const;
-    keel::String formatUndefinedFunctionError(keel::StringRef funcName, keel::StringRef baseMsg) const;
-    const keel::Array<keel::String> &namespaces() const;
     const keel::HashMap<keel::String, keel::SmallArray<keel::String, 2>> &shortNameIndex() const;
 
     const ExternalFunc *findExternal(keel::StringRef name, const Environment *env = nullptr) const override;
-    keel::String bareNameSource(keel::StringRef name) const;
-    bool isKnownLeafName(keel::StringRef name) const;
 
     void setVariable(keel::StringRef name, Value val);
     Value *getVariable(keel::StringRef name);
@@ -134,25 +115,18 @@ public:
     const keel::Array<FusionRule> &fusionRules() const;
     void setFusion(bool on);
     bool fusionEnabled() const;
-    void noteFusionHit();
     keel::usize fusionHits() const;
     void resetFusionHits();
 
-    using TreeFusionMatch = numkit::TreeFusionMatch;
+    using TreeFusionMatch   = numkit::TreeFusionMatch;
     using TreeFusionMatchFn = numkit::TreeFusionMatchFn;
     using TreeFusionExecFn  = numkit::TreeFusionExecFn;
     void setTreeFusion(TreeFusionMatchFn matchFn, TreeFusionExecFn execFn);
-    keel::Optional<TreeFusionMatch> tryMatchTreeFusion(const ASTNode *node) const;
-    bool execTreeFusion(keel::usize planId, const Value *operands, keel::usize nOperands,
-                        Value &out, keel::Allocator *mr) const;
 
     using TieredJitHook = keel::Function<bool(Engine &engine, keel::StringRef funcName, keel::StringRef sourceText, keel::ArrayRef<Value> args, keel::usize nargout, keel::MutArrayRef<Value> outs)>;
     using TieredJitFastHook = keel::Function<bool(Engine &engine, keel::StringRef funcName, keel::StringRef sourceText, keel::u64 sourceFp, keel::ArrayRef<Value> args, keel::usize nargout, keel::MutArrayRef<Value> outs)>;
     void setTieredJitHook(TieredJitHook hook);
     void setTieredJitFastHook(TieredJitFastHook hook);
-    const TieredJitHook &tieredJitHook() const noexcept;
-    const TieredJitFastHook &tieredJitFastHook() const noexcept;
-    bool hasTieredJitHook() const noexcept;
 
     DisplayFormat displayFormat() const noexcept;
     void setDisplayFormat(DisplayFormat fmt) noexcept;
@@ -190,17 +164,11 @@ public:
     const PluginLoader &pluginLoader() const;
 
     Environment &workspaceEnv();
-    Environment &constantsEnv();
-    Environment &globalsEnv();
 
     bool hasFunction(keel::StringRef name) const;
-    bool hasUserFunction(keel::StringRef name) const;
-    bool hasExternalFunction(keel::StringRef name) const;
-    bool hasCallableName(keel::StringRef name) const;
 
     Value callFunctionHandle(const Value &handle, keel::ArrayRef<Value> args, Environment *env = nullptr) override;
     keel::Array<Value> callFunctionHandleMulti(const Value &handle, keel::ArrayRef<Value> args, keel::usize nout, Environment *env = nullptr) override;
-    bool isUserCodeHandle(const Value &handle) const;
 
     void addPath(keel::StringRef dir);
     void rmPath(keel::StringRef dir);
@@ -210,7 +178,6 @@ public:
 
     void reinstallConstants();
     void registerConstant(keel::StringRef name, Value val);
-    bool isReservedName(keel::StringRef name) const;
 
     Environment *callerEnv(keel::usize depth = 0u) const noexcept override;
     keel::i32 callerDepth() const;
@@ -218,7 +185,6 @@ public:
     void assignToCaller(keel::i32 n, keel::StringRef name, Value val) override;
     void assignInBase(keel::StringRef name, Value val);
     keel::String inputName(keel::i32 k);
-    keel::String currentBuiltinArgName(keel::usize k) const;
     keel::i64 currentFunctionNargin() const;
     keel::i64 currentFunctionNargout() const;
     keel::i64 queryFunctionArity(const Value &target, bool isNargout);
@@ -241,7 +207,6 @@ public:
     const Value *getEnvVar(Environment *env, keel::StringRef name) const override;
     void setEnvVar(Environment *env, keel::StringRef name, Value val) override;
     void registerHelpTopic(keel::StringRef category, keel::StringRef title, bool isToolbox, keel::ArrayRef<HelpItem> items) override;
-    const SessionState *sessionState() const noexcept;
 
     void registerVirtualFS(keel::UniquePtr<VirtualFS> fs);
     VirtualFS *findVirtualFS(keel::StringRef name) const;
@@ -252,8 +217,6 @@ public:
     const keel::String *currentScriptOrigin() const;
     const keel::String *currentScriptDir() const;
     const keel::String *currentScriptFile() const;
-    keel::usize scriptOriginDepth() const;
-    void truncateScriptOrigins(keel::usize depth);
 
     const keel::String &cwd() const;
     void setCwd(keel::StringRef p);
@@ -266,9 +229,6 @@ public:
     EngineAttachment *findAttachment(keel::StringRef key) noexcept;
     const EngineAttachment *findAttachment(keel::StringRef key) const noexcept;
     EngineAttachment &setAttachment(keel::StringRef key, keel::UniquePtr<EngineAttachment> att);
-    void notifyAttachmentsClearAll();
-    bool queryAttachmentHasProperty(const Value &obj, keel::StringRef propName, bool &handledOut) const;
-    bool notifyAttachmentsDeleteObject(const Value &obj);
 
     sys::RngContext &rng() noexcept override;
     const sys::RngContext &rng() const noexcept;

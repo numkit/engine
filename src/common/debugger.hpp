@@ -1,4 +1,4 @@
-// src/debug/debugger.hpp
+// src/common/debugger.hpp
 //
 // Debugger infrastructure for the interpreter.
 //

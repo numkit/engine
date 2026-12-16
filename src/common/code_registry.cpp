@@ -1,5 +1,5 @@
-// src/engine/code_registry.cpp
-#include "engine/code_registry.hpp"
+// src/common/code_registry.cpp
+#include "common/code_registry.hpp"
 #include <keel/format.h>
 
 namespace numkit {

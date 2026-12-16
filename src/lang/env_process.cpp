@@ -14,7 +14,12 @@
 #include <keel/string.h>
 #include <keel/utf8.h>
 
-#include "engine/environment.hpp"
+#include "common/environment.hpp"
+#include "engine/class_system.hpp"
+#include "engine/engine_impl.hpp"
+#include "engine/func_registry.hpp"
+#include "engine/mfile_resolver.hpp"
+#include "engine/session_context.hpp"
 #include "lang/lang.hpp"
 #include "lang/lang_internal.hpp"
 #include <numkit/engine/engine.hpp>
@@ -378,14 +383,14 @@ void builtin_which(keel::ArrayRef<Value> args, keel::usize nargout, keel::MutArr
         || (env->isGlobal(baseName) && env->globalsEnv()
             && env->globalsEnv()->get(baseName)))
         res.assign("variable");
-    else if (coreEngine(ctx).hasUserFunction(baseName))
+    else if (engineImpl(coreEngine(ctx)).funcs->hasUserFunction(baseName))
         res = keel::format("{} is a user-defined function.", baseName);
-    else if (coreEngine(ctx).hasExternalFunction(baseName))
+    else if (engineImpl(coreEngine(ctx)).funcs->hasExternalFunction(baseName))
         res = keel::format("built-in ({})", baseName);
     else {
         auto *ext = ctx.engine->findExternal(baseName, env);
         if (ext) {
-            auto qualified = coreEngine(ctx).bareNameSource(baseName);
+            auto qualified = engineImpl(coreEngine(ctx)).mfiles->bareNameSource(baseName);
             if (qualified.empty())
                 res = keel::format("built-in ({})", baseName);
             else
@@ -500,7 +505,7 @@ void builtin_delete(keel::ArrayRef<Value> args, keel::usize, keel::MutArrayRef<V
 {
     for (const auto &a : args) {
         if (a.isObject() && objects::count(a) > 0) {
-            if (coreEngine(ctx).notifyAttachmentsDeleteObject(a))
+            if (engineImpl(coreEngine(ctx)).session->notifyAttachmentsDeleteObject(a))
                 continue;
             if (objects::isHandle(a)) {
                 coreEngine(ctx).deleteHandleObject(a);
@@ -528,7 +533,7 @@ void builtin_formatteddisplaytext(keel::ArrayRef<Value> args, keel::usize,
     argcheck::checkNargin(args.size(), 1u, 1u, "formatteddisplaytext");
     const DisplayFormat fmt = coreEngine(ctx).displayFormat();
     if (args[0].isObject()) {
-        outs[0] = Value::fromString(coreEngine(ctx).formatObjectDisplay("", args[0]),
+        outs[0] = Value::fromString(engineImpl(coreEngine(ctx)).classes->formatObjectDisplay("", args[0]),
                                     ctx.engine->allocator());
         return;
     }

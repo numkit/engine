@@ -8,7 +8,7 @@
 #include <keel/hash_map.h>
 #include <keel/optional.h>
 #include <keel/string.h>
-#include "compiler/bytecode.hpp"
+#include "common/bytecode.hpp"
 #include "vm/kernels.hpp"
 #include "vm/vm_host.hpp"
 #include <numkit/value/value.hpp>

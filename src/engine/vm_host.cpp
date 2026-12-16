@@ -1,6 +1,6 @@
 // src/engine/vm_host.cpp
 #include "vm/vm_host.hpp"
-#include "debug/debugger.hpp"
+#include "common/debugger.hpp"
 #include "engine/class_system.hpp"
 #include "engine/engine_impl.hpp"
 #include "engine/eval_driver.hpp"

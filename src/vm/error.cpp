@@ -8,8 +8,8 @@
 #include <keel/core.h>
 #include <keel/format.h>
 #include <keel/string.h>
-#include "compiler/bytecode.hpp"
-#include "debug/debugger.hpp"
+#include "common/bytecode.hpp"
+#include "common/debugger.hpp"
 #include <numkit/value/error.hpp>
 #include <numkit/value/object.hpp>
 #include <numkit/value/struct_ops.hpp>

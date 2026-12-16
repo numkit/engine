@@ -1,7 +1,7 @@
 // src/environment.cpp
 #include <keel/core.h>
 #include <keel/array.h>
-#include "engine/environment.hpp"
+#include "common/environment.hpp"
 #include "common/upvalue.hpp"
 #include "common/user_function.hpp"
 #include <numkit/engine/types.hpp>

@@ -16,7 +16,7 @@
 #include "common/user_function.hpp"
 #include "compiler/compiler.hpp"
 #include "engine/class_system.hpp"
-#include "engine/code_registry.hpp"
+#include "common/code_registry.hpp"
 #include "engine/engine_impl.hpp"
 #include "engine/func_registry.hpp"
 #include "engine/mfile_resolver.hpp"

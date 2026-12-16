@@ -8,7 +8,7 @@
 #include "vm/env_bridge.hpp"
 #include "vm/exec_ops.hpp"
 #include "vm/kernels.hpp"
-#include "engine/runtime_utils.hpp"
+#include "common/runtime_utils.hpp"
 #include <numkit/value/cell_ops.hpp>
 #include <numkit/value/error.hpp>
 #include <numkit/value/fn_handle.hpp>

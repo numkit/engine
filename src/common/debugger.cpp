@@ -2,9 +2,9 @@
 #include <keel/core.h>
 #include <keel/algo.h>
 #include <keel/array.h>
-#include "debug/debugger.hpp"
-#include "compiler/bytecode.hpp"
-#include "engine/environment.hpp"
+#include "common/debugger.hpp"
+#include "common/bytecode.hpp"
+#include "common/environment.hpp"
 
 
 namespace numkit {

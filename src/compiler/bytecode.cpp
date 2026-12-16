@@ -1,5 +1,5 @@
 // src/compiler/bytecode.cpp
-#include "compiler/bytecode.hpp"
+#include "common/bytecode.hpp"
 
 namespace numkit {
 

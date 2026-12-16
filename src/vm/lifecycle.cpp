@@ -13,7 +13,7 @@
 #include "vm/vm_impl.hpp"
 #include "vm/env_bridge.hpp"
 #include "vm/internal.hpp"
-#include "debug/debugger.hpp"
+#include "common/debugger.hpp"
 #include <numkit/value/error.hpp>
 #include <numkit/value/index.hpp>
 

@@ -11,10 +11,10 @@
 #include <keel/hash_map.h>
 #include <keel/smart_ptr.h>
 #include <keel/string.h>
-#include "compiler/bytecode.hpp"
-#include "debug/debugger.hpp"
-#include "engine/callback_builtin.hpp"
-#include "engine/environment.hpp"
+#include "common/bytecode.hpp"
+#include "common/debugger.hpp"
+#include "common/callback_builtin.hpp"
+#include "common/environment.hpp"
 #include "vm/call_cache.hpp"
 #include "vm/internal.hpp"
 #include "vm/vm_host.hpp"

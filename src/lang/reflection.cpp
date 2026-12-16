@@ -21,6 +21,7 @@
 #include <numkit/value/struct_ops.hpp>
 #include "engine/engine_impl.hpp"
 #include "engine/mfile_resolver.hpp"
+#include "engine/session_context.hpp"
 #include "lang/lang_internal.hpp"
 
 namespace numkit::lang {
@@ -262,7 +263,7 @@ void rt_isprop(keel::ArrayRef<Value> args, keel::usize, keel::MutArrayRef<Value>
     auto has = [&](keel::StringRef n) {
         if (args[0].isObject()) {
             bool attHandled = false;
-            bool attRes = coreEngine(ctx).queryAttachmentHasProperty(args[0], n, attHandled);
+            bool attRes = engineImpl(coreEngine(ctx)).session->queryAttachmentHasProperty(args[0], n, attHandled);
             if (attHandled) return attRes;
         }
         if (!cls) return false;

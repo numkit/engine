@@ -21,13 +21,14 @@
 #include <numkit/value/error.hpp>
 
 #include "common/glob.hpp"
-#include "engine/callback_builtin.hpp"
+#include "common/callback_builtin.hpp"
 #include "engine/class_system.hpp"
 #include "engine/engine_impl.hpp"
-#include "engine/environment.hpp"
+#include "common/environment.hpp"
 #include "engine/eval_driver.hpp"
 #include "engine/func_registry.hpp"
 #include "engine/mfile_resolver.hpp"
+#include "engine/session_context.hpp"
 #include "engine/session_context.hpp"
 #include <numkit/engine/engine.hpp>
 #include <numkit/engine/plugin_loader.hpp>
@@ -149,7 +150,7 @@ void rt_clear(keel::ArrayRef<Value> args, keel::usize nargout,
             eimpl.funcs->clearUserFunctions();
             eimpl.classes->clearClassDefs();
             eimpl.reinstallBuiltinSources();
-            coreEngine(ctx).notifyAttachmentsClearAll();
+            engineImpl(coreEngine(ctx)).session->notifyAttachmentsClearAll();
             coreEngine(ctx).reinstallConstants();
             eimpl.session->markClearAll();
         }
@@ -406,7 +407,7 @@ void rt_exist(keel::ArrayRef<Value> args, keel::usize,
     } else if (typeFilter == "var") {
         if (isVar) code = 1;
     } else if (typeFilter == "builtin") {
-        if (coreEngine(ctx).hasExternalFunction(varName)) code = 5;
+        if (engineImpl(coreEngine(ctx)).funcs->hasExternalFunction(varName)) code = 5;
     } else if (typeFilter == "file") {
         if (isToolboxFunc)           code = 2;
         else if (vfsExists(varName)) code = 2;

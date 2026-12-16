@@ -6,7 +6,7 @@
 #include <keel/core.h>
 #include <keel/exception.h>
 #include <keel/string.h>
-#include "compiler/bytecode.hpp"
+#include "common/bytecode.hpp"
 #include <numkit/value/error.hpp>
 #include <numkit/value/value.hpp>
 

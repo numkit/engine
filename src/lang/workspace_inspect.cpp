@@ -13,7 +13,7 @@
 #include <keel/string.h>
 
 #include "engine/engine_impl.hpp"
-#include "engine/environment.hpp"
+#include "common/environment.hpp"
 #include "engine/eval_driver.hpp"
 #include "lang/lang_internal.hpp"
 #include <numkit/engine/engine.hpp>

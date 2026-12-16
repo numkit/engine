@@ -20,7 +20,7 @@
 #include "engine/engine_impl.hpp"
 #include "engine/eval_driver.hpp"
 #include "engine/func_registry.hpp"
-#include "engine/runtime_utils.hpp"
+#include "common/runtime_utils.hpp"
 
 namespace numkit {
 

@@ -11,6 +11,7 @@
 #include <keel/ref.h>
 #include <keel/smart_ptr.h>
 #include <keel/string.h>
+#include <numkit/engine/debug_session.hpp>
 #include <numkit/engine/engine.hpp>
 
 namespace numkit {

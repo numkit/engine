@@ -2,7 +2,9 @@
 #include <keel/core.h>
 #include <keel/array.h>
 #include "debug/debug_workspace.hpp"
-#include "compiler/bytecode.hpp"
+#include "common/bytecode.hpp"
+#include "engine/engine_impl.hpp"
+#include "engine/session_context.hpp"
 #include <numkit/engine/engine.hpp>
 #include <numkit/engine/types.hpp>
 #include "vm/vm.hpp"
@@ -17,7 +19,7 @@ namespace numkit {
 // them — matching `whos` in debug console.
 bool DebugWorkspace::isHiddenName(keel::StringRef name) const
 {
-    if (engine_ && engine_->isReservedName(name))
+    if (engine_ && engineImpl(*engine_).session->isReservedName(name))
         return true;
     return isBuiltinName(name);
 }

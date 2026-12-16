@@ -7,7 +7,7 @@
 #include <keel/core.h>
 #include <keel/math.h>
 #include <keel/small_array.h>
-#include "compiler/bytecode.hpp"
+#include "common/bytecode.hpp"
 #include "vm/internal.hpp"
 #include <numkit/value/value.hpp>
 #include <numkit/value/vm_fast.hpp>

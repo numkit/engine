@@ -13,9 +13,9 @@
 #include <numkit/engine/engine.hpp>
 #include <numkit/engine/plugin_loader.hpp>
 #include "common/user_function.hpp"
-#include "engine/code_registry.hpp"
+#include "common/code_registry.hpp"
 #include "engine/engine_impl.hpp"
-#include "engine/environment.hpp"
+#include "common/environment.hpp"
 #include "engine/func_registry.hpp"
 #include "engine/mfile_resolver.hpp"
 #include "engine/session_context.hpp"

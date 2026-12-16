@@ -19,13 +19,13 @@
 #include <numkit/value/cell_ops.hpp>
 #include <numkit/value/struct_ops.hpp>
 #include "compiler/compiler.hpp"
-#include "debug/debugger.hpp"
+#include "common/debugger.hpp"
 #include "engine/class_system.hpp"
 #include "engine/engine_impl.hpp"
-#include "engine/environment.hpp"
+#include "common/environment.hpp"
 #include "engine/eval_driver.hpp"
 #include "engine/mfile_resolver.hpp"
-#include "engine/runtime_utils.hpp"
+#include "common/runtime_utils.hpp"
 #include "engine/script_batcher.hpp"
 #include "engine/session_context.hpp"
 #include <numkit/engine/lexer.hpp>

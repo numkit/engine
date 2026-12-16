@@ -2,8 +2,8 @@
 // Private VM runtime state and frame-lifecycle contract (behind opaque VM::impl_).
 #pragma once
 
-#include "debug/debugger.hpp"
-#include "engine/environment.hpp"
+#include "common/debugger.hpp"
+#include "common/environment.hpp"
 #include "vm/call_cache.hpp"
 #include "vm/debug_state.hpp"
 #include "vm/fiber.hpp"

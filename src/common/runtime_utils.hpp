@@ -1,4 +1,4 @@
-// src/engine/runtime_utils.hpp
+// src/common/runtime_utils.hpp
 //
 // Pure L0-backed helper utilities shared by Engine and VM without exposing
 // Engine's private state.

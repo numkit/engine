@@ -3,7 +3,7 @@
 #pragma once
 
 #include <keel/core.h>
-#include "compiler/bytecode.hpp"
+#include "common/bytecode.hpp"
 #include "vm/vm_host.hpp"
 #include <numkit/value/value.hpp>
 

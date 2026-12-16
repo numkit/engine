@@ -9,7 +9,9 @@
 #include <numkit/engine/ast.hpp>
 #include <numkit/engine/engine.hpp>
 #include "engine/engine_impl.hpp"
-#include "engine/environment.hpp"
+#include "engine/mfile_resolver.hpp"
+#include "engine/session_context.hpp"
+#include "common/environment.hpp"
 #include "engine/eval_driver.hpp"
 
 namespace numkit {
@@ -139,8 +141,10 @@ bool scanBatchPurity(const ASTNode *node,
             return true;
         if (isWorkspaceMutatingBuiltin(nm))
             return false;
-        if (!knownVars.contains(nm) && !eng.isReservedName(nm)) {
-            if (!eng.isKnownLeafName(nm))
+        const auto &sess = *engineImpl(eng).session;
+        const auto &mfiles = *engineImpl(eng).mfiles;
+        if (!knownVars.contains(nm) && !sess.isReservedName(nm)) {
+            if (!mfiles.isKnownLeafName(nm))
                 return false;
             callableReadsOut.push_back(nm);
         }
@@ -153,8 +157,10 @@ bool scanBatchPurity(const ASTNode *node,
             const keel::StringRef nm = node->children[0]->strValue.as_ref();
             if (isWorkspaceMutatingBuiltin(nm))
                 return false;
-            if (!knownVars.contains(nm) && !eng.isReservedName(nm)) {
-                if (!eng.isKnownLeafName(nm))
+            const auto &sess = *engineImpl(eng).session;
+            const auto &mfiles = *engineImpl(eng).mfiles;
+            if (!knownVars.contains(nm) && !sess.isReservedName(nm)) {
+                if (!mfiles.isKnownLeafName(nm))
                     return false;
                 callableReadsOut.push_back(nm);
             }

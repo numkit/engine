@@ -1,4 +1,4 @@
-// src/engine/code_registry.hpp
+// src/common/code_registry.hpp
 //
 // Runtime bytecode chunk store shared between Compiler (producer) and VM (consumer).
 // Owns workspace-scope and script-local compiled BytecodeChunks plus call-cache epoch.
@@ -9,7 +9,7 @@
 #include <keel/hash_map.h>
 #include <keel/smart_ptr.h>
 #include <keel/string.h>
-#include "compiler/bytecode.hpp"
+#include "common/bytecode.hpp"
 
 namespace numkit {
 

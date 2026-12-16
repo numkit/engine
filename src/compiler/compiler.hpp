@@ -9,7 +9,7 @@
 #include <keel/smart_ptr.h>
 #include <keel/string.h>
 #include <numkit/engine/ast.hpp>
-#include "compiler/bytecode.hpp"
+#include "common/bytecode.hpp"
 #include "compiler/compile_host.hpp"
 
 namespace numkit {

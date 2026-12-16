@@ -16,7 +16,7 @@
 #include "engine/class_system.hpp"
 #include "engine/engine_impl.hpp"
 #include "engine/func_registry.hpp"
-#include "engine/runtime_utils.hpp"
+#include "common/runtime_utils.hpp"
 #include "vm/vm.hpp"
 
 namespace numkit {

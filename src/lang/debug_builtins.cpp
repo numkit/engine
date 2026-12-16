@@ -8,7 +8,7 @@
 #include <keel/number.h>
 #include <keel/string.h>
 
-#include "debug/debugger.hpp"
+#include "common/debugger.hpp"
 #include "engine/engine_impl.hpp"
 #include "engine/session_context.hpp"
 #include "lang/lang_internal.hpp"

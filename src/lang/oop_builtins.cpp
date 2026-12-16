@@ -9,6 +9,7 @@
 #include <numkit/value/error.hpp>
 #include "engine/class_system.hpp"
 #include "engine/engine_impl.hpp"
+#include "engine/session_context.hpp"
 #include "lang/lang_internal.hpp"
 
 namespace numkit::lang {
@@ -95,7 +96,7 @@ void registerOopBuiltins(Engine &engine)
     engine.registerFunction("subsasgn", &builtinSubsasgn);
     engine.registerFunction("numArgumentsFromSubscript", &builtinNumArgsFromSubscript);
     engine.registerFunction("builtin", &builtinDispatch);
-    engine.registerEventAndLegacyBuiltins();
+    engineImpl(engine).session->registerEventAndLegacyBuiltins();
 }
 
 } // namespace numkit::lang

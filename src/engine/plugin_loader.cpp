@@ -16,6 +16,9 @@
 #include <numkit/engine/plugin_loader.hpp>
 #include <numkit/value/error.hpp>
 #include <numkit/engine/engine.hpp>
+#include "engine/class_system.hpp"
+#include "engine/engine_impl.hpp"
+#include "engine/func_registry.hpp"
 
 
 namespace numkit {
@@ -126,17 +129,17 @@ public:
             }
             if (!sub.empty() && sub != prefixNs_.as_ref()) {
                 auto sharedFn = keel::make_arc<ExternalFunc>(keel::move(func));
-                engine_.registerDynamicFunctionIfAbsent(prefixNs_, name, makeSharedWrapper(sharedFn));
+                engineImpl(engine_).funcs->registerDynamicFunctionIfAbsent(prefixNs_, name, makeSharedWrapper(sharedFn));
                 keel::String fullSub = keel::format("{}.{}", prefixNs_, sub);
-                engine_.registerDynamicFunctionIfAbsent(fullSub, name, makeSharedWrapper(sharedFn));
+                engineImpl(engine_).funcs->registerDynamicFunctionIfAbsent(fullSub, name, makeSharedWrapper(sharedFn));
             } else {
-                engine_.registerDynamicFunctionIfAbsent(prefixNs_, name, keel::move(func));
+                engineImpl(engine_).funcs->registerDynamicFunctionIfAbsent(prefixNs_, name, keel::move(func));
             }
         } else if (ns.empty()) {
             if (!defaultNs_.empty()) {
-                engine_.registerDynamicFunctionIfAbsent(defaultNs_, name, keel::move(func));
+                engineImpl(engine_).funcs->registerDynamicFunctionIfAbsent(defaultNs_, name, keel::move(func));
             } else {
-                engine_.registerDynamicFunctionIfAbsent(name, keel::move(func));
+                engineImpl(engine_).funcs->registerDynamicFunctionIfAbsent(name, keel::move(func));
             }
         } else {
             keel::usize dot = ns.find('.');
@@ -144,10 +147,10 @@ public:
             engine_.markPluginNamespace(topNs, /*isolated=*/false);
             if (dot != keel::kInvalidIndex) {
                 auto sharedFn = keel::make_arc<ExternalFunc>(keel::move(func));
-                engine_.registerDynamicFunctionIfAbsent(ns, name, makeSharedWrapper(sharedFn));
-                engine_.registerDynamicFunctionIfAbsent(topNs, name, makeSharedWrapper(sharedFn));
+                engineImpl(engine_).funcs->registerDynamicFunctionIfAbsent(ns, name, makeSharedWrapper(sharedFn));
+                engineImpl(engine_).funcs->registerDynamicFunctionIfAbsent(topNs, name, makeSharedWrapper(sharedFn));
             } else {
-                engine_.registerDynamicFunctionIfAbsent(ns, name, keel::move(func));
+                engineImpl(engine_).funcs->registerDynamicFunctionIfAbsent(ns, name, keel::move(func));
             }
         }
     }
@@ -230,7 +233,7 @@ public:
     }
 
     void registerClass(BuiltinClass cls) override {
-        engine_.registerClassIfAbsent(keel::move(cls));
+        engineImpl(engine_).classes->registerClassIfAbsent(keel::move(cls));
     }
 
     const BuiltinClass *findClass(keel::StringRef name) const override {
