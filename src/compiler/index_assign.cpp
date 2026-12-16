@@ -1,4 +1,4 @@
-// src/compiler/compiler_index_assign.cpp
+// src/compiler/index_assign.cpp
 // Indexed, struct-field, cell, and general lvalue store compilation.
 #include <keel/core.h>
 #include <keel/algo.h>
@@ -6,20 +6,20 @@
 #include <keel/math.h>
 #include <keel/utf8.h>
 #include <keel/array.h>
-#include "compiler/compiler.hpp"
-#include "compiler/compiler_internal.hpp"
+#include "compiler/chunk_compiler.hpp"
+#include "compiler/internal.hpp"
 #include "common/stack_guard.hpp"
 #include <numkit/value/error.hpp>
 
 namespace numkit {
 
-keel::u16 Compiler::compileIndexAssign(const ASTNode *node)
+keel::u16 ChunkCompiler::compileIndexAssign(const ASTNode *node)
 {
     return compileIndexStore(node->children[0].get(), node->children[1].get(),
                              -1, node->suppressOutput);
 }
 
-keel::u16 Compiler::compileIndexStore(const ASTNode *lhs, const ASTNode *rhs,
+keel::u16 ChunkCompiler::compileIndexStore(const ASTNode *lhs, const ASTNode *rhs,
                                     keel::i32 inValReg, bool suppress)
 {
     // lhs = CALL or INDEX node; rhs = RHS expr (used only when valReg < 0)
@@ -244,13 +244,13 @@ keel::u16 Compiler::compileIndexStore(const ASTNode *lhs, const ASTNode *rhs,
     return arr;
 }
 
-keel::u16 Compiler::compileFieldAssign(const ASTNode *node)
+keel::u16 ChunkCompiler::compileFieldAssign(const ASTNode *node)
 {
     return compileFieldStore(node->children[0].get(), node->children[1].get(),
                              -1, node->suppressOutput);
 }
 
-keel::u16 Compiler::compileFieldStore(const ASTNode *lhs, const ASTNode *rhs,
+keel::u16 ChunkCompiler::compileFieldStore(const ASTNode *lhs, const ASTNode *rhs,
                                     keel::i32 inValReg, bool suppress)
 {
     // lhs = FIELD_ACCESS node; rhs = RHS expr (used only when valReg < 0)

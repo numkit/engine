@@ -1,10 +1,10 @@
-// src/compiler/compiler_arguments.cpp
+// src/compiler/arguments.cpp
 // Compiler support for function `arguments ... end` validation blocks.
 #include <keel/core.h>
 #include <keel/format.h>
 #include <keel/array.h>
-#include "compiler/compiler.hpp"
-#include "compiler/compiler_internal.hpp"
+#include "compiler/chunk_compiler.hpp"
+#include "compiler/internal.hpp"
 #include <numkit/value/fn_handle.hpp>
 
 namespace numkit {
@@ -26,7 +26,7 @@ bool isDottedName(keel::StringRef name)
 
 } // namespace
 
-void Compiler::setupFunctionArguments(const ASTNode *bodyRoot)
+void ChunkCompiler::setupFunctionArguments(const ASTNode *bodyRoot)
 {
     if (!bodyRoot || bodyRoot->type != NodeType::BLOCK)
         return;
@@ -68,7 +68,7 @@ void Compiler::setupFunctionArguments(const ASTNode *bodyRoot)
     }
 }
 
-void Compiler::compileArgumentsPrologue(const ASTNode *bodyRoot)
+void ChunkCompiler::compileArgumentsPrologue(const ASTNode *bodyRoot)
 {
     if (!bodyRoot || bodyRoot->type != NodeType::BLOCK)
         return;

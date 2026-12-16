@@ -1,125 +1,78 @@
-// src/core/compiler.cpp
+// src/compiler/compiler.cpp
+// Top-level Compiler facade entry points and ChunkCompiler script entry +
+// identifier/global pre-allocation.
 #include <keel/core.h>
 #include <keel/math.h>
 #include <keel/format.h>
 #include <keel/utf8.h>
 #include <keel/array.h>
 #include "compiler/compiler.hpp"
+#include "compiler/chunk_compiler.hpp"
+#include "compiler/internal.hpp"
 #include "common/stack_guard.hpp"
 #include "common/user_function.hpp"
 #include <numkit/value/error.hpp>
-#include "compiler/compiler_internal.hpp"
-
 
 namespace numkit {
 
-Compiler::Compiler(CompileHost &host)
-    : host_(host)
-{}
-
-BytecodeChunk Compiler::compile(const ASTNode *ast, keel::Arc<const keel::String> sourceCode,
-                                const CompileContext &ctx)
+BytecodeChunk Compiler::compile(const ASTNode *ast,
+                                keel::Arc<const keel::String> sourceCode,
+                                const CompileContext &ctx) const
 {
-    struct CtxGuard
-    {
-        const CompileContext *&slot;
-        const CompileContext *prev;
-        CtxGuard(const CompileContext *&s, const CompileContext *cur) noexcept
-            : slot(s), prev(s) { slot = cur; }
-        ~CtxGuard() noexcept { slot = prev; }
-    } ctxGuard(activeCtx_, &ctx);
+    CompileOrigin origin;
+    ChunkCompiler cc(host_, origin, &ctx, nullptr);
+    return cc.compileScript(ast, keel::move(sourceCode));
+}
 
+BytecodeChunk Compiler::compileFunction(const ASTNode *funcDef,
+                                        keel::Arc<const keel::String> sourceCode,
+                                        const CompileOrigin &origin) const
+{
+    ChunkCompiler cc(host_, origin, nullptr, nullptr);
+    return cc.compileFunction(funcDef, keel::move(sourceCode));
+}
+
+BytecodeChunk ChunkCompiler::compileScript(const ASTNode *ast,
+                                           keel::Arc<const keel::String> sourceCode)
+{
     chunk_ = BytecodeChunk{};
     chunk_.name.assign("<script>");
     chunk_.sourceCode = keel::move(sourceCode);
-    varRegisters_.clear();
-    loopStack_.clear();
-    constRegCache_.clear();
-    pinnedConstRegs_.clear();
-    scalarRegs_.reset();
-    definedRegs_.reset();
-    mayClear_ = false;
-    mayInjectVars_ = false;
-    upvalueRegs_.clear();
-    allScopeUpvalueBoxRegs_.clear();
-    nestedFuncInfo_.clear();
-    nextReg_ = 0;
-    peakReg_ = 0;
-    maxVarReg_ = 0;
-    currentLoc_ = {};
     isTopLevel_ = true;
     inFunctionBody_ = false;
-    inFusionFallback_ = false;
-    fusedOperandRegs_.clear();
-    nargoutContext_ = 1;
-    activeTryDepth_ = 0;
-    indexContextArr_ = kInvalidReg;
-    indexContextDim_ = 0;
-    indexContextNdims_ = 1;
+    chunk_.fileSubfuncs = origin_.fileSubfuncs;
 
-    // Inherit prior-chunk `global X` declarations so split-mode execution
-    // keeps routing writes through globalsEnv_. The base workspace's global
-    // membership (workspaceEnv_->globals_) is the single source of truth,
-    // populated as each top-level `global X` runs on either engine.
     host_.copyWorkspaceGlobalNames(chunk_.globalNames);
-
-    // Pre-import: scan AST for identifiers that exist in workspaceEnv,
-    // allocate registers and emit LOAD_CONST before main code.
-    // This prevents imports inside loops from resetting each iteration.
     preImportGlobals(ast);
 
     keel::u16 lastReg = compileNode(ast);
     emitA(OpCode::RET, lastReg);
 
     peepholeOptimize();
-
-    // Use the peak nextReg_ over the chunk — nextReg_ shrinks at
-    // statement boundaries (compileBlock releases temps), but the
-    // runtime needs to size R[] for the highest slot ever written.
     chunk_.numRegisters = keel::as<keel::u32>(peakReg_);
 
-    // Save variable→register mapping for environment export
     for (auto [name, reg] : varRegisters_)
         chunk_.varMap.push_back(VarRegEntry{name.clone(), reg});
 
-    isTopLevel_ = false;
     return keel::move(chunk_);
 }
 
-// ============================================================
-// Register allocation
-// ============================================================
-
-void Compiler::preImportGlobals(const ASTNode *ast)
+void ChunkCompiler::preImportGlobals(const ASTNode *ast)
 {
-    // Collect all identifiers referenced in the AST
     keel::HashSet<keel::String> identifiers;
     collectAllIdentifiers(ast, identifiers);
-    // Pre-import `ans` when already defined in the enclosing workspace/scope so
-    // a void statement (e.g. `disp(...)`, `set(...)`) that writes no value
-    // preserves the existing `ans` instead of exporting an unset slot.
     identifiers.insert(keel::String::from("ans"));
 
-    // Pre-allocate a register and emit LOAD_CONST for every identifier that
-    // resolves to a value — including built-in constants (pi, eps, …) and
-    // pseudo-vars (ans) that have been persisted or injected. Keeping the
-    // LOAD_CONST at chunk entry is load-bearing: if varRegLookup lazily
-    // emitted the LOAD_CONST inside a loop body on the first read of, say,
-    // a shadowed `i`, the backward JMP would land on that LOAD_CONST every
-    // iteration and re-initialise the variable to its import value (infinite
-    // loop).
     for (const auto &name : identifiers) {
         if (varRegisters_.contains(name))
-            continue; // already allocated
+            continue;
 
         const Value *existing = nullptr;
-        if (activeCtx_ && activeCtx_->inheritedScope) {
+        if (activeCtx_ && activeCtx_->inheritedScope)
             existing = activeCtx_->inheritedScope->lookup(name);
-        } else {
+        else
             existing = host_.lookupWorkspaceVar(name);
-        }
-        // Import any defined value (including `[]` empty matrices, which
-        // are legal values). Only unset / deleted slots get skipped.
+
         if (existing && !existing->isUnset() && !existing->isDeleted()) {
             if (nextReg_ >= keel::as<keel::i32>(kInvalidReg))
                 throw numkit::Error(
@@ -134,21 +87,11 @@ void Compiler::preImportGlobals(const ASTNode *ast)
         }
     }
 
-    // Pre-allocate slots for every variable that gets WRITTEN anywhere
-    // in the AST. Without this, a variable's slot is whatever happened
-    // to be free when its first assignment was compiled — high if the
-    // RHS used many temps. With statement-boundary temp release in
-    // compileBlock that puts variables fragmented across the slot
-    // range, wasting space below maxVarReg_ and exhausting the 256-slot
-    // chunk on workloads that don't otherwise need that many slots.
-    // Pre-allocating clusters all variables at LOW slots and leaves
-    // the high range free for transient temps. No code is emitted —
-    // values land via assignment as usual.
     preallocateAssignedVars(ast);
     preallocatePinnedConstants(ast);
 }
 
-void Compiler::preallocateAssignedVars(const ASTNode *body)
+void ChunkCompiler::preallocateAssignedVars(const ASTNode *body)
 {
     keel::Array<keel::String> assignedNames;
     collectAssignedNames(body, assignedNames);
@@ -156,7 +99,7 @@ void Compiler::preallocateAssignedVars(const ASTNode *body)
         if (varRegisters_.contains(name))
             continue;
         if (host_.isReservedName(name))
-            continue; // reserved/pseudo-vars are looked up on demand
+            continue;
         if (nextReg_ >= keel::as<keel::i32>(kInvalidReg))
             throw numkit::Error(
                 "Compiler: register limit exceeded (>65534 registers in chunk)");
@@ -215,7 +158,7 @@ void scanAstForLoopsAndClear(const ASTNode *node, bool inLoop, bool &mayClear,
 }
 } // namespace
 
-void Compiler::preallocatePinnedConstants(const ASTNode *body)
+void ChunkCompiler::preallocatePinnedConstants(const ASTNode *body)
 {
     keel::Array<keel::f64> loopNums;
     scanAstForLoopsAndClear(body, false, mayClear_, mayInjectVars_, loopNums);
@@ -235,13 +178,9 @@ void Compiler::preallocatePinnedConstants(const ASTNode *body)
     }
 }
 
-void Compiler::collectAssignedNames(const ASTNode *node, keel::Array<keel::String> &out)
+void ChunkCompiler::collectAssignedNames(const ASTNode *node, keel::Array<keel::String> &out)
 {
-    if (!node)
-        return;
-    // Don't descend into nested function definitions — they have their
-    // own scope and compile separately.
-    if (node->type == NodeType::FUNCTION_DEF)
+    if (!node || node->type == NodeType::FUNCTION_DEF)
         return;
 
     auto pushIdent = [&out](const ASTNode *target) {
@@ -251,8 +190,6 @@ void Compiler::collectAssignedNames(const ASTNode *node, keel::Array<keel::Strin
     };
 
     if (node->type == NodeType::ASSIGN && !node->children.empty()) {
-        // Simple `name = expr` (also covers a(idx)=... where LHS is
-        // INDEX/CALL → identifier is children[0]->children[0]).
         const ASTNode *lhs = node->children[0].get();
         if (lhs->type == NodeType::IDENTIFIER) {
             pushIdent(lhs);
@@ -268,12 +205,9 @@ void Compiler::collectAssignedNames(const ASTNode *node, keel::Array<keel::Strin
         for (const auto &name : node->returnNames)
             if (name != "~" && !name.empty())
                 out.push_back(name.clone());
-        // Complex targets ([s.f, a(i)] = ...) carry their lvalue here;
-        // the mutated variable is the chain root.
         for (const auto &t : node->lhsTargets) {
             const ASTNode *root = t.get();
-            while (root && root->type != NodeType::IDENTIFIER
-                   && !root->children.empty())
+            while (root && root->type != NodeType::IDENTIFIER && !root->children.empty())
                 root = root->children[0].get();
             if (root && root->type == NodeType::IDENTIFIER)
                 out.push_back(root->strValue.clone());
@@ -317,12 +251,9 @@ void Compiler::collectAssignedNames(const ASTNode *node, keel::Array<keel::Strin
         collectAssignedNames(node->elseBranch.get(), out);
 }
 
-void Compiler::collectAllIdentifiers(const ASTNode *node, keel::HashSet<keel::String> &out)
+void ChunkCompiler::collectAllIdentifiers(const ASTNode *node, keel::HashSet<keel::String> &out)
 {
-    if (!node)
-        return;
-    // Don't recurse into function definitions — they compile with separate scope
-    if (node->type == NodeType::FUNCTION_DEF)
+    if (!node || node->type == NodeType::FUNCTION_DEF)
         return;
     auto insertIdent = [&out](const keel::String &s) {
         if (!out.contains(s))
@@ -330,15 +261,11 @@ void Compiler::collectAllIdentifiers(const ASTNode *node, keel::HashSet<keel::St
     };
     if (node->type == NodeType::IDENTIFIER)
         insertIdent(node->strValue);
-    // Also collect from CALL target names
     if (node->type == NodeType::CALL && !node->children.empty()
         && node->children[0]->type == NodeType::IDENTIFIER)
         insertIdent(node->children[0]->strValue);
-    // Recurse
     for (const auto &child : node->children)
         collectAllIdentifiers(child.get(), out);
-    // MULTI_ASSIGN complex targets ([a(i), s.(e)] = ...) read variables
-    // (indices, dynamic field names) that live only under lhsTargets.
     for (const auto &t : node->lhsTargets)
         collectAllIdentifiers(t.get(), out);
     for (const auto &branch : node->branches) {
@@ -347,7 +274,6 @@ void Compiler::collectAllIdentifiers(const ASTNode *node, keel::HashSet<keel::St
     }
     if (node->elseBranch)
         collectAllIdentifiers(node->elseBranch.get(), out);
-    // Also strValue for for-loop variable, function names, etc.
     if (node->type == NodeType::FOR_STMT && !node->strValue.empty())
         insertIdent(node->strValue);
 }

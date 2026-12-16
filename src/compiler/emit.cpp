@@ -1,19 +1,19 @@
-// src/compiler/compiler_emit.cpp
+// src/compiler/emit.cpp
 // Register lookup/allocation, instruction/constant emission, and AST node dispatch.
 #include <keel/core.h>
 #include <keel/math.h>
 #include <keel/format.h>
 #include <keel/utf8.h>
-#include "compiler/compiler.hpp"
+#include "compiler/chunk_compiler.hpp"
 #include "common/stack_guard.hpp"
 #include <numkit/value/error.hpp>
 #include <numkit/value/fn_handle.hpp>
 #include <numkit/value/string_ops.hpp>
-#include "compiler/compiler_internal.hpp"
+#include "compiler/internal.hpp"
 
 namespace numkit {
 
-keel::u16 Compiler::varRegWrite(keel::StringRef name)
+keel::u16 ChunkCompiler::varRegWrite(keel::StringRef name)
 {
     markAssigned(name);
     // A write target (param / assignment) gets its value from the call or the
@@ -22,7 +22,7 @@ keel::u16 Compiler::varRegWrite(keel::StringRef name)
     return varRegLookup(name, /*preloadReserved=*/false);
 }
 
-keel::u16 Compiler::varRegLookup(keel::StringRef name, bool preloadReserved)
+keel::u16 ChunkCompiler::varRegLookup(keel::StringRef name, bool preloadReserved)
 {
     if (const keel::u16 *found = varRegisters_.get(name))
         return *found;
@@ -58,7 +58,7 @@ keel::u16 Compiler::varRegLookup(keel::StringRef name, bool preloadReserved)
     return r;
 }
 
-keel::u16 Compiler::allocPinnedReg()
+keel::u16 ChunkCompiler::allocPinnedReg()
 {
     keel::i32 allocReg = (nextReg_ > peakReg_) ? nextReg_ : peakReg_;
     if (allocReg >= keel::as<keel::i32>(kInvalidReg))
@@ -72,7 +72,7 @@ keel::u16 Compiler::allocPinnedReg()
     return r;
 }
 
-void Compiler::emitUpvalLoadRawIfShared(keel::StringRef name, keel::u16 reg)
+void ChunkCompiler::emitUpvalLoadRawIfShared(keel::StringRef name, keel::u16 reg)
 {
     const keel::u16 *uv = upvalueRegs_.get(name);
     if (!uv)
@@ -80,7 +80,7 @@ void Compiler::emitUpvalLoadRawIfShared(keel::StringRef name, keel::u16 reg)
     emit(Instruction::make_abcde(OpCode::UPVAL_LOAD, reg, *uv, 1, 0, 0));
 }
 
-void Compiler::emitUpvalStoreIfShared(keel::StringRef name, keel::u16 reg)
+void ChunkCompiler::emitUpvalStoreIfShared(keel::StringRef name, keel::u16 reg)
 {
     const keel::u16 *uv = upvalueRegs_.get(name);
     if (!uv)
@@ -88,7 +88,7 @@ void Compiler::emitUpvalStoreIfShared(keel::StringRef name, keel::u16 reg)
     emitAB(OpCode::UPVAL_STORE, *uv, reg);
 }
 
-keel::u16 Compiler::emitNestedFuncHandle(const NestedFuncInfo &info)
+keel::u16 ChunkCompiler::emitNestedFuncHandle(const NestedFuncInfo &info)
 {
     if (info.upvalueNames.empty()) {
         keel::u16 dst = tempReg();
@@ -126,7 +126,7 @@ keel::u16 Compiler::emitNestedFuncHandle(const NestedFuncInfo &info)
     return dst;
 }
 
-Compiler::ResolvedSymbol Compiler::resolveSymbol(keel::StringRef name) const
+ChunkCompiler::ResolvedSymbol ChunkCompiler::resolveSymbol(keel::StringRef name) const
 {
     if (const keel::u16 *uv = upvalueRegs_.get(name))
         return {ResolvedSymbol::Kind::Upvalue, *uv, nullptr, name};
@@ -150,7 +150,7 @@ Compiler::ResolvedSymbol Compiler::resolveSymbol(keel::StringRef name) const
     return {ResolvedSymbol::Kind::Dynamic, kInvalidReg, nullptr, name};
 }
 
-keel::u16 Compiler::varRegRead(keel::StringRef name)
+keel::u16 ChunkCompiler::varRegRead(keel::StringRef name)
 {
     const ResolvedSymbol sym = resolveSymbol(name);
     switch (sym.kind) {
@@ -220,7 +220,7 @@ keel::u16 Compiler::varRegRead(keel::StringRef name)
     return kInvalidReg;
 }
 
-keel::u16 Compiler::tempReg()
+keel::u16 ChunkCompiler::tempReg()
 {
     // Bytecode reg fields are uint16_t — max 256 distinct slots (0..255).
     // numRegisters is uint16_t, so its count must fit too: cap at 255.
@@ -234,7 +234,7 @@ keel::u16 Compiler::tempReg()
     return r;
 }
 
-keel::u16 Compiler::reserveRegs(keel::usize n)
+keel::u16 ChunkCompiler::reserveRegs(keel::usize n)
 {
     keel::u16 base = nextReg_;
     for (keel::usize i = 0; i < n; ++i)
@@ -246,7 +246,7 @@ keel::u16 Compiler::reserveRegs(keel::usize n)
 // Peephole optimization
 // ============================================================
 
-void Compiler::peepholeOptimize()
+void ChunkCompiler::peepholeOptimize()
 {
     // No peephole pass runs. A MOVE-elimination + NOP-stripping pass was
     // implemented here but is intentionally disabled: it needs thorough
@@ -261,48 +261,48 @@ void Compiler::peepholeOptimize()
 // Emit helpers
 // ============================================================
 
-void Compiler::emit(Instruction instr)
+void ChunkCompiler::emit(Instruction instr)
 {
     chunk_.code.push_back(instr);
     chunk_.sourceMap.push_back(currentLoc_);
 }
 
-void Compiler::emitABC(OpCode op, keel::u16 a, keel::u16 b, keel::u16 c)
+void ChunkCompiler::emitABC(OpCode op, keel::u16 a, keel::u16 b, keel::u16 c)
 {
     emit(Instruction::make_abc(op, a, b, c));
 }
 
-void Compiler::emitAB(OpCode op, keel::u16 a, keel::u16 b)
+void ChunkCompiler::emitAB(OpCode op, keel::u16 a, keel::u16 b)
 {
     emit(Instruction::make_abc(op, a, b, 0));
 }
 
-void Compiler::emitAD(OpCode op, keel::u16 a, keel::i32 d)
+void ChunkCompiler::emitAD(OpCode op, keel::u16 a, keel::i32 d)
 {
     emit(Instruction::make_ad(op, a, d));
 }
 
-void Compiler::emitA(OpCode op, keel::u16 a)
+void ChunkCompiler::emitA(OpCode op, keel::u16 a)
 {
     emit(Instruction::make_a(op, a));
 }
 
-void Compiler::emitD(OpCode op, keel::i32 d)
+void ChunkCompiler::emitD(OpCode op, keel::i32 d)
 {
     emit(Instruction::make_d(op, d));
 }
 
-void Compiler::emitNone(OpCode op)
+void ChunkCompiler::emitNone(OpCode op)
 {
     emit(Instruction::make_none(op));
 }
 
-keel::usize Compiler::currentPos() const
+keel::usize ChunkCompiler::currentPos() const
 {
     return chunk_.code.size();
 }
 
-void Compiler::patchJump(keel::usize instrPos, keel::i32 offset)
+void ChunkCompiler::patchJump(keel::usize instrPos, keel::i32 offset)
 {
     chunk_.code[instrPos].d = offset;
 }
@@ -313,7 +313,7 @@ void Compiler::patchJump(keel::usize instrPos, keel::i32 offset)
 
 // The single choke point for pool growth: the int32 index space is checked
 // here so no caller can wrap it silently (PVS V1029 family).
-keel::i32 Compiler::appendConstant(Value v)
+keel::i32 ChunkCompiler::appendConstant(Value v)
 {
     if (chunk_.constants.size() >= keel::as<keel::usize>(keel::Limits<keel::i32>::kMax))
         throw numkit::Error(
@@ -323,7 +323,7 @@ keel::i32 Compiler::appendConstant(Value v)
     return idx;
 }
 
-keel::i32 Compiler::appendString(keel::StringRef s)
+keel::i32 ChunkCompiler::appendString(keel::StringRef s)
 {
     if (chunk_.strings.size() >= keel::as<keel::usize>(keel::Limits<keel::i32>::kMax))
         throw numkit::Error(
@@ -333,7 +333,7 @@ keel::i32 Compiler::appendString(keel::StringRef s)
     return idx;
 }
 
-keel::i32 Compiler::addConstant(keel::f64 value)
+keel::i32 ChunkCompiler::addConstant(keel::f64 value)
 {
     // Check if constant already exists (preserve -0.0 vs +0.0 signbit)
     for (keel::usize i = 0; i < chunk_.constants.size(); ++i) {
@@ -346,7 +346,7 @@ keel::i32 Compiler::addConstant(keel::f64 value)
     return appendConstant(Value::scalar(value, host_.allocator()));
 }
 
-keel::i32 Compiler::addStringConstant(keel::StringRef s)
+keel::i32 ChunkCompiler::addStringConstant(keel::StringRef s)
 {
     for (keel::usize i = 0; i < chunk_.strings.size(); ++i) {
         if (chunk_.strings[i] == s)
@@ -359,7 +359,7 @@ keel::i32 Compiler::addStringConstant(keel::StringRef s)
 // AST compilation
 // ============================================================
 
-keel::u16 Compiler::compileNode(const ASTNode *node)
+keel::u16 ChunkCompiler::compileNode(const ASTNode *node)
 {
     if (node && !fusedOperandRegs_.empty()) {
         if (const keel::u16 *r = fusedOperandRegs_.get(node))
@@ -378,7 +378,7 @@ keel::u16 Compiler::compileNode(const ASTNode *node)
     return reg;
 }
 
-keel::u16 Compiler::compileNodeExpand(const ASTNode *node)
+keel::u16 ChunkCompiler::compileNodeExpand(const ASTNode *node)
 {
     if (!node)
         return 0;

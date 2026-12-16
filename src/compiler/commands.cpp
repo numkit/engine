@@ -1,12 +1,12 @@
-// src/compiler/compiler_command.cpp
+// src/compiler/commands.cpp
 // Workspace introspection builtins and command-style call compilation.
 #include <keel/core.h>
 #include <keel/number.h>
 #include <keel/format.h>
 #include <keel/utf8.h>
 #include <keel/array.h>
-#include "compiler/compiler.hpp"
-#include "compiler/compiler_internal.hpp"
+#include "compiler/chunk_compiler.hpp"
+#include "compiler/internal.hpp"
 #include "common/glob.hpp"
 #include "common/stack_guard.hpp"
 #include <numkit/value/error.hpp>
@@ -23,7 +23,7 @@ namespace {
 
 } // namespace
 
-keel::i32 Compiler::tryCompileWorkspaceBuiltinCall(const ASTNode *node,
+keel::i32 ChunkCompiler::tryCompileWorkspaceBuiltinCall(const ASTNode *node,
                                                    keel::StringRef name,
                                                    keel::usize nargs)
 {
@@ -145,7 +145,7 @@ keel::i32 Compiler::tryCompileWorkspaceBuiltinCall(const ASTNode *node,
 // which the VM dispatches through externalFuncs_ like any other call.
 // ============================================================
 
-keel::u16 Compiler::compileCommandCall(const ASTNode *node)
+keel::u16 ChunkCompiler::compileCommandCall(const ASTNode *node)
 {
     const keel::String &name = node->strValue;
     keel::usize nargs = node->children.size();

@@ -1,4 +1,4 @@
-// src/compiler/compiler_expr.cpp
+// src/compiler/expr.cpp
 // Value expressions, operators, literals, and indexed/field/cell reads.
 #include <keel/core.h>
 #include <keel/algo.h>
@@ -6,14 +6,14 @@
 #include <keel/math.h>
 #include <keel/utf8.h>
 #include <keel/array.h>
-#include "compiler/compiler.hpp"
-#include "compiler/compiler_internal.hpp"
+#include "compiler/chunk_compiler.hpp"
+#include "compiler/internal.hpp"
 #include "common/stack_guard.hpp"
 #include <numkit/value/error.hpp>
 
 namespace numkit {
 
-keel::u16 Compiler::compileNumber(const ASTNode *node)
+keel::u16 ChunkCompiler::compileNumber(const ASTNode *node)
 {
     if (node->isIntLiteral) {
         Value v = Value::matrixUninit(1, 1, node->intLiteralType, host_.allocator());
@@ -52,7 +52,7 @@ keel::u16 Compiler::compileNumber(const ASTNode *node)
     return dst;
 }
 
-keel::u16 Compiler::compileString(const ASTNode *node)
+keel::u16 ChunkCompiler::compileString(const ASTNode *node)
 {
     keel::u16 dst = tempReg();
     keel::i32 idx = addStringConstant(node->strValue);
@@ -60,7 +60,7 @@ keel::u16 Compiler::compileString(const ASTNode *node)
     return dst;
 }
 
-keel::u16 Compiler::compileBool(const ASTNode *node)
+keel::u16 ChunkCompiler::compileBool(const ASTNode *node)
 {
     keel::u16 dst = tempReg();
     // Store as logical (tag-based, no heap allocation) for islogical() correctness
@@ -69,12 +69,12 @@ keel::u16 Compiler::compileBool(const ASTNode *node)
     return dst;
 }
 
-keel::u16 Compiler::compileIdentifier(const ASTNode *node)
+keel::u16 ChunkCompiler::compileIdentifier(const ASTNode *node)
 {
     return varRegRead(node->strValue);
 }
 
-keel::u16 Compiler::compileBinaryOp(const ASTNode *node)
+keel::u16 ChunkCompiler::compileBinaryOp(const ASTNode *node)
 {
     const keel::String &op = node->strValue;
 
@@ -336,7 +336,7 @@ keel::u16 Compiler::compileBinaryOp(const ASTNode *node)
 
 // Fused multiply-add/sub helper: `acc ± a*b` where `rhs` is the product
 // node — compiles its operands and emits one MULADD/MULSUB opcode.
-keel::u16 Compiler::emitFusedMulAdd(bool isPlus, const ASTNode *rhs, keel::u16 acc)
+keel::u16 ChunkCompiler::emitFusedMulAdd(bool isPlus, const ASTNode *rhs, keel::u16 acc)
 {
     const bool ewise = (rhs->strValue == ".*");
     keel::u8 transA = 0u, transB = 0u;
@@ -365,7 +365,7 @@ keel::u16 Compiler::emitFusedMulAdd(bool isPlus, const ASTNode *rhs, keel::u16 a
 
 // The plain (unfused, unfolded) binary-op tail: opcode selection over
 // already-compiled operand registers, emit, scalar-result tracking.
-keel::u16 Compiler::emitPlainBinary(keel::StringRef op, keel::u16 left, keel::u16 right)
+keel::u16 ChunkCompiler::emitPlainBinary(keel::StringRef op, keel::u16 left, keel::u16 right)
 {
     keel::u16 dst = tempReg();
     bool bothScalar = scalarRegs_.test(left) && scalarRegs_.test(right);
@@ -420,7 +420,7 @@ keel::u16 Compiler::emitPlainBinary(keel::StringRef op, keel::u16 left, keel::u1
     return dst;
 }
 
-keel::u16 Compiler::compileUnaryOp(const ASTNode *node)
+keel::u16 ChunkCompiler::compileUnaryOp(const ASTNode *node)
 {
     const keel::String &op = node->strValue;
 

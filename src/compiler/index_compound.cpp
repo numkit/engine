@@ -1,4 +1,4 @@
-// src/compiler/compiler_index_compound.cpp
+// src/compiler/index_compound.cpp
 // Cell assignment and general compound lvalue store chains.
 #include <keel/core.h>
 #include <keel/algo.h>
@@ -6,8 +6,8 @@
 #include <keel/math.h>
 #include <keel/utf8.h>
 #include <keel/array.h>
-#include "compiler/compiler.hpp"
-#include "compiler/compiler_internal.hpp"
+#include "compiler/chunk_compiler.hpp"
+#include "compiler/internal.hpp"
 #include "common/stack_guard.hpp"
 #include <numkit/value/error.hpp>
 
@@ -26,13 +26,13 @@ struct LvAcc
 
 } // namespace
 
-keel::u16 Compiler::compileCellAssign(const ASTNode *node)
+keel::u16 ChunkCompiler::compileCellAssign(const ASTNode *node)
 {
     return compileCellStore(node->children[0].get(), node->children[1].get(),
                             -1, node->suppressOutput);
 }
 
-keel::u16 Compiler::compileCellStore(const ASTNode *lhs, const ASTNode *rhs,
+keel::u16 ChunkCompiler::compileCellStore(const ASTNode *lhs, const ASTNode *rhs,
                                    keel::i32 inValReg, bool suppress)
 {
     // lhs = CELL_INDEX node; rhs = RHS expr (used only when inValReg < 0)
@@ -94,7 +94,7 @@ keel::u16 Compiler::compileCellStore(const ASTNode *lhs, const ASTNode *rhs,
 
 // Dispatch an already-materialised value register into any lvalue target.
 // Used by compileMultiAssign for complex outputs (`[s.f, a(i)] = ...`).
-void Compiler::compileStoreLValue(const ASTNode *target, keel::u16 valReg, bool suppress)
+void ChunkCompiler::compileStoreLValue(const ASTNode *target, keel::u16 valReg, bool suppress)
 {
     if (target->type != NodeType::IDENTIFIER && needsGeneralLValuePath(target)) {
         compileLValueStore(target, nullptr, keel::as<keel::i32>(valReg), suppress);
@@ -151,7 +151,7 @@ void Compiler::compileStoreLValue(const ASTNode *target, keel::u16 valReg, bool 
     }
 }
 
-bool Compiler::needsGeneralLValuePath(const ASTNode *lhs) const
+bool ChunkCompiler::needsGeneralLValuePath(const ASTNode *lhs) const
 {
     switch (lhs->type) {
     case NodeType::INDEX:
@@ -182,7 +182,7 @@ bool Compiler::needsGeneralLValuePath(const ASTNode *lhs) const
 }
 
 
-keel::u16 Compiler::compileLValueStore(const ASTNode *lhs, const ASTNode *rhsNode,
+keel::u16 ChunkCompiler::compileLValueStore(const ASTNode *lhs, const ASTNode *rhsNode,
                                      keel::i32 inValReg, bool suppress)
 {
     if (lhs != skipSubsasgnChainLhs_) {

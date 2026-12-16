@@ -1,12 +1,12 @@
-// src/compiler/compiler_stmt.cpp
+// src/compiler/stmt.cpp
 // Statement, assignment, and multi-assignment compilation.
 #include <keel/core.h>
 #include <keel/algo.h>
 #include <keel/format.h>
 #include <keel/math.h>
 #include <keel/utf8.h>
-#include "compiler/compiler.hpp"
-#include "compiler/compiler_internal.hpp"
+#include "compiler/chunk_compiler.hpp"
+#include "compiler/internal.hpp"
 #include "common/stack_guard.hpp"
 #include <numkit/value/error.hpp>
 
@@ -15,7 +15,7 @@ namespace numkit {
 // ============================================================
 // Global / Persistent
 // ============================================================
-keel::u16 Compiler::compileGlobalPersistent(const ASTNode *node)
+keel::u16 ChunkCompiler::compileGlobalPersistent(const ASTNode *node)
 {
     const bool isGlobal = (node->type == NodeType::GLOBAL_STMT);
     if (!isGlobal && isTopLevel_) {
@@ -44,7 +44,7 @@ keel::u16 Compiler::compileGlobalPersistent(const ASTNode *node)
     return 0;
 }
 
-keel::u16 Compiler::compileExprStmt(const ASTNode *node)
+keel::u16 ChunkCompiler::compileExprStmt(const ASTNode *node)
 {
     auto *child = node->children[0].get();
 
@@ -255,7 +255,7 @@ keel::u16 Compiler::compileExprStmt(const ASTNode *node)
     return ansReg;
 }
 
-keel::u16 Compiler::compileAssign(const ASTNode *node)
+keel::u16 ChunkCompiler::compileAssign(const ASTNode *node)
 {
     auto *lhs = node->children[0].get();
     auto *rhs = node->children[1].get();

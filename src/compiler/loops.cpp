@@ -1,12 +1,12 @@
-// src/compiler/compiler_control_loops.cpp
+// src/compiler/loops.cpp
 // Try/catch and loop (while, for, break, continue) statement compilation.
 #include <keel/core.h>
 #include <keel/algo.h>
 #include <keel/format.h>
 #include <keel/math.h>
 #include <keel/utf8.h>
-#include "compiler/compiler.hpp"
-#include "compiler/compiler_internal.hpp"
+#include "compiler/chunk_compiler.hpp"
+#include "compiler/internal.hpp"
 #include "common/stack_guard.hpp"
 #include <numkit/value/error.hpp>
 
@@ -15,7 +15,7 @@ namespace numkit {
 // ============================================================
 // Try/catch
 // ============================================================
-keel::u16 Compiler::compileTryCatch(const ASTNode *node)
+keel::u16 ChunkCompiler::compileTryCatch(const ASTNode *node)
 {
     constRegCache_.clear(); scalarRegs_.reset();
     // AST: children[0] = try body
@@ -90,7 +90,7 @@ keel::u16 Compiler::compileTryCatch(const ASTNode *node)
     return 0;
 }
 
-keel::u16 Compiler::compileWhile(const ASTNode *node)
+keel::u16 ChunkCompiler::compileWhile(const ASTNode *node)
 {
     constRegCache_.clear(); scalarRegs_.reset();
     // children[0] = condition, children[1] = body
@@ -148,7 +148,7 @@ keel::u16 Compiler::compileWhile(const ASTNode *node)
     return 0;
 }
 
-keel::u16 Compiler::compileBreak(const ASTNode * /*node*/)
+keel::u16 ChunkCompiler::compileBreak(const ASTNode * /*node*/)
 {
     if (loopStack_.empty())
         throw numkit::Error("Compiler: break outside of loop");
@@ -166,7 +166,7 @@ keel::u16 Compiler::compileBreak(const ASTNode * /*node*/)
     return 0;
 }
 
-keel::u16 Compiler::compileContinue(const ASTNode * /*node*/)
+keel::u16 ChunkCompiler::compileContinue(const ASTNode * /*node*/)
 {
     if (loopStack_.empty())
         throw numkit::Error("Compiler: continue outside of loop");
@@ -178,7 +178,7 @@ keel::u16 Compiler::compileContinue(const ASTNode * /*node*/)
     return 0;
 }
 
-keel::u16 Compiler::compileFor(const ASTNode *node)
+keel::u16 ChunkCompiler::compileFor(const ASTNode *node)
 {
     // node->strValue = loop variable name
     // children[0] = range expression

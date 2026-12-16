@@ -1,12 +1,12 @@
-// src/compiler/compiler_call_args.cpp
+// src/compiler/closures.cpp
 // Anonymous closure compilation, free-variable capture, and superclass calls.
 #include <keel/core.h>
 #include <keel/number.h>
 #include <keel/format.h>
 #include <keel/utf8.h>
 #include <keel/array.h>
-#include "compiler/compiler.hpp"
-#include "compiler/compiler_internal.hpp"
+#include "compiler/chunk_compiler.hpp"
+#include "compiler/internal.hpp"
 #include "common/stack_guard.hpp"
 #include "common/user_function.hpp"
 #include <numkit/value/error.hpp>
@@ -15,7 +15,7 @@
 namespace numkit {
 
 // Collect free variables in AST node — identifiers used but not in params/locals
-void Compiler::collectFreeVars(const ASTNode *node,
+void ChunkCompiler::collectFreeVars(const ASTNode *node,
                                keel::ArrayRef<keel::String> params,
                                keel::Array<keel::String> &freeVars)
 {
@@ -82,7 +82,7 @@ void Compiler::collectFreeVars(const ASTNode *node,
         collectFreeVars(node->elseBranch.get(), params, freeVars);
 }
 
-keel::u16 Compiler::compileAnonFunc(const ASTNode *node)
+keel::u16 ChunkCompiler::compileAnonFunc(const ASTNode *node)
 {
     // Case 1: @funcname — handle to existing function
     if (!node->strValue.empty() && node->children.empty()) {
@@ -228,8 +228,19 @@ keel::u16 Compiler::compileAnonFunc(const ASTNode *node)
         }
     }
 
+    CompileOrigin anonOrigin = origin_.clone();
+    if (!anonOrigin.known) {
+        UserFunction stamp;
+        host_.captureCurrentOrigin(stamp);
+        anonOrigin.known = true;
+        anonOrigin.fsName = keel::move(stamp.sourceFs);
+        anonOrigin.scriptDir = keel::move(stamp.sourceDir);
+        anonOrigin.scriptFile = keel::move(stamp.sourceFile);
+    }
+
     // Compile as separate chunk
-    BytecodeChunk funcChunk = compileFunction(funcNode.get());
+    ChunkCompiler anonCc(host_, anonOrigin, nullptr, nullptr);
+    BytecodeChunk funcChunk = anonCc.compileFunction(funcNode.get(), chunk_.sourceCode);
 
     keel::Array<keel::u16> capturedOuterRegs;
     capturedOuterRegs.reserve(activeCaptures.size());
@@ -249,27 +260,11 @@ keel::u16 Compiler::compileAnonFunc(const ASTNode *node)
         }
     }
     funcChunk.capturedRegisters = capturedOuterRegs.clone();
-    // Provenance is fixed at creation (reference rule). Compilation of a
-    // NAMED function body carries that function's file explicitly (the
-    // resolver compiles before the origin frame is active); everywhere
-    // else the currently executing origin at compile time equals the one
-    // at the ANON_FUNC node's runtime — capture from the stack.
-    {
-        UserFunction stamp;
-        if (anonOriginKnown_) {
-            stamp.originKnown = true;
-            stamp.sourceFs = anonOriginFs_.clone();
-            stamp.sourceDir = anonOriginDir_.clone();
-            stamp.sourceFile = anonOriginFile_.clone();
-        } else {
-            host_.captureCurrentOrigin(stamp);
-        }
-        funcChunk.originKnown = true;
-        funcChunk.originFs = keel::move(stamp.sourceFs);
-        funcChunk.originDir = keel::move(stamp.sourceDir);
-        funcChunk.originFile = keel::move(stamp.sourceFile);
-    }
-    funcChunk.fileSubfuncs = fileSubfuncs_;
+    funcChunk.originKnown = anonOrigin.known;
+    funcChunk.originFs = anonOrigin.fsName.clone();
+    funcChunk.originDir = anonOrigin.scriptDir.clone();
+    funcChunk.originFile = anonOrigin.scriptFile.clone();
+    funcChunk.fileSubfuncs = anonOrigin.fileSubfuncs;
     funcChunk.isAnonymous = true;
     host_.publishWorkspaceChunk(anonName.clone(), keel::make_arc<BytecodeChunk>(keel::move(funcChunk)));
 
@@ -287,7 +282,7 @@ keel::u16 Compiler::compileAnonFunc(const ASTNode *node)
         uf.returns = funcNode->returnNames.clone();   // {"__result__"} or {"varargout"}
         uf.body = keel::Arc<const ASTNode>(cloneNode(funcNode->children[0].get()));
         uf.closureEnv = nullptr;
-        uf.fileSubfuncs = fileSubfuncs_;
+        uf.fileSubfuncs = anonOrigin.fileSubfuncs;
         host_.captureCurrentOrigin(uf);
         host_.adoptUserFunction(anonName, keel::move(uf));
     }
@@ -332,7 +327,7 @@ keel::u16 Compiler::compileAnonFunc(const ASTNode *node)
     return dst;
 }
 
-keel::u16 Compiler::compileSuperCall(const ASTNode *callNode, const ASTNode *superRef,
+keel::u16 ChunkCompiler::compileSuperCall(const ASTNode *callNode, const ASTNode *superRef,
                                    keel::i32 explicitOutBase, keel::u16 nout)
 {
     const keel::String &base = superRef->strValue;

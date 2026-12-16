@@ -1,12 +1,12 @@
-// src/compiler/compiler_call.cpp
+// src/compiler/calls.cpp
 // Function call, anonymous closure, and superclass call compilation.
 #include <keel/core.h>
 #include <keel/number.h>
 #include <keel/format.h>
 #include <keel/utf8.h>
 #include <keel/array.h>
-#include "compiler/compiler.hpp"
-#include "compiler/compiler_internal.hpp"
+#include "compiler/chunk_compiler.hpp"
+#include "compiler/internal.hpp"
 #include "common/stack_guard.hpp"
 #include <numkit/value/error.hpp>
 
@@ -16,7 +16,7 @@ namespace numkit {
 // Skips the side-table write entirely if every arg is non-identifier
 // (the common case for arithmetic / literal args) to keep the table
 // sparse.
-void Compiler::recordCallArgNames(const ASTNode *callNode, keel::usize callInstrIdx)
+void ChunkCompiler::recordCallArgNames(const ASTNode *callNode, keel::usize callInstrIdx)
 {
     if (!callNode || callNode->children.size() < 2)
         return;
@@ -46,7 +46,7 @@ void Compiler::recordCallArgNames(const ASTNode *callNode, keel::usize callInstr
     }
 }
 
-keel::u16 Compiler::compileCall(const ASTNode *node)
+keel::u16 ChunkCompiler::compileCall(const ASTNode *node)
 {
     const keel::u16 callNargout = nargoutContext_;
     struct NargoutRestore

@@ -1,4 +1,4 @@
-// src/compiler/compiler_expr_ops.cpp
+// src/compiler/expr_ops.cpp
 // Colon expressions, matrix/cell literals, indexed reads, and struct field access.
 #include <keel/core.h>
 #include <keel/algo.h>
@@ -6,14 +6,14 @@
 #include <keel/math.h>
 #include <keel/utf8.h>
 #include <keel/array.h>
-#include "compiler/compiler.hpp"
-#include "compiler/compiler_internal.hpp"
+#include "compiler/chunk_compiler.hpp"
+#include "compiler/internal.hpp"
 #include "common/stack_guard.hpp"
 #include <numkit/value/error.hpp>
 
 namespace numkit {
 
-keel::u16 Compiler::compileColonExpr(const ASTNode *node)
+keel::u16 ChunkCompiler::compileColonExpr(const ASTNode *node)
 {
     // No children = bare ":" (colon-all marker)
     if (node->children.empty()) {
@@ -46,7 +46,7 @@ keel::u16 Compiler::compileColonExpr(const ASTNode *node)
     throw numkit::Error("Compiler: invalid colon expression");
 }
 
-keel::u16 Compiler::compileMatrixLiteral(const ASTNode *node)
+keel::u16 ChunkCompiler::compileMatrixLiteral(const ASTNode *node)
 {
     // node->children = rows
     // Each row's children = elements
@@ -219,7 +219,7 @@ keel::u16 Compiler::compileMatrixLiteral(const ASTNode *node)
     return dst;
 }
 
-keel::u16 Compiler::compileIndexExpr(const ASTNode *node)
+keel::u16 ChunkCompiler::compileIndexExpr(const ASTNode *node)
 {
     // For CALL nodes: children[0] = base identifier, children[1..] = index args
     // For INDEX nodes: strValue = name, children = index args
@@ -305,7 +305,7 @@ keel::u16 Compiler::compileIndexExpr(const ASTNode *node)
 // Struct field access and assignment
 // ============================================================
 
-keel::u16 Compiler::compileFieldAccess(const ASTNode *node)
+keel::u16 ChunkCompiler::compileFieldAccess(const ASTNode *node)
 {
     // Bare qualified access `Pkg.member` / `ClassName.Const`: when the root
     // identifier is not a known variable, resolve as a 0-arg qualified call
@@ -411,7 +411,7 @@ keel::u16 Compiler::compileFieldAccess(const ASTNode *node)
 // Cell operations
 // ============================================================
 
-keel::u16 Compiler::compileCellLiteral(const ASTNode *node)
+keel::u16 ChunkCompiler::compileCellLiteral(const ASTNode *node)
 {
     if (node->children.empty()) {
         keel::u16 dst = tempReg();
@@ -493,7 +493,7 @@ keel::u16 Compiler::compileCellLiteral(const ASTNode *node)
     return dst;
 }
 
-keel::u16 Compiler::compileCellIndex(const ASTNode *node)
+keel::u16 ChunkCompiler::compileCellIndex(const ASTNode *node)
 {
     // node->children[0] = cell variable
     // node->children[1..] = indices

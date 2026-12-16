@@ -1,4 +1,4 @@
-// src/compiler/compiler_stmt_assign.cpp
+// src/compiler/stmt_assign.cpp
 // Multi-output assignment compilation.
 #include <keel/core.h>
 #include <keel/algo.h>
@@ -6,14 +6,14 @@
 #include <keel/math.h>
 #include <keel/utf8.h>
 #include <keel/array.h>
-#include "compiler/compiler.hpp"
-#include "compiler/compiler_internal.hpp"
+#include "compiler/chunk_compiler.hpp"
+#include "compiler/internal.hpp"
 #include "common/stack_guard.hpp"
 #include <numkit/value/error.hpp>
 
 namespace numkit {
 
-keel::u16 Compiler::compileMultiAssign(const ASTNode *node)
+keel::u16 ChunkCompiler::compileMultiAssign(const ASTNode *node)
 {
     // [a, b, c] = func(args)  OR  [a, b] = c{idx}
     // node->returnNames = ["a", "b", "c"]  (~ means ignore)

@@ -1,14 +1,14 @@
-// src/compiler/compiler_func_capture.cpp
+// src/compiler/upvalues.cpp
 // Function body compilation, lexical upvalue capture, return, and delete-assign.
 #include <keel/core.h>
 #include <keel/format.h>
 #include <keel/utf8.h>
 #include <keel/array.h>
-#include "compiler/compiler.hpp"
+#include "compiler/chunk_compiler.hpp"
+#include "compiler/internal.hpp"
 #include <numkit/value/error.hpp>
 #include "common/stack_guard.hpp"
 #include "common/user_function.hpp"
-#include "compiler/compiler_internal.hpp"
 #include "frontend/scope_analysis.hpp"
 
 namespace numkit {
@@ -17,100 +17,9 @@ using scope::collectDirectNestedDefs;
 using scope::collectScopeGlobalPersistentDecls;
 using scope::isPseudoScopeVar;
 
-BytecodeChunk Compiler::compileFunction(const ASTNode *funcDef,
-                                        keel::Arc<const keel::String> sourceCode)
+BytecodeChunk ChunkCompiler::compileFunction(const ASTNode *funcDef,
+                                             keel::Arc<const keel::String> sourceCode)
 {
-    struct FunctionCompileGuard
-    {
-        Compiler &c;
-        BytecodeChunk savedChunk;
-        keel::HashMap<keel::String, keel::u16> savedVarRegs;
-        keel::Array<LoopContext> savedLoopStack;
-        keel::HashMap<keel::i32, keel::u16> savedConstCache;
-        keel::HashMap<keel::i32, keel::u16> savedPinnedConsts;
-        RegBitset savedScalarRegs;
-        RegBitset savedDefinedRegs;
-        bool savedMayClear;
-        bool savedMayInjectVars;
-        keel::HashMap<keel::String, keel::u16> savedUpvalueRegs;
-        keel::HashMap<keel::String, keel::u16> savedAllScopeUpvalBoxRegs;
-        keel::HashMap<keel::String, NestedFuncInfo> savedNestedFuncInfo;
-        const EnclosingLexicalContext *savedPendingLexicalCtx;
-        keel::i32 savedNextReg;
-        keel::i32 savedPeakReg;
-        keel::i32 savedMaxVarReg;
-        bool savedTopLevel;
-        bool savedInFunctionBody;
-        bool savedInFusionFallback;
-        keel::u16 savedNargoutContext;
-        keel::i32 savedActiveTryDepth;
-        keel::u16 savedIdxArr;
-        keel::u16 savedIdxDim;
-        keel::u16 savedIdxNdims;
-        SourceLoc savedLoc;
-
-        explicit FunctionCompileGuard(Compiler &comp)
-            : c(comp)
-            , savedChunk(keel::move(comp.chunk_))
-            , savedVarRegs(keel::move(comp.varRegisters_))
-            , savedLoopStack(keel::move(comp.loopStack_))
-            , savedConstCache(keel::move(comp.constRegCache_))
-            , savedPinnedConsts(keel::move(comp.pinnedConstRegs_))
-            , savedScalarRegs(keel::move(comp.scalarRegs_))
-            , savedDefinedRegs(keel::move(comp.definedRegs_))
-            , savedMayClear(comp.mayClear_)
-            , savedMayInjectVars(comp.mayInjectVars_)
-            , savedUpvalueRegs(keel::move(comp.upvalueRegs_))
-            , savedAllScopeUpvalBoxRegs(keel::move(comp.allScopeUpvalueBoxRegs_))
-            , savedNestedFuncInfo(keel::move(comp.nestedFuncInfo_))
-            , savedPendingLexicalCtx(comp.pendingLexicalCtx_)
-            , savedNextReg(comp.nextReg_)
-            , savedPeakReg(comp.peakReg_)
-            , savedMaxVarReg(comp.maxVarReg_)
-            , savedTopLevel(comp.isTopLevel_)
-            , savedInFunctionBody(comp.inFunctionBody_)
-            , savedInFusionFallback(comp.inFusionFallback_)
-            , savedNargoutContext(comp.nargoutContext_)
-            , savedActiveTryDepth(comp.activeTryDepth_)
-            , savedIdxArr(comp.indexContextArr_)
-            , savedIdxDim(comp.indexContextDim_)
-            , savedIdxNdims(comp.indexContextNdims_)
-            , savedLoc(comp.currentLoc_)
-        {}
-
-        ~FunctionCompileGuard()
-        {
-            c.chunk_ = keel::move(savedChunk);
-            c.varRegisters_ = keel::move(savedVarRegs);
-            c.loopStack_ = keel::move(savedLoopStack);
-            c.constRegCache_ = keel::move(savedConstCache);
-            c.pinnedConstRegs_ = keel::move(savedPinnedConsts);
-            c.scalarRegs_ = keel::move(savedScalarRegs);
-            c.definedRegs_ = keel::move(savedDefinedRegs);
-            c.mayClear_ = savedMayClear;
-            c.mayInjectVars_ = savedMayInjectVars;
-            c.upvalueRegs_ = keel::move(savedUpvalueRegs);
-            c.allScopeUpvalueBoxRegs_ = keel::move(savedAllScopeUpvalBoxRegs);
-            c.nestedFuncInfo_ = keel::move(savedNestedFuncInfo);
-            c.pendingLexicalCtx_ = savedPendingLexicalCtx;
-            c.nextReg_ = savedNextReg;
-            c.peakReg_ = savedPeakReg;
-            c.maxVarReg_ = savedMaxVarReg;
-            c.isTopLevel_ = savedTopLevel;
-            c.inFunctionBody_ = savedInFunctionBody;
-            c.inFusionFallback_ = savedInFusionFallback;
-            c.nargoutContext_ = savedNargoutContext;
-            c.activeTryDepth_ = savedActiveTryDepth;
-            c.indexContextArr_ = savedIdxArr;
-            c.indexContextDim_ = savedIdxDim;
-            c.indexContextNdims_ = savedIdxNdims;
-            c.currentLoc_ = savedLoc;
-        }
-    } stateGuard(*this);
-
-    const EnclosingLexicalContext *lexicalCtx = stateGuard.savedPendingLexicalCtx;
-    pendingLexicalCtx_ = nullptr;
-
     isTopLevel_ = false;
     inFunctionBody_ = true;
     inFusionFallback_ = false;
@@ -122,7 +31,7 @@ BytecodeChunk Compiler::compileFunction(const ASTNode *funcDef,
 
     chunk_ = BytecodeChunk{};
     chunk_.name = funcDef->strValue.clone();
-    chunk_.sourceCode = sourceCode ? keel::move(sourceCode) : stateGuard.savedChunk.sourceCode;
+    chunk_.sourceCode = keel::move(sourceCode);
     chunk_.paramNames = funcDef->paramNames.clone();
     chunk_.returnNames = funcDef->returnNames.clone();
     if (funcDef->paramNames.size() >= keel::as<keel::usize>(kInvalidReg)
@@ -133,21 +42,7 @@ BytecodeChunk Compiler::compileFunction(const ASTNode *funcDef,
                 .c_str());
     chunk_.numParams = keel::as<keel::u16>(funcDef->paramNames.size());
     chunk_.numReturns = keel::as<keel::u16>(funcDef->returnNames.size());
-    chunk_.fileSubfuncs = fileSubfuncs_;
-    varRegisters_.clear();
-    loopStack_.clear();
-    constRegCache_.clear();
-    pinnedConstRegs_.clear();
-    scalarRegs_.reset();
-    definedRegs_.reset();
-    mayClear_ = false;
-    mayInjectVars_ = false;
-    upvalueRegs_.clear();
-    allScopeUpvalueBoxRegs_.clear();
-    nestedFuncInfo_.clear();
-    nextReg_ = 0;
-    peakReg_ = 0;
-    maxVarReg_ = 0;
+    chunk_.fileSubfuncs = origin_.fileSubfuncs;
 
     const ASTNode *bodyRoot = funcDef->children.empty() ? nullptr : funcDef->children[0].get();
 
@@ -191,8 +86,8 @@ BytecodeChunk Compiler::compileFunction(const ASTNode *funcDef,
     for (const auto &p : chunk_.persistentNames) ownDeclaredShadow.insert(p.clone());
 
     keel::Array<keel::String> activeUpvalues;
-    if (lexicalCtx) {
-        for (const auto &u : lexicalCtx->inheritedUpvalueNames) {
+    if (lexicalCtx_) {
+        for (const auto &u : lexicalCtx_->inheritedUpvalueNames) {
             keel::u16 boxReg = allocPinnedReg();
             chunk_.upvalueParamRegs.push_back(boxReg);
             allScopeUpvalueBoxRegs_.put(u.clone(), boxReg);
@@ -203,7 +98,7 @@ BytecodeChunk Compiler::compileFunction(const ASTNode *funcDef,
                 chunk_.upvalueBoxRegs.put(u.clone(), boxReg);
             }
         }
-        for (auto [sibName, sibInfo] : lexicalCtx->siblingNestedFuncs)
+        for (auto [sibName, sibInfo] : lexicalCtx_->siblingNestedFuncs)
             nestedFuncInfo_.put(sibName.clone(), sibInfo.clone());
     }
 
@@ -344,9 +239,8 @@ BytecodeChunk Compiler::compileFunction(const ASTNode *funcDef,
             if (!nd->children.empty())
                 nestedNode.children.push_back(cloneNode(nd->children[0].get()));
 
-            pendingLexicalCtx_ = &childLexCtx;
-            BytecodeChunk nestedChunk = compileFunction(&nestedNode, chunk_.sourceCode);
-            pendingLexicalCtx_ = nullptr;
+            ChunkCompiler nestedCc(host_, origin_, nullptr, &childLexCtx);
+            BytecodeChunk nestedChunk = nestedCc.compileFunction(&nestedNode, chunk_.sourceCode);
             nestedChunk.parentFuncName = chunk_.parentFuncName.empty()
                                              ? chunk_.name.clone()
                                              : chunk_.parentFuncName.clone();
@@ -459,7 +353,7 @@ BytecodeChunk Compiler::compileFunction(const ASTNode *funcDef,
     return keel::move(chunk_);
 }
 
-void Compiler::emitVarargoutReturn()
+void ChunkCompiler::emitVarargoutReturn()
 {
     const auto &rns = chunk_.returnNames;
     const keel::usize numFixed = rns.size() - 1;
@@ -480,7 +374,7 @@ void Compiler::emitVarargoutReturn()
                                  keel::as<keel::u16>(numFixed), vaReg, 0, 0));
 }
 
-keel::u16 Compiler::compileReturn(const ASTNode * /*node*/)
+keel::u16 ChunkCompiler::compileReturn(const ASTNode * /*node*/)
 {
     if (!chunk_.returnNames.empty() && chunk_.returnNames.back() == "varargout") {
         emitVarargoutReturn();
@@ -520,7 +414,7 @@ keel::u16 Compiler::compileReturn(const ASTNode * /*node*/)
     return 0;
 }
 
-keel::u16 Compiler::compileDeleteAssign(const ASTNode *node)
+keel::u16 ChunkCompiler::compileDeleteAssign(const ASTNode *node)
 {
     auto *lhs = node->children[0].get();
     if (lhs->type != NodeType::CALL || lhs->children.empty())

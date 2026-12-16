@@ -1,12 +1,12 @@
-// src/compiler/compiler_fast_builtins.cpp
+// src/compiler/fast_builtins.cpp
 // Fast builtin resolution, element-wise fusion, paired permute, and command calls.
 #include <keel/core.h>
 #include <keel/number.h>
 #include <keel/format.h>
 #include <keel/utf8.h>
 #include <keel/array.h>
-#include "compiler/compiler.hpp"
-#include "compiler/compiler_internal.hpp"
+#include "compiler/chunk_compiler.hpp"
+#include "compiler/internal.hpp"
 #include "common/stack_guard.hpp"
 #include <numkit/value/error.hpp>
 
@@ -16,7 +16,7 @@ namespace numkit {
 // Builtin ID resolution (compile-time)
 // ============================================================
 
-FastBuiltinId Compiler::resolveBuiltinId(keel::StringRef name, keel::usize nargs)
+FastBuiltinId ChunkCompiler::resolveBuiltinId(keel::StringRef name, keel::usize nargs)
 {
     if (nargs == 1) {
         if (name == "abs")   return FastBuiltinId::Abs;
@@ -47,7 +47,7 @@ FastBuiltinId Compiler::resolveBuiltinId(keel::StringRef name, keel::usize nargs
     return FastBuiltinId::None;
 }
 
-keel::u16 Compiler::compileFused(const ASTNode *node, keel::i32 ruleId,
+keel::u16 ChunkCompiler::compileFused(const ASTNode *node, keel::i32 ruleId,
                                keel::ArrayRef<const ASTNode *> operands)
 {
     // 1. Compile the operand sub-exprs into a contiguous register block
@@ -122,7 +122,7 @@ keel::u16 Compiler::compileFused(const ASTNode *node, keel::i32 ruleId,
     return res;
 }
 
-bool Compiler::isFusionKnownIdent(const keel::String &name) const
+bool ChunkCompiler::isFusionKnownIdent(const keel::String &name) const
 {
     if (varRegisters_.contains(name) || upvalueRegs_.contains(name)
         || host_.isReservedName(name))
@@ -132,7 +132,7 @@ bool Compiler::isFusionKnownIdent(const keel::String &name) const
     return false;
 }
 
-bool Compiler::isFusionPureSubtree(const ASTNode *op, keel::i32 depth) const
+bool ChunkCompiler::isFusionPureSubtree(const ASTNode *op, keel::i32 depth) const
 {
     if (!op || depth > 12)
         return depth <= 12;
@@ -189,7 +189,7 @@ bool Compiler::isFusionPureSubtree(const ASTNode *op, keel::i32 depth) const
     return true;
 }
 
-keel::i32 Compiler::tryCompileFused(const ASTNode *node)
+keel::i32 ChunkCompiler::tryCompileFused(const ASTNode *node)
 {
     if (inFusionFallback_ || !host_.fusionEnabled() || nextReg_ >= 65000)
         return -1;
@@ -237,7 +237,7 @@ keel::i32 Compiler::tryCompileFused(const ASTNode *node)
     return -1;
 }
 
-bool Compiler::tryCompileCoalescedFused(const ASTNode *foldedRhs,
+bool ChunkCompiler::tryCompileCoalescedFused(const ASTNode *foldedRhs,
                                         const ASTNode *const *stmts,
                                         keel::usize numStmts,
                                         const keel::String &dstVar,
@@ -328,7 +328,7 @@ bool Compiler::tryCompileCoalescedFused(const ASTNode *foldedRhs,
 // `CALL_TRANSPOSED_TRY` with `#P<digits>` so Tier-2 JIT executes `f` directly along
 // physical axis `p1(1)` with unit-stride AVX2 strips and zero permute allocations,
 // falling back seamlessly to exact `permute -> CALL -> ipermute` otherwise.
-keel::i32 Compiler::tryCompilePairedPermuteCall(const ASTNode *node, keel::u16 callNargout)
+keel::i32 ChunkCompiler::tryCompilePairedPermuteCall(const ASTNode *node, keel::u16 callNargout)
 {
     if (callNargout <= 1 && !inFusionFallback_ && node->children.size() == 3
         && node->children[0]->type == NodeType::IDENTIFIER

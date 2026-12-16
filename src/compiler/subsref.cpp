@@ -2,8 +2,8 @@
 // Compilation of chained object subsref/subsasgn postfix/lvalue expressions.
 #include <keel/array.h>
 #include <keel/core.h>
-#include "compiler/compiler.hpp"
-#include "compiler/compiler_internal.hpp"
+#include "compiler/chunk_compiler.hpp"
+#include "compiler/internal.hpp"
 #include <numkit/value/error.hpp>
 
 namespace numkit {
@@ -41,7 +41,7 @@ bool astHasEndExpr(const ASTNode *n) noexcept
 
 } // namespace
 
-bool Compiler::tryCompileChainedSubsref(const ASTNode *node, keel::u16 &outReg)
+bool ChunkCompiler::tryCompileChainedSubsref(const ASTNode *node, keel::u16 &outReg)
 {
     if (!node || inSubsrefNormalFallback_ || !isPostfixChainNode(node))
         return false;
@@ -187,7 +187,7 @@ bool Compiler::tryCompileChainedSubsref(const ASTNode *node, keel::u16 &outReg)
     return true;
 }
 
-bool Compiler::tryCompileChainedSubsasgn(const ASTNode *lhs, const ASTNode *rhsNode,
+bool ChunkCompiler::tryCompileChainedSubsasgn(const ASTNode *lhs, const ASTNode *rhsNode,
                                         keel::i32 inValReg, bool suppress,
                                         keel::u16 &outRootReg)
 {

@@ -1,33 +1,28 @@
-// src/core/compiler_func.cpp
+// src/compiler/functions.cpp
 #include <keel/core.h>
 #include <keel/format.h>
 #include <keel/utf8.h>
 #include <keel/array.h>
 #include "compiler/compiler.hpp"
+#include "compiler/chunk_compiler.hpp"
+#include "compiler/internal.hpp"
 #include <numkit/value/error.hpp>
 #include <numkit/value/vm_fast.hpp>
 #include <numkit/value/text_format.hpp>
 #include "common/stack_guard.hpp"
 #include "common/user_function.hpp"
-#include "compiler/compiler_internal.hpp"
-
 
 namespace numkit {
 
-keel::u16 Compiler::compileFunctionDef(const ASTNode *node,
-                                       keel::Arc<const keel::String> sourceCode)
+keel::u16 ChunkCompiler::compileFunctionDef(const ASTNode *node,
+                                            keel::Arc<const keel::String> sourceCode)
 {
-    // Nested functions inside an enclosing function body are pre-compiled
-    // into scoped "outer>inner" chunks by compileFunction's prologue and must
-    // never leak into the global / script-level function table.
     if (inFunctionBody_)
         return 0;
 
-    // Compile function body into a separate BytecodeChunk. Which
-    // bucket it lands in depends on whether we're inside a script
-    // scope — script-local functions live in their own store so
-    // `clear all` can't touch them (reference parity).
-    BytecodeChunk funcChunk = compileFunction(node, keel::move(sourceCode));
+    ChunkCompiler fnCc(host_, origin_, nullptr, nullptr);
+    BytecodeChunk funcChunk = fnCc.compileFunction(
+        node, sourceCode ? keel::move(sourceCode) : chunk_.sourceCode);
 
     UserFunction uf;
     uf.name = node->strValue.clone();
@@ -44,74 +39,35 @@ keel::u16 Compiler::compileFunctionDef(const ASTNode *node,
 }
 
 void Compiler::registerFunction(const ASTNode *funcDef,
-                                keel::Arc<const keel::String> sourceCode)
+                                keel::Arc<const keel::String> sourceCode) const
 {
-    // compileFunction (invoked by compileFunctionDef) already saves and
-    // restores chunk_/varRegisters_/… so this is safe on an otherwise-idle
-    // Compiler.
-    compileFunctionDef(funcDef, keel::move(sourceCode));
+    CompileOrigin origin;
+    ChunkCompiler fnCc(host_, origin, nullptr, nullptr);
+    BytecodeChunk funcChunk = fnCc.compileFunction(funcDef, keel::move(sourceCode));
+
+    UserFunction uf;
+    uf.name = funcDef->strValue.clone();
+    uf.params = funcDef->paramNames.clone();
+    uf.returns = funcDef->returnNames.clone();
+    uf.body = keel::Arc<const ASTNode>(cloneNode(funcDef->children[0].get()));
+    uf.closureEnv = nullptr;
+
+    auto funcChunkArc = keel::make_arc<BytecodeChunk>(keel::move(funcChunk));
+    const bool inScript = host_.inScriptScope();
+    host_.publishCurrentScopeChunk(funcDef->strValue.clone(), keel::move(funcChunkArc));
+    host_.adoptUserFunction(funcDef->strValue, keel::move(uf), /*scriptScope=*/inScript);
 }
 
 void Compiler::registerFunctionAs(keel::StringRef qualifiedName,
-                                   const ASTNode *funcDef,
-                                   keel::Arc<const keel::String> sourceCode)
+                                  const ASTNode *funcDef,
+                                  keel::Arc<const keel::String> sourceCode) const
 {
-    AnonOriginSentry sentry(*this, /*known=*/false, keel::String{}, keel::String{}, keel::String{});
-    registerFunctionAsImpl_(qualifiedName, funcDef, keel::move(sourceCode));
-}
-
-void Compiler::registerFunctionAs(keel::StringRef qualifiedName,
-                                   const ASTNode *funcDef, keel::StringRef fsName,
-                                   keel::StringRef scriptDir,
-                                   keel::StringRef scriptFile,
-                                   keel::Arc<keel::HashMap<keel::String, keel::String>> fileSubfuncs,
-                                   keel::Arc<const keel::String> sourceCode)
-{
-    AnonOriginSentry sentry(*this, /*known=*/true, keel::String::from(fsName),
-                            keel::String::from(scriptDir), keel::String::from(scriptFile),
-                            keel::move(fileSubfuncs));
-    registerFunctionAsImpl_(qualifiedName, funcDef, keel::move(sourceCode));
-}
-
-Compiler::AnonOriginSentry::AnonOriginSentry(
-    Compiler &c, bool known, keel::String fs, keel::String dir, keel::String file,
-    keel::Arc<keel::HashMap<keel::String, keel::String>> fileSubfuncs)
-    : c_(c)
-    , known_(c.anonOriginKnown_)
-    , fs_(keel::move(c.anonOriginFs_))
-    , dir_(keel::move(c.anonOriginDir_))
-    , file_(keel::move(c.anonOriginFile_))
-    , fileSubfuncs_(keel::move(c.fileSubfuncs_))
-{
-    c_.anonOriginKnown_ = known;
-    c_.anonOriginFs_ = keel::move(fs);
-    c_.anonOriginDir_ = keel::move(dir);
-    c_.anonOriginFile_ = keel::move(file);
-    c_.fileSubfuncs_ = keel::move(fileSubfuncs);
-}
-
-Compiler::AnonOriginSentry::~AnonOriginSentry()
-{
-    c_.anonOriginKnown_ = known_;
-    c_.anonOriginFs_ = keel::move(fs_);
-    c_.anonOriginDir_ = keel::move(dir_);
-    c_.anonOriginFile_ = keel::move(file_);
-    c_.fileSubfuncs_ = keel::move(fileSubfuncs_);
-}
-
-void Compiler::registerFunctionAsImpl_(keel::StringRef qualifiedName,
-                                        const ASTNode *funcDef,
-                                        keel::Arc<const keel::String> sourceCode)
-{
-    // registerFunctionAs is exclusively for global functions (m-files and
-    // embedded builtin .m sources). Force scriptDepth_ == 0 during compilation
-    // so neither the function nor any nested functions inside it ever land in
-    // scriptLocalCompiledFuncs_ when lazily loaded while a script is running.
+    CompileOrigin origin;
     GlobalCompileScopeGuard globalGuard(host_);
 
     BytecodeChunk funcChunk;
     if (funcDef->strValue == qualifiedName) {
-        funcChunk = compileFunction(funcDef, keel::move(sourceCode));
+        funcChunk = compileFunction(funcDef, keel::move(sourceCode), origin);
     } else {
         ASTNode fn(NodeType::FUNCTION_DEF);
         fn.strValue = keel::String::from(qualifiedName);
@@ -122,7 +78,7 @@ void Compiler::registerFunctionAsImpl_(keel::StringRef qualifiedName,
         fn.endLine = funcDef->endLine;
         if (!funcDef->children.empty())
             fn.children.push_back(cloneNode(funcDef->children[0].get()));
-        funcChunk = compileFunction(&fn, keel::move(sourceCode));
+        funcChunk = compileFunction(&fn, keel::move(sourceCode), origin);
     }
 
     UserFunction uf;
@@ -131,14 +87,53 @@ void Compiler::registerFunctionAsImpl_(keel::StringRef qualifiedName,
     uf.returns = funcDef->returnNames.clone();
     uf.body = keel::Arc<const ASTNode>(cloneNode(funcDef->children[0].get()));
     uf.closureEnv = nullptr;
-    uf.fileSubfuncs = fileSubfuncs_;
 
     auto funcChunkArc = keel::make_arc<BytecodeChunk>(keel::move(funcChunk));
     host_.publishWorkspaceChunk(keel::String::from(qualifiedName), keel::move(funcChunkArc));
     host_.adoptUserFunction(qualifiedName, keel::move(uf), /*scriptScope=*/false);
 }
 
-const BytecodeChunk *Compiler::ensureClassMethodCompiled(const UserFunction &uf)
+void Compiler::registerFunctionAs(keel::StringRef qualifiedName,
+                                  const ASTNode *funcDef, keel::StringRef fsName,
+                                  keel::StringRef scriptDir,
+                                  keel::StringRef scriptFile,
+                                  keel::Arc<keel::HashMap<keel::String, keel::String>> fileSubfuncs,
+                                  keel::Arc<const keel::String> sourceCode) const
+{
+    CompileOrigin origin{true, keel::String::from(fsName), keel::String::from(scriptDir),
+                         keel::String::from(scriptFile), keel::move(fileSubfuncs)};
+    GlobalCompileScopeGuard globalGuard(host_);
+
+    BytecodeChunk funcChunk;
+    if (funcDef->strValue == qualifiedName) {
+        funcChunk = compileFunction(funcDef, keel::move(sourceCode), origin);
+    } else {
+        ASTNode fn(NodeType::FUNCTION_DEF);
+        fn.strValue = keel::String::from(qualifiedName);
+        fn.paramNames = funcDef->paramNames.clone();
+        fn.returnNames = funcDef->returnNames.clone();
+        fn.line = funcDef->line;
+        fn.col = funcDef->col;
+        fn.endLine = funcDef->endLine;
+        if (!funcDef->children.empty())
+            fn.children.push_back(cloneNode(funcDef->children[0].get()));
+        funcChunk = compileFunction(&fn, keel::move(sourceCode), origin);
+    }
+
+    UserFunction uf;
+    uf.name = keel::String::from(qualifiedName);
+    uf.params = funcDef->paramNames.clone();
+    uf.returns = funcDef->returnNames.clone();
+    uf.body = keel::Arc<const ASTNode>(cloneNode(funcDef->children[0].get()));
+    uf.closureEnv = nullptr;
+    uf.fileSubfuncs = origin.fileSubfuncs;
+
+    auto funcChunkArc = keel::make_arc<BytecodeChunk>(keel::move(funcChunk));
+    host_.publishWorkspaceChunk(keel::String::from(qualifiedName), keel::move(funcChunkArc));
+    host_.adoptUserFunction(qualifiedName, keel::move(uf), /*scriptScope=*/false);
+}
+
+const BytecodeChunk *Compiler::ensureClassMethodCompiled(const UserFunction &uf) const
 {
     if (const BytecodeChunk *existing = host_.findCompiledChunk(uf.name))
         return existing;
@@ -148,19 +143,11 @@ const BytecodeChunk *Compiler::ensureClassMethodCompiled(const UserFunction &uf)
     fn.returnNames = uf.returns.clone();
     if (uf.body)
         fn.children.push_back(cloneNode(uf.body.get()));
-    BytecodeChunk chunk;
-    {
-        AnonOriginSentry sentry(*this, uf.originKnown, uf.sourceFs.clone(),
-                                 uf.sourceDir.clone(), uf.sourceFile.clone(),
-                                 uf.fileSubfuncs);
-        chunk = compileFunction(&fn);
-    }
+    CompileOrigin origin{uf.originKnown, uf.sourceFs.clone(), uf.sourceDir.clone(),
+                         uf.sourceFile.clone(), uf.fileSubfuncs};
+    BytecodeChunk chunk = compileFunction(&fn, nullptr, origin);
     chunk.name = uf.name.clone();
     chunk.fileSubfuncs = uf.fileSubfuncs;
-    // The method body runs under the classdef file's provenance —
-    // mfilename() inside reports the class file (registerClassDef
-    // stamped it on the UserFunction; inherited methods carry their
-    // declaring class's file).
     chunk.originKnown = uf.originKnown;
     chunk.originFs = uf.sourceFs.clone();
     chunk.originDir = uf.sourceDir.clone();
