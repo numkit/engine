@@ -7,7 +7,6 @@
 #include <keel/math.h>
 #include <keel/memory.h>
 #include <keel/string.h>
-#include "vm/fiber.hpp"
 #include "vm/internal.hpp"
 #include "vm/kernels.hpp"
 #include <numkit/core/types.hpp>
@@ -242,7 +241,7 @@ Value evalColonRangeValue(VmHost &host, Environment *env,
                 if (const auto *colonFn = cls->ops.get("colon")) {
                     Value self = ops[k];
                     Value out[1];
-                    CallContext ctx{&host.engineForCallback(), env};
+                    CallContext ctx = host.makeCallContext(env);
                     (*colonFn)(self, keel::ArrayRef<Value>(ops, nops), 1,
                                keel::MutArrayRef<Value>(out, 1), ctx);
                     return keel::move(out[0]);
@@ -296,7 +295,7 @@ void loadEnd(VmHost &host, CallEnvRef callEnv, const Instruction &I, Value *R)
                     Value::scalar(keel::as<keel::f64>(I.c), host.allocator()),
                     Value::scalar(keel::as<keel::f64>(ndims), host.allocator())};
                 Value out[1];
-                CallContext ctx{&host.engineForCallback(), callEnv.get()};
+                CallContext ctx = host.makeCallContext(callEnv.get());
                 (*endFn)(self, keel::ArrayRef<Value>(eargs, 2), 1,
                          keel::MutArrayRef<Value>(out, 1), ctx);
                 R[I.a] = keel::move(out[0]);
@@ -308,7 +307,7 @@ void loadEnd(VmHost &host, CallEnvRef callEnv, const Instruction &I, Value *R)
                     Value::scalar(keel::as<keel::f64>(I.c + 1), host.allocator()),
                     Value::scalar(keel::as<keel::f64>(ndims), host.allocator())};
                 Value out[1];
-                CallContext ctx{&host.engineForCallback(), callEnv.get()};
+                CallContext ctx = host.makeCallContext(callEnv.get());
                 (*userEndFn)(self, keel::ArrayRef<Value>(eargs, 2), 1,
                              keel::MutArrayRef<Value>(out, 1), ctx);
                 R[I.a] = keel::move(out[0]);
@@ -441,7 +440,7 @@ void callBuiltin(VmHost &host, CallEnvRef callEnv, const Instruction &I, Value *
                     Value self = R[argBase];
                     keel::ArrayRef<Value> rest((na > 1) ? &R[argBase + 1] : nullptr, na - 1);
                     Value out[1];
-                    CallContext ctx{&host.engineForCallback(), env};
+                    CallContext ctx = host.makeCallContext(env);
                     (*mfn)(self, rest, 1, keel::MutArrayRef<Value>(out, 1), ctx);
                     R[I.a] = keel::move(out[0]);
                     return;
@@ -459,7 +458,7 @@ void callBuiltin(VmHost &host, CallEnvRef callEnv, const Instruction &I, Value *
             if (canHint)
                 ob[0] = keel::move(R[I.a]);
             keel::MutArrayRef<Value> os(ob, 1);
-            CallContext ctx{&host.engineForCallback(), env};
+            CallContext ctx = host.makeCallContext(env);
             (*fnPtr)(as, 1, os, ctx);
             R[I.a] = keel::move(ob[0]);
             return;

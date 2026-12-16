@@ -1,4 +1,4 @@
-// src/vm/vm_closure_oop.cpp
+// src/vm/env_sync.cpp
 // Variable sync, frame environment materialization, globals/persistents,
 // callback/closure continuations, and dynamic frame helpers.
 #include <keel/array.h>
@@ -482,6 +482,18 @@ void setFrameDynVars(VmImpl &vm, keel::HashMap<keel::String, Value> *dv)
         if (!fib->frames.empty())
             fib->frames.back().dynVars = dv;
     }
+}
+
+namespace {
+Environment *resolveCallEnvPtr(void *ctx)
+{
+    return currentCallEnv(*static_cast<VmImpl *>(ctx));
+}
+} // namespace
+
+vm_kernels::CallEnvRef makeCallEnvRef(VmImpl &vm) noexcept
+{
+    return vm_kernels::CallEnvRef{resolveCallEnvPtr, &vm};
 }
 
 } // namespace numkit::vm_env

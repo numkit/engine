@@ -9,6 +9,7 @@
 #include <keel/optional.h>
 #include <keel/string.h>
 #include "compiler/bytecode.hpp"
+#include "vm/kernels.hpp"
 #include "vm/vm_host.hpp"
 #include <numkit/value/value.hpp>
 
@@ -35,6 +36,7 @@ void rebuildLocalVarMap(keel::Array<keel::Pair<keel::String, Value>> &out,
                         const BytecodeChunk &chunk, const Value *R, keel::u32 nregs);
 void exportTopLevelVariables(VmImpl &vm);
 
+vm_kernels::CallEnvRef makeCallEnvRef(VmImpl &vm) noexcept;
 Environment *currentCallEnv(VmImpl &vm);
 Environment *materializeFrameEnv(VmImpl &vm, CallFrame &f, const Value *frameRegs);
 Environment *callerEnvAtDepth(VmImpl &vm, keel::i32 n);

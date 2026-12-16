@@ -94,7 +94,7 @@ bool execCallNamedSingleSpan(VmImpl &vm, keel::u16 dstReg, keel::i32 funcIdx,
             if (canHint)
                 ob[0] = keel::move(R[dstReg]);
             keel::MutArrayRef<Value> os(ob, 1);
-            CallContext ctx{&vm.host.engineForCallback(), vm_env::currentCallEnv(vm)};
+            CallContext ctx = vm.host.makeCallContext(vm_env::currentCallEnv(vm));
             (*ce.extFunc)(as, nargoutVal, os, ctx);
             R = vm.activeFiber().frames.back().R;
             R[dstReg] = keel::move(ob[0]);
@@ -119,7 +119,7 @@ bool execCallNamedSingleSpan(VmImpl &vm, keel::u16 dstReg, keel::i32 funcIdx,
                 Value self = AB[0];
                 keel::ArrayRef<Value> rest((NF > 1) ? &AB[1] : nullptr, NF - 1);
                 Value out[1];
-                CallContext ctx{&vm.host.engineForCallback(), vm_env::currentCallEnv(vm)};
+                CallContext ctx = vm.host.makeCallContext(vm_env::currentCallEnv(vm));
                 (*mfn)(self, rest, nargoutVal, keel::MutArrayRef<Value>(out, 1), ctx);
                 R[dstReg] = keel::move(out[0]);
                 return false;
@@ -150,7 +150,7 @@ bool execCallNamedSingleSpan(VmImpl &vm, keel::u16 dstReg, keel::i32 funcIdx,
             }
         }
         keel::ArrayRef<Value> as(AB, NF);
-        CallContext ctx{&vm.host.engineForCallback(), vm_env::currentCallEnv(vm)};
+        CallContext ctx = vm.host.makeCallContext(vm_env::currentCallEnv(vm));
         R[dstReg] = cls->construct(as, ctx);
         return false;
     }
@@ -211,7 +211,7 @@ bool execCallNamedSingleSpan(VmImpl &vm, keel::u16 dstReg, keel::i32 funcIdx,
         if (canHint)
             ob[0] = keel::move(R[dstReg]);
         keel::MutArrayRef<Value> os(ob, 1);
-        CallContext ctx{&vm.host.engineForCallback(), vm_env::currentCallEnv(vm)};
+        CallContext ctx = vm.host.makeCallContext(vm_env::currentCallEnv(vm));
         (*fnPtr)(as, nargoutVal, os, ctx);
         R = vm.activeFiber().frames.back().R;
         R[dstReg] = keel::move(ob[0]);
@@ -305,7 +305,7 @@ bool execCallNamedMultiSpan(VmImpl &vm, keel::u16 outBase, keel::i32 funcIdx,
             Value smallOb[8];
             keel::Array<Value> bigOb;
             Value *obPtr = (nout <= 8) ? smallOb : (bigOb.resize(nout), bigOb.data());
-            CallContext ctx{&vm.host.engineForCallback(), vm_env::currentCallEnv(vm)};
+            CallContext ctx = vm.host.makeCallContext(vm_env::currentCallEnv(vm));
             (*fp)(keel::ArrayRef<Value>(cargsPtr, NF), nout,
                   keel::MutArrayRef<Value>(obPtr, nout), ctx);
             writeMultiOutputs(obPtr);
@@ -342,7 +342,7 @@ bool execCallNamedMultiSpan(VmImpl &vm, keel::u16 outBase, keel::i32 funcIdx,
             Value smallOut[8];
             keel::Array<Value> bigOut;
             Value *outPtr = (nout <= 8) ? smallOut : (bigOut.resize(nout), bigOut.data());
-            CallContext ctx{&vm.host.engineForCallback(), vm_env::currentCallEnv(vm)};
+            CallContext ctx = vm.host.makeCallContext(vm_env::currentCallEnv(vm));
             (*ce.extFunc)(keel::ArrayRef<Value>(AB, NF), nout,
                           keel::MutArrayRef<Value>(outPtr, nout), ctx);
             writeMultiOutputs(outPtr);
@@ -370,7 +370,7 @@ bool execCallNamedMultiSpan(VmImpl &vm, keel::u16 outBase, keel::i32 funcIdx,
                 Value smallOut[8];
                 keel::Array<Value> bigOut;
                 Value *outPtr = (nout <= 8) ? smallOut : (bigOut.resize(nout), bigOut.data());
-                CallContext ctx{&vm.host.engineForCallback(), vm_env::currentCallEnv(vm)};
+                CallContext ctx = vm.host.makeCallContext(vm_env::currentCallEnv(vm));
                 (*mfn)(self, rest, nout, keel::MutArrayRef<Value>(outPtr, nout), ctx);
                 writeMultiOutputs(outPtr);
                 return false;
@@ -429,7 +429,7 @@ bool execCallNamedMultiSpan(VmImpl &vm, keel::u16 outBase, keel::i32 funcIdx,
         Value smallOut[8];
         keel::Array<Value> bigOut;
         Value *outPtr = (nout <= 8) ? smallOut : (bigOut.resize(nout), bigOut.data());
-        CallContext ctx{&vm.host.engineForCallback(), vm_env::currentCallEnv(vm)};
+        CallContext ctx = vm.host.makeCallContext(vm_env::currentCallEnv(vm));
         (*fnPtr)(keel::ArrayRef<Value>(AB, NF), nout,
                  keel::MutArrayRef<Value>(outPtr, nout), ctx);
         writeMultiOutputs(outPtr);

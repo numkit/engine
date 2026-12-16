@@ -1,4 +1,4 @@
-// src/vm/vm_helpers_idx_set.cpp
+// src/vm/index_set_ops.cpp
 // Slow/ND indexed assignment helpers for VM dispatch.
 #include <keel/algo.h>
 #include <keel/array.h>

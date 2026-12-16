@@ -1,4 +1,4 @@
-// src/vm/vm_tiled_loop.cpp
+// src/vm/tiled_loop.cpp
 //
 // General-purpose column-tiled / row-tiled parallel SIMD recurrence loop executor
 // for 2D slice loops (`FOR_INIT_RANGE .. FOR_NEXT` with `ROW_GET`/`ROW_SET` or

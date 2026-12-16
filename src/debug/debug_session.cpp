@@ -195,15 +195,15 @@ struct DebugSession::Impl
                   })
                 : Engine::ClearScreenFunc([]() {}));
         lastEvalValue = Value();
-        try {
-            lastEvalValue = engine.eval(code);
-        } catch (const keel::Exception &e) {
-            evalOutput = keel::format("Error: {}", e.what());
+        keel::HashSet<keel::String> touchedNames;
+        {
+            Environment::WriteLogGuard writeGuard(genv, &touchedNames);
+            try {
+                lastEvalValue = engine.eval(code);
+            } catch (const keel::Exception &e) {
+                evalOutput = keel::format("Error: {}", e.what());
+            }
         }
-
-        keel::HashMap<keel::String, Value> innerAssigned;
-        for (const auto &[n, v] : engine.vm_->lastVarMap())
-            innerAssigned.put(n.clone(), v);
 
         engine.vm_->restorePausedState(keel::move(savedVMState));
 
@@ -251,20 +251,21 @@ struct DebugSession::Impl
             };
 
             for (const auto &name : injectedNames) {
-                if (const Value *vp = innerAssigned.get(name)) {
-                    if (vp->isUnset() || vp->isDeleted())
+                if (!nowNames.contains(name)) {
+                    ws.remove(name);
+                } else if (touchedNames.contains(name) && !isTransientPseudo(name)) {
+                    const Value *vp = genv.getLocal(name);
+                    if (!vp || vp->isUnset() || vp->isDeleted())
                         ws.remove(name);
                     else
                         ws.set(name, *vp);
-                } else if (!nowNames.contains(name)) {
-                    ws.remove(name);
                 }
             }
-            for (auto [name, val] : innerAssigned) {
+            for (const auto &name : touchedNames) {
                 if (injectedNames.contains(name) || isTransientPseudo(name))
                     continue;
-                if (!val.isUnset() && !val.isDeleted())
-                    ws.set(name, val);
+                if (const Value *vp = genv.getLocal(name); vp && !vp->isUnset() && !vp->isDeleted())
+                    ws.set(name, *vp);
             }
 
             if (auto *gs = genv.globalsEnv()) {

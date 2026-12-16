@@ -1,17 +1,8 @@
-// src/core/vm_helpers.cpp
-// Extracted cold-path VM dispatch helpers: slow-path operators, object
-// subsref/subsasgn frame pushers, named & indirect call dispatch, indirect
-// indexing, and display/who/whos formatting.
+// src/vm/subs_field_ops.cpp
+// Tier 3 VM operator overloads, object subsref/subsasgn chains, and struct field access.
 #include <keel/array.h>
-#include <keel/algo.h>
-#include <keel/memory.h>
-#include <keel/math.h>
-#include <keel/complex.h>
 #include <keel/core.h>
 #include <keel/format.h>
-#include <keel/hash_map.h>
-#include <keel/hash_set.h>
-#include <keel/optional.h>
 #include <keel/ref.h>
 #include <keel/smart_ptr.h>
 #include <keel/string.h>
@@ -227,7 +218,7 @@ void execFieldGetOrCreate(VmImpl &vm, keel::u16 dstReg, keel::u16 objReg, keel::
     if (R[objReg].isObject()) {
         const BuiltinClass *cls = vm.host.findClass(objects::classNameRef(R[objReg]));
         if (cls && cls->propGet) {
-            CallContext ctx{&vm.host.engineForCallback(), vm_env::currentCallEnv(vm)};
+            CallContext ctx = vm.host.makeCallContext(vm_env::currentCallEnv(vm));
             Value out;
             if (cls->propGet(R[objReg], fname, out, ctx)) {
                 R[dstReg] = keel::move(out);

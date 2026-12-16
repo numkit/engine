@@ -1,32 +1,20 @@
-﻿// src/core/vm_helpers.cpp
-// Extracted cold-path VM dispatch helpers: slow-path operators, object
-// subsref/subsasgn frame pushers, named & indirect call dispatch, indirect
-// indexing, and display/who/whos formatting.
-#include <keel/array.h>
+﻿// src/vm/indirect_index.cpp
+// Tier 1 VM indirect indexing and expression value display kernels.
 #include <keel/algo.h>
-#include <keel/memory.h>
-#include <keel/math.h>
-#include <keel/complex.h>
+#include <keel/array.h>
 #include <keel/core.h>
 #include <keel/format.h>
-#include <keel/hash_map.h>
-#include <keel/hash_set.h>
-#include <keel/optional.h>
-#include <keel/ref.h>
-#include <keel/smart_ptr.h>
 #include <keel/string.h>
-#include "vm/vm.hpp"
-#include <numkit/value/error.hpp>
-#include <numkit/core/engine.hpp>
-#include <numkit/value/index.hpp>
-#include <numkit/value/shape_ops.hpp>
-#include <numkit/value/text_format.hpp>
-#include <numkit/value/subscripts.hpp>
-#include <numkit/value/tensor_ops.hpp>
-#include <numkit/value/cell_ops.hpp>
-#include <numkit/value/coercions.hpp>
 #include "vm/internal.hpp"
 #include "vm/kernels.hpp"
+#include <numkit/value/cell_ops.hpp>
+#include <numkit/value/coercions.hpp>
+#include <numkit/value/error.hpp>
+#include <numkit/value/index.hpp>
+#include <numkit/value/shape_ops.hpp>
+#include <numkit/value/subscripts.hpp>
+#include <numkit/value/tensor_ops.hpp>
+#include <numkit/value/text_format.hpp>
 
 namespace numkit::vm_kernels {
 

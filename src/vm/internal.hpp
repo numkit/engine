@@ -7,9 +7,7 @@
 #include <keel/format.h>
 #include <keel/string.h>
 #include "compiler/bytecode.hpp"
-#include "vm/vm_host.hpp"
 #include <numkit/value/error.hpp>
-#include <numkit/core/engine.hpp>
 #include <numkit/core/types.hpp>
 #include <numkit/value/index.hpp>
 #include <numkit/value/value.hpp>
@@ -19,6 +17,20 @@
 
 
 namespace numkit {
+
+struct ForState
+{
+    Value range;
+    const keel::f64 *data = nullptr;
+    const void *rawData = nullptr;
+    ValueType rangeType = ValueType::DOUBLE;
+    keel::usize index = 0;
+    keel::usize count = 0;
+    keel::usize rows = 0;
+    bool lazy = false;
+    keel::f64 lazyStart = 0.0;
+    keel::f64 lazyStep = 1.0;
+};
 
 inline bool isColonChar(const Value &v) noexcept
 {

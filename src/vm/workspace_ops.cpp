@@ -315,14 +315,14 @@ bool execAssertDef(VmImpl &vm, const Instruction &I, Value *&R,
     if (resolved.kind == VmResolvedCallable::Kind::External) {
         Value ob[1];
         keel::MutArrayRef<Value> os(ob, 1);
-        CallContext ctx{&vm.host.engineForCallback(), currentCallEnv(vm)};
+        CallContext ctx = vm.host.makeCallContext(currentCallEnv(vm));
         (*resolved.extFunc)(keel::ArrayRef<Value>(nullptr, 0), nout, os, ctx);
         R = vm.activeFiber().frames.back().R;
         R[I.a] = keel::move(ob[0]);
         return false;
     }
     if (resolved.kind == VmResolvedCallable::Kind::ClassCtor) {
-        CallContext ctx{&vm.host.engineForCallback(), currentCallEnv(vm)};
+        CallContext ctx = vm.host.makeCallContext(currentCallEnv(vm));
         R[I.a] = vm.host.constructChecked(resolved.builtinClass,
                                           keel::ArrayRef<Value>(nullptr, 0), ctx);
         R = vm.activeFiber().frames.back().R;
@@ -430,7 +430,7 @@ void execExistVar(VmImpl &vm, const Instruction &I, Value *R,
                          Value::fromString(filter, vm.host.allocator())};
         keel::ArrayRef<Value> as(argv, filter.empty() ? 1u : 2u);
         Value ob[1];
-        CallContext ctx{&vm.host.engineForCallback(), currentCallEnv(vm)};
+        CallContext ctx = vm.host.makeCallContext(currentCallEnv(vm));
         (*fn)(as, 1, keel::MutArrayRef<Value>(ob, 1), ctx);
         if (ob[0].isScalar())
             code = ob[0].toScalar();

@@ -1,7 +1,7 @@
-// src/vm/vm_tiled_analyze.cpp
+// src/vm/tiled_analyze.cpp
 //
 // Static bytecode analysis, abstract register typing, micro-op lowering, and
-// scalar dry-run bounds verification for 2D slice loops (`vm_tiled_loop.cpp`).
+// scalar dry-run bounds verification for 2D slice loops (tiled_loop.cpp).
 // Contains zero thread-pool dispatch code.
 
 #include <keel/algo.h>
@@ -131,7 +131,7 @@ bool analyzeTiledSliceLoop(const BytecodeChunk &chunk,
             return plan.kind[r];
         // Read before written in body -> inspect pre-loop R[r]
         const Value &v = R[r];
-        if (isArithScalarVal(v)) {
+        if (isArithScalar(v)) {
             plan.kind[r] = RegKind::Scalar;
             plan.preloadScalar[r] = true;
             return RegKind::Scalar;
@@ -184,7 +184,7 @@ bool analyzeTiledSliceLoop(const BytecodeChunk &chunk,
                 if (ins.d < 0 || keel::as<keel::usize>(ins.d) >= chunk.constants.size())
                     return false;
                 const Value &cv = chunk.constants[keel::as<keel::usize>(ins.d)];
-                if (!isArithScalarVal(cv))
+                if (!isArithScalar(cv))
                     return false;
                 if (!setWriteKind(ins.a, RegKind::Scalar))
                     return false;
@@ -192,7 +192,7 @@ bool analyzeTiledSliceLoop(const BytecodeChunk &chunk,
                     MicroInstr mi{};
                     mi.op = MicroOp::LoadConst;
                     mi.a = ins.a;
-                    mi.imm = getArithScalarVal(cv);
+                    mi.imm = asScalar(cv);
                     plan.prog.push_back(mi);
                 }
                 break;
@@ -542,7 +542,7 @@ bool analyzeTiledSliceLoop(const BytecodeChunk &chunk,
 
     for (keel::usize r = 0; r < chunk.numRegisters; ++r) {
         if (plan.preloadScalar[r])
-            plan.initScalars[r] = getArithScalarVal(R[r]);
+            plan.initScalars[r] = asScalar(R[r]);
     }
 
     keel::mem_copy(plan.finalScalars, plan.initScalars, chunk.numRegisters * sizeof(keel::f64));

@@ -1,4 +1,4 @@
-// src/vm/vm_frame.cpp
+// src/vm/lifecycle.cpp
 // VM execution lifecycle, re-entrancy via VmFiber stack, and debug/paused-state management.
 #include <keel/array.h>
 #include <keel/algo.h>
@@ -124,13 +124,10 @@ keel::Array<Value> VmImpl::callReentrant(const BytecodeChunk &chunk, keel::Array
         && (reqOuts <= 1u || chunk.returnNames.size() >= reqOuts)) {
         keel::Array<Value> jitOuts;
         jitOuts.resize(reqOuts);
-        const bool jitHit = host.tieredJitFastHook()
-            ? host.tieredJitFastHook()(host.engineForCallback(), chunk.name, chunk.sourceCode->as_ref(),
-                                        chunk.sourceFingerprint(), args, nargout,
-                                        keel::MutArrayRef<Value>(jitOuts.data(), reqOuts))
-            : host.tieredJitHook()(host.engineForCallback(), chunk.name, chunk.sourceCode->as_ref(),
-                                    args, nargout,
-                                    keel::MutArrayRef<Value>(jitOuts.data(), reqOuts));
+        const bool jitHit = host.invokeTieredJit(
+            chunk.name, chunk.sourceCode->as_ref(),
+            chunk.sourceFingerprint(), args, nargout,
+            keel::MutArrayRef<Value>(jitOuts.data(), reqOuts));
         if (jitHit) {
             if (reqOuts == 1u && jitOuts[0].isUnset())
                 jitOuts.clear();

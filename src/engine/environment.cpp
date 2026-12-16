@@ -27,6 +27,8 @@ const Value *Environment::sboFind(keel::StringRef name) const
 
 void Environment::sboSet(keel::StringRef name, Value val)
 {
+    if (writeLog_ && !writeLog_->contains(name))
+        writeLog_->insert(keel::String::from(name));
     // If already overflowed, use map directly
     if (!vars_.empty()) {
         if (Value *existing = vars_.get(name))
@@ -282,6 +284,8 @@ keel::Arc<Environment> Environment::snapshot(keel::Arc<Environment> newParent,
 
 void Environment::remove(keel::StringRef name)
 {
+    if (writeLog_ && !writeLog_->contains(name))
+        writeLog_->insert(keel::String::from(name));
     // If this is a global variable, also remove from globalsEnv
     if (hasGlobals_ && globals_.contains(name) && globalsEnv_) {
         globalsEnv_->remove(name);
@@ -357,6 +361,7 @@ void Environment::reset(Environment *parent, Environment *gs)
     parent_ = parent;
     owningParent_.reset();
     globalsEnv_ = gs;
+    writeLog_ = nullptr;
 }
 
 keel::Array<keel::String> Environment::localNames() const

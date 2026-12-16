@@ -1,20 +1,11 @@
-﻿// src/vm.cpp
+﻿// src/vm/cat_slice_ops.cpp
+// Tier 1 VM horizontal/vertical concatenation and 2D binary-op slice assignment kernels.
 #include <keel/algo.h>
 #include <keel/array.h>
-#include <keel/atomic.h>
+#include <keel/core.h>
 #include <keel/math.h>
 #include <keel/memory.h>
-#include <keel/complex.h>
-#include <keel/core.h>
-#include <keel/format.h>
-#include <keel/hash_map.h>
-#include <keel/hash_set.h>
-#include <keel/optional.h>
-#include <keel/ref.h>
-#include <keel/smart_ptr.h>
 #include <keel/string.h>
-#include <keel/thread_pool.h>
-#include <keel/utf8.h>
 #include <keel/vmath.h>
 
 #include "vm/internal.hpp"
@@ -41,7 +32,7 @@ void catOp(VmHost &host, CallEnvRef callEnv, const Instruction &I, Value *R, con
                             if (const auto *catFn = cls->ops.get("horzcat")) {
                                 Value self = R[I.b];
                                 Value out[1];
-                                CallContext ctx{&host.engineForCallback(), callEnv.get()};
+                                CallContext ctx = host.makeCallContext(callEnv.get());
                                 (*catFn)(self, keel::ArrayRef<Value>(&R[I.b + 1], I.c - 1), 1,
                                          keel::MutArrayRef<Value>(out, 1), ctx);
                                 R[I.a] = keel::move(out[0]);
@@ -77,7 +68,7 @@ void catOp(VmHost &host, CallEnvRef callEnv, const Instruction &I, Value *R, con
                         if (const auto *catFn = cls->ops.get("horzcat")) {
                             Value self = dst;
                             Value out[1];
-                            CallContext ctx{&host.engineForCallback(), callEnv.get()};
+                            CallContext ctx = host.makeCallContext(callEnv.get());
                             (*catFn)(self, keel::ArrayRef<Value>(&elems[1], 1), 1,
                                      keel::MutArrayRef<Value>(out, 1), ctx);
                             R[I.a] = keel::move(out[0]);
@@ -101,7 +92,7 @@ void catOp(VmHost &host, CallEnvRef callEnv, const Instruction &I, Value *R, con
                             if (const auto *catFn = cls->ops.get("vertcat")) {
                                 Value self = R[I.b];
                                 Value out[1];
-                                CallContext ctx{&host.engineForCallback(), callEnv.get()};
+                                CallContext ctx = host.makeCallContext(callEnv.get());
                                 (*catFn)(self, keel::ArrayRef<Value>(&R[I.b + 1], I.c - 1), 1,
                                          keel::MutArrayRef<Value>(out, 1), ctx);
                                 R[I.a] = keel::move(out[0]);
@@ -137,7 +128,7 @@ void catOp(VmHost &host, CallEnvRef callEnv, const Instruction &I, Value *R, con
                         if (const auto *catFn = cls->ops.get("vertcat")) {
                             Value self = dst;
                             Value out[1];
-                            CallContext ctx{&host.engineForCallback(), callEnv.get()};
+                            CallContext ctx = host.makeCallContext(callEnv.get());
                             (*catFn)(self, keel::ArrayRef<Value>(&elems[1], 1), 1,
                                      keel::MutArrayRef<Value>(out, 1), ctx);
                             R[I.a] = keel::move(out[0]);
@@ -178,7 +169,7 @@ void catOp(VmHost &host, CallEnvRef callEnv, const Instruction &I, Value *R, con
                     const BuiltinClass *cls = host.findClass(objects::classNameRef(src));
                     keel::usize n = objects::count(src);
                     elems.reserve(n + 1);
-                    CallContext ctx{&host.engineForCallback(), callEnv.get()};
+                    CallContext ctx = host.makeCallContext(callEnv.get());
                     for (keel::usize i = 0; i < n; ++i) {
                         keel::usize idx = i;
                         Value elem = objects::subArray(src, keel::ArrayRef<keel::usize>(&idx, 1), host.allocator());

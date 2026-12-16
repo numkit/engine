@@ -1,4 +1,4 @@
-// src/vm/vm_frame_call.cpp
+// src/vm/frame_call.cpp
 // Non-recursive call-frame push/pop and for-loop variable assignment.
 #include <keel/array.h>
 #include <keel/core.h>
@@ -74,16 +74,12 @@ void VmImpl::pushCallFrame(const BytecodeChunk &funcChunk, const Value *args, ke
         keel::Array<Value> bigOuts;
         Value *outsPtr = (reqOuts <= 8) ? smallOuts : (bigOuts.resize(reqOuts), bigOuts.data());
         const keel::usize effNargout = isMulti ? keel::as<keel::usize>(nout) : nargout;
-        const bool jitHit = host.tieredJitFastHook()
-            ? host.tieredJitFastHook()(host.engineForCallback(), funcChunk.name, funcChunk.sourceCode->as_ref(),
-                                       funcChunk.sourceFingerprint(),
-                                       keel::ArrayRef<Value>(argsPtr, pc),
-                                       effNargout,
-                                       keel::MutArrayRef<Value>(outsPtr, reqOuts))
-            : host.tieredJitHook()(host.engineForCallback(), funcChunk.name, funcChunk.sourceCode->as_ref(),
-                                   keel::ArrayRef<Value>(argsPtr, pc),
-                                   effNargout,
-                                   keel::MutArrayRef<Value>(outsPtr, reqOuts));
+        const bool jitHit = host.invokeTieredJit(
+            funcChunk.name, funcChunk.sourceCode->as_ref(),
+            funcChunk.sourceFingerprint(),
+            keel::ArrayRef<Value>(argsPtr, pc),
+            effNargout,
+            keel::MutArrayRef<Value>(outsPtr, reqOuts));
         if (jitHit) {
             CallFrame &caller = fib.frames.back();
             if (isMulti) {

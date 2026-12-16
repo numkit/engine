@@ -16,6 +16,7 @@
 #include "engine/callback_builtin.hpp"
 #include "engine/environment.hpp"
 #include "vm/call_cache.hpp"
+#include "vm/internal.hpp"
 #include "vm/vm_host.hpp"
 #include <numkit/value/cell_ops.hpp>
 #include <numkit/value/struct_ops.hpp>
@@ -51,20 +52,6 @@ struct CallFrame
     keel::usize originDepth = 0;
     keel::String scriptFile;
     keel::Arc<VmContinuation> cont;
-};
-
-struct ForState
-{
-    Value range;
-    const keel::f64 *data = nullptr;
-    const void *rawData = nullptr;
-    ValueType rangeType = ValueType::DOUBLE;
-    keel::usize index = 0;
-    keel::usize count = 0;
-    keel::usize rows = 0;
-    bool lazy = false;
-    keel::f64 lazyStart = 0.0;
-    keel::f64 lazyStep = 1.0;
 };
 
 struct TryHandler

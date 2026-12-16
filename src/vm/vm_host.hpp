@@ -1,8 +1,9 @@
 // src/vm/vm_host.hpp
 //
 // Hermetic Engine <-> VM host bridge.
-// Hot-path queries forwarding to Engine public methods or CodeRegistry remain
-// zero-overhead inline; private Engine internals delegate through src/engine/vm_host.cpp.
+// Allocator, code registry, epoch, and CallContext live directly on VmHost
+// without exposing Engine's header to src/vm/; cold Engine forwarders live in
+// src/engine/vm_host.cpp.
 #pragma once
 
 #include <keel/array.h>
@@ -12,13 +13,15 @@
 #include <keel/smart_ptr.h>
 #include <keel/string.h>
 #include "engine/code_registry.hpp"
-#include <numkit/core/engine.hpp>
+#include <numkit/core/fusion_rule.hpp>
 #include <numkit/core/types.hpp>
+#include <numkit/value/text_format.hpp>
 #include <numkit/value/value.hpp>
 
 namespace numkit {
 
 class DebugController;
+class Engine;
 class Environment;
 struct CallbackBuiltin;
 
@@ -44,58 +47,51 @@ struct VmResolvedHandle
 class VmHost
 {
 public:
-    VmHost(Engine &engine, const CodeRegistry &codeReg) noexcept
-        : eng_(engine)
-        , code_(codeReg)
-    {}
+    VmHost(Engine &engine, const CodeRegistry &codeReg) noexcept;
 
     // ── Allocator, cancellation, and compiled-code registry ─────────────
-    keel::Allocator *allocator() const noexcept { return eng_.allocator(); }
-    void checkCancelled() const { eng_.checkCancelled(); }
-    keel::i32 maxRecursionDepth() const noexcept { return eng_.maxRecursionDepth(); }
+    keel::Allocator *allocator() const noexcept { return alloc_; }
+    void checkCancelled() const;
+    keel::i32 maxRecursionDepth() const noexcept;
     const CodeRegistry &code() const noexcept { return code_; }
-    keel::u64 callCacheEpoch() const noexcept { return eng_.callCacheEpoch(); }
+    keel::u64 callCacheEpoch() const noexcept { return code_.epoch(); }
 
     // ── Execution environments & reserved names ─────────────────────────
-    Environment &workspaceEnv() const { return eng_.workspaceEnv(); }
-    Environment &constantsEnv() const { return eng_.constantsEnv(); }
-    bool isReservedName(keel::StringRef name) const { return eng_.isReservedName(name); }
+    Environment &workspaceEnv() const;
+    Environment &constantsEnv() const;
+    bool isReservedName(keel::StringRef name) const;
     Environment &globalsEnv() const;
     const keel::Arc<Environment> &globalsEnvPtr() const;
     keel::HashMap<keel::String, Value> &persistentBucket(keel::StringRef funcName);
     const keel::Arc<keel::HashMap<keel::String, Value>> &persistentBucketPtr(keel::StringRef funcName);
 
     // ── Handle lifecycle / finalizers ───────────────────────────────────
-    bool hasPendingFinalizers() const noexcept { return eng_.hasPendingFinalizers(); }
-    void drainUnreferencedFinalizers() { eng_.drainUnreferencedFinalizers(); }
+    bool hasPendingFinalizers() const noexcept;
+    void drainUnreferencedFinalizers();
 
     // ── Fusion, JIT, and debugger hooks ─────────────────────────────────
-    bool fusionEnabled() const { return eng_.fusionEnabled(); }
-    const keel::Array<FusionRule> &fusionRules() const { return eng_.fusionRules(); }
+    bool fusionEnabled() const;
+    const keel::Array<FusionRule> &fusionRules() const;
     bool execTreeFusion(keel::usize planId, const Value *operands, keel::usize nOperands,
-                        Value &out, keel::Allocator *mr) const
-    {
-        return eng_.execTreeFusion(planId, operands, nOperands, out, mr);
-    }
-    void noteFusionHit() { eng_.noteFusionHit(); }
+                        Value &out, keel::Allocator *mr) const;
+    void noteFusionHit();
 
-    bool hasTieredJitHook() const noexcept { return eng_.hasTieredJitHook(); }
-    const Engine::TieredJitFastHook &tieredJitFastHook() const noexcept { return eng_.tieredJitFastHook(); }
-    const Engine::TieredJitHook &tieredJitHook() const noexcept { return eng_.tieredJitHook(); }
+    bool hasTieredJitHook() const noexcept;
+    bool hasTieredJitSlowHook() const noexcept;
+    bool invokeTieredJit(keel::StringRef funcName, keel::StringRef sourceText,
+                         keel::u64 sourceFp, keel::ArrayRef<Value> args,
+                         keel::usize nargout, keel::MutArrayRef<Value> outs) const;
+    bool invokeTieredJitTransposed(keel::StringRef funcName, keel::StringRef sourceText,
+                                   keel::ArrayRef<Value> args, keel::usize nargout,
+                                   keel::MutArrayRef<Value> outs) const;
     DebugController *debugController() const noexcept;
 
     // ── Callable, external, and function-handle resolution ──────────────
-    const BuiltinClass *findClass(keel::StringRef name) const { return eng_.findClass(name); }
-    const ExternalFunc *findExternal(keel::StringRef name, const Environment *env = nullptr) const
-    {
-        return eng_.findExternal(name, env);
-    }
-    bool hasExternalFunction(keel::StringRef name) const { return eng_.hasExternalFunction(name); }
-    bool hasFunction(keel::StringRef name) const { return eng_.hasFunction(name); }
-    keel::String formatUndefinedFunctionError(keel::StringRef funcName, keel::StringRef baseMsg) const
-    {
-        return eng_.formatUndefinedFunctionError(funcName, baseMsg);
-    }
+    const BuiltinClass *findClass(keel::StringRef name) const;
+    const ExternalFunc *findExternal(keel::StringRef name, const Environment *env = nullptr) const;
+    bool hasExternalFunction(keel::StringRef name) const;
+    bool hasFunction(keel::StringRef name) const;
+    keel::String formatUndefinedFunctionError(keel::StringRef funcName, keel::StringRef baseMsg) const;
 
     CallbackBuiltin *callbackBuiltin(keel::StringRef name) const;
     const UserFunction *lookupUserFunction(keel::StringRef name, const Environment *env) const;
@@ -116,10 +112,7 @@ public:
 
     // ── Class / Object / Overload bridge ────────────────────────────────
     bool tryObjectSubsref(Value &self, keel::ArrayRef<Value> args, keel::usize nargout,
-                          Value &out, Environment *env) const
-    {
-        return eng_.tryObjectSubsref(self, args, nargout, out, env);
-    }
+                          Value &out, Environment *env) const;
     const UserFunction *classCtor(keel::StringRef className) const;
     const UserFunction *classGetter(keel::StringRef className, keel::StringRef prop) const;
     const UserFunction *classSetter(keel::StringRef className, keel::StringRef prop) const;
@@ -166,32 +159,33 @@ public:
     void displayObject(keel::StringRef name, const Value &obj) const;
 
     // ── Script origin, display/output, and error state ──────────────────
-    keel::usize scriptOriginDepth() const { return eng_.scriptOriginDepth(); }
-    const keel::String *currentScriptOrigin() const { return eng_.currentScriptOrigin(); }
-    const keel::String *currentScriptDir() const { return eng_.currentScriptDir(); }
-    const keel::String *currentScriptFile() const { return eng_.currentScriptFile(); }
-    void pushScriptOrigin(keel::StringRef fsName, keel::StringRef scriptDir, keel::StringRef scriptFile)
-    {
-        eng_.pushScriptOrigin(fsName, scriptDir, scriptFile);
-    }
-    void truncateScriptOrigins(keel::usize depth) { eng_.truncateScriptOrigins(depth); }
+    keel::usize scriptOriginDepth() const;
+    const keel::String *currentScriptOrigin() const;
+    const keel::String *currentScriptDir() const;
+    const keel::String *currentScriptFile() const;
+    void pushScriptOrigin(keel::StringRef fsName, keel::StringRef scriptDir, keel::StringRef scriptFile);
+    void truncateScriptOrigins(keel::usize depth);
 
-    DisplayFormat displayFormat() const noexcept { return eng_.displayFormat(); }
-    void outputText(keel::StringRef s) { eng_.outputText(s); }
+    DisplayFormat displayFormat() const noexcept;
+    void outputText(keel::StringRef s);
 
-    Value lastError() const { return eng_.lastError(); }
-    void setLastError(const Value &errStruct) { eng_.setLastError(errStruct); }
+    Value lastError() const;
+    void setLastError(const Value &errStruct);
     const keel::Array<CallStackFrame> &lastErrorStack() const;
     void setLastErrorStack(keel::Array<CallStackFrame> stack) const;
     keel::Array<CallStackFrame> takeLastErrorStack() const;
     void recordLastError(keel::StringRef msg, keel::StringRef id, keel::ArrayRef<CallStackFrame> stack) const;
     Value takePendingThrowCause() const;
 
-    // Callback-adapter escape hatch (CallContext & TieredJitHook signatures expose Engine&).
+    // Zero-overhead CallContext & callback-adapter helpers (no Engine header required).
+    PluginContext *pluginContext() const noexcept { return pluginCtx_; }
+    CallContext makeCallContext(Environment *env) const noexcept { return CallContext{pluginCtx_, env}; }
     Engine &engineForCallback() const noexcept { return eng_; }
 
 private:
     Engine &eng_;
+    PluginContext *pluginCtx_;
+    keel::Allocator *alloc_;
     const CodeRegistry &code_;
 };
 

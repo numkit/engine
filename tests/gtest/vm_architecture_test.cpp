@@ -159,9 +159,24 @@ TEST_F(VmArchitectureTest, ZeroCopyDebugPauseEvalAndResume)
     EXPECT_TRUE(dbg.frameDown());
     EXPECT_EQ(dbg.selectedFrame(), 0u);
 
-    // Zero-copy live mutation of local variable in paused register frame.
-    dbg.eval("t = 50;");
+    // Zero-copy live mutation via multi-statement debug eval in paused register frame.
+    EXPECT_NE(dbg.eval("t = 50; dbgExtra = pi; t").find("50"), keel::kInvalidIndex);
     EXPECT_NE(dbg.eval("t").find("50"), keel::kInvalidIndex);
+    {
+        auto snap = dbg.snapshot();
+        bool hasExtra = false;
+        bool shadowedPi = false;
+        for (const auto &v : snap.variables) {
+            if (v.name == "dbgExtra" && v.value) {
+                hasExtra = true;
+                EXPECT_NEAR(v.value->toScalar(), 3.141592653589793, 1e-12);
+            }
+            if (v.name == "pi")
+                shadowedPi = true;
+        }
+        EXPECT_TRUE(hasExtra);
+        EXPECT_FALSE(shadowedPi);
+    }
 
     st = dbg.resume(DebugAction::Continue);
     EXPECT_EQ(st, ExecStatus::Completed);

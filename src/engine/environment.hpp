@@ -38,6 +38,23 @@ struct Import
 class Environment
 {
 public:
+    class WriteLogGuard
+    {
+    public:
+        WriteLogGuard(Environment &env, keel::HashSet<keel::String> *log) noexcept
+            : env_(env), prev_(env.writeLog_)
+        {
+            env_.writeLog_ = log;
+        }
+        ~WriteLogGuard() noexcept { env_.writeLog_ = prev_; }
+        WriteLogGuard(const WriteLogGuard &) = delete;
+        WriteLogGuard &operator=(const WriteLogGuard &) = delete;
+
+    private:
+        Environment &env_;
+        keel::HashSet<keel::String> *prev_;
+    };
+
     // For normal execution: raw parent pointer (caller guarantees lifetime)
     explicit Environment(Environment *parent = nullptr, Environment *globalsEnv = nullptr);
 
@@ -154,6 +171,7 @@ private:
     keel::Arc<Environment> owningParent_;       // owning, for snapshots only
     Environment *globalsEnv_ = nullptr;
     keel::Arc<keel::HashMap<keel::String, Value>> persistentBucket_;
+    keel::HashSet<keel::String> *writeLog_ = nullptr;
     bool hasGlobals_ = false;
     bool hasPersistents_ = false;
     bool isLexicalScope_ = false;

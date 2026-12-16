@@ -1,6 +1,6 @@
-// src/vm/vm_tiled_internal.hpp
+// src/vm/tiled_internal.hpp
 // Internal types, micro-op definitions, and static analysis interface shared
-// between vm_tiled_analyze.cpp and vm_tiled_loop.cpp.
+// between tiled_analyze.cpp and tiled_loop.cpp.
 #pragma once
 
 #include <keel/array.h>
@@ -8,6 +8,7 @@
 #include <keel/math.h>
 #include <keel/small_array.h>
 #include "compiler/bytecode.hpp"
+#include "vm/internal.hpp"
 #include <numkit/value/value.hpp>
 #include <numkit/value/vm_fast.hpp>
 
@@ -108,16 +109,6 @@ struct TiledLoopPlan
     keel::f64 finalScalars[kMaxFrameRegs] = {};
     keel::SmallArray<MicroInstr, 64> prog;
 };
-
-inline bool isArithScalarVal(const Value &v) noexcept
-{
-    return vm::isDoubleScalar(v) || vm::isLogicalScalar(v);
-}
-
-inline keel::f64 getArithScalarVal(const Value &v) noexcept
-{
-    return vm::fastScalarVal(v);
-}
 
 inline bool isSupportedBuiltin1(FastBuiltinId id) noexcept
 {

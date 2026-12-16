@@ -5,6 +5,38 @@
 
 namespace numkit {
 
+VmHost::VmHost(Engine &engine, const CodeRegistry &codeReg) noexcept
+    : eng_(engine)
+    , pluginCtx_(&engine)
+    , alloc_(engine.allocator())
+    , code_(codeReg)
+{}
+
+void VmHost::checkCancelled() const
+{
+    eng_.checkCancelled();
+}
+
+keel::i32 VmHost::maxRecursionDepth() const noexcept
+{
+    return eng_.maxRecursionDepth();
+}
+
+Environment &VmHost::workspaceEnv() const
+{
+    return eng_.workspaceEnv();
+}
+
+Environment &VmHost::constantsEnv() const
+{
+    return eng_.constantsEnv();
+}
+
+bool VmHost::isReservedName(keel::StringRef name) const
+{
+    return eng_.isReservedName(name);
+}
+
 Environment &VmHost::globalsEnv() const
 {
     return *eng_.globalsEnv_;
@@ -29,6 +61,91 @@ VmHost::persistentBucketPtr(keel::StringRef funcName)
 DebugController *VmHost::debugController() const noexcept
 {
     return eng_.debug_ ? eng_.debug_->controller.get() : nullptr;
+}
+
+bool VmHost::hasPendingFinalizers() const noexcept
+{
+    return eng_.hasPendingFinalizers();
+}
+
+void VmHost::drainUnreferencedFinalizers()
+{
+    eng_.drainUnreferencedFinalizers();
+}
+
+bool VmHost::fusionEnabled() const
+{
+    return eng_.fusionEnabled();
+}
+
+const keel::Array<FusionRule> &VmHost::fusionRules() const
+{
+    return eng_.fusionRules();
+}
+
+bool VmHost::execTreeFusion(keel::usize planId, const Value *operands, keel::usize nOperands,
+                            Value &out, keel::Allocator *mr) const
+{
+    return eng_.execTreeFusion(planId, operands, nOperands, out, mr);
+}
+
+void VmHost::noteFusionHit()
+{
+    eng_.noteFusionHit();
+}
+
+bool VmHost::hasTieredJitHook() const noexcept
+{
+    return eng_.hasTieredJitHook();
+}
+
+bool VmHost::hasTieredJitSlowHook() const noexcept
+{
+    return static_cast<bool>(eng_.tieredJitHook());
+}
+
+bool VmHost::invokeTieredJit(keel::StringRef funcName, keel::StringRef sourceText,
+                             keel::u64 sourceFp, keel::ArrayRef<Value> args,
+                             keel::usize nargout, keel::MutArrayRef<Value> outs) const
+{
+    if (const auto &fast = eng_.tieredJitFastHook())
+        return fast(eng_, funcName, sourceText, sourceFp, args, nargout, outs);
+    if (const auto &slow = eng_.tieredJitHook())
+        return slow(eng_, funcName, sourceText, args, nargout, outs);
+    return false;
+}
+
+bool VmHost::invokeTieredJitTransposed(keel::StringRef funcName, keel::StringRef sourceText,
+                                       keel::ArrayRef<Value> args, keel::usize nargout,
+                                       keel::MutArrayRef<Value> outs) const
+{
+    const auto &slow = eng_.tieredJitHook();
+    return slow ? slow(eng_, funcName, sourceText, args, nargout, outs) : false;
+}
+
+const BuiltinClass *VmHost::findClass(keel::StringRef name) const
+{
+    return eng_.findClass(name);
+}
+
+const ExternalFunc *VmHost::findExternal(keel::StringRef name, const Environment *env) const
+{
+    return eng_.findExternal(name, env);
+}
+
+bool VmHost::hasExternalFunction(keel::StringRef name) const
+{
+    return eng_.hasExternalFunction(name);
+}
+
+bool VmHost::hasFunction(keel::StringRef name) const
+{
+    return eng_.hasFunction(name);
+}
+
+keel::String VmHost::formatUndefinedFunctionError(keel::StringRef funcName, keel::StringRef baseMsg) const
+{
+    return eng_.formatUndefinedFunctionError(funcName, baseMsg);
 }
 
 CallbackBuiltin *VmHost::callbackBuiltin(keel::StringRef name) const
@@ -103,6 +220,12 @@ Value VmHost::callMtimesAccumulate(Value &acc, bool isAdd, const Value &a, keel:
                                    const Value &b, keel::u8 trB, keel::Allocator *mr) const
 {
     return eng_.callMtimesAccumulate(acc, isAdd, a, trA, b, trB, mr);
+}
+
+bool VmHost::tryObjectSubsref(Value &self, keel::ArrayRef<Value> args, keel::usize nargout,
+                              Value &out, Environment *env) const
+{
+    return eng_.tryObjectSubsref(self, args, nargout, out, env);
 }
 
 const UserFunction *VmHost::classCtor(keel::StringRef className) const
@@ -269,6 +392,56 @@ void VmHost::objectStoreSlice(Value &dst, keel::ArrayRef<keel::Array<keel::usize
 void VmHost::displayObject(keel::StringRef name, const Value &obj) const
 {
     eng_.displayObject(name, obj);
+}
+
+keel::usize VmHost::scriptOriginDepth() const
+{
+    return eng_.scriptOriginDepth();
+}
+
+const keel::String *VmHost::currentScriptOrigin() const
+{
+    return eng_.currentScriptOrigin();
+}
+
+const keel::String *VmHost::currentScriptDir() const
+{
+    return eng_.currentScriptDir();
+}
+
+const keel::String *VmHost::currentScriptFile() const
+{
+    return eng_.currentScriptFile();
+}
+
+void VmHost::pushScriptOrigin(keel::StringRef fsName, keel::StringRef scriptDir, keel::StringRef scriptFile)
+{
+    eng_.pushScriptOrigin(fsName, scriptDir, scriptFile);
+}
+
+void VmHost::truncateScriptOrigins(keel::usize depth)
+{
+    eng_.truncateScriptOrigins(depth);
+}
+
+DisplayFormat VmHost::displayFormat() const noexcept
+{
+    return eng_.displayFormat();
+}
+
+void VmHost::outputText(keel::StringRef s)
+{
+    eng_.outputText(s);
+}
+
+Value VmHost::lastError() const
+{
+    return eng_.lastError();
+}
+
+void VmHost::setLastError(const Value &errStruct)
+{
+    eng_.setLastError(errStruct);
 }
 
 const keel::Array<CallStackFrame> &VmHost::lastErrorStack() const

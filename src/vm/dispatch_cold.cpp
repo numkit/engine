@@ -40,11 +40,6 @@ inline void validateDynFieldNameOrThrow(const Value &v)
     }
 }
 
-Environment *resolveCallEnv(void *ctx)
-{
-    return vm_env::currentCallEnv(*static_cast<VmImpl *>(ctx));
-}
-
 } // namespace
 
 bool execForInit(VmImpl &vm, const Instruction &I, Value *R)
@@ -174,7 +169,7 @@ void execRetVarargout(VmImpl &vm, const Instruction &I, Value *R)
 bool execCallTransposedTry(VmImpl &vm, const Instruction &I, Value *&R, CallFrame &frame,
                            keel::Array<CallCacheEntry> &resolvedFuncs)
 {
-    if (!vm.host.tieredJitHook() || !vm.fibers.hasActiveFrames() || vm.debugCtl() != nullptr
+    if (!vm.host.hasTieredJitSlowHook() || !vm.fibers.hasActiveFrames() || vm.debugCtl() != nullptr
         || I.c < 1 || I.c > 15) {
         return false;
     }
@@ -274,8 +269,8 @@ bool execCallTransposedTry(VmImpl &vm, const Instruction &I, Value *&R, CallFram
             smallArgs[k] = R[I.b + k];
         Value        outVal;
         keel::String tName = keel::format("{}{}", tc->name, viewTag);
-        if (vm.host.tieredJitHook()(
-                vm.host.engineForCallback(), tName.as_ref(), tc->sourceCode->as_ref(),
+        if (vm.host.invokeTieredJitTransposed(
+                tName.as_ref(), tc->sourceCode->as_ref(),
                 keel::ArrayRef<Value>(smallArgs, I.c), 1,
                 keel::MutArrayRef<Value>(&outVal, 1))) {
             R      = vm.activeFiber().frames.back().R;
@@ -291,7 +286,7 @@ FrameStep execColdOpcode(VmImpl &vm, const Instruction &I, const Instruction *&i
                          Value *&R, CallFrame &frame, const BytecodeChunk &chunk,
                          keel::Array<CallCacheEntry> &resolvedFuncs)
 {
-    const vm_kernels::CallEnvRef callEnv{resolveCallEnv, &vm};
+    const vm_kernels::CallEnvRef callEnv = vm_env::makeCallEnvRef(vm);
     switch (I.op) {
     case OpCode::COLON:
     case OpCode::COLON3:

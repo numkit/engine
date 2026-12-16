@@ -76,7 +76,7 @@ bool execCellOp(VmImpl &vm, const Instruction &I, Value *R, CallFrame &frame, co
                     Value self = R[I.b];
                     Value args[1] = {R[I.c]};
                     Value out[1];
-                    CallContext ctx{&vm.host.engineForCallback(), vm_env::currentCallEnv(vm)};
+                    CallContext ctx = vm.host.makeCallContext(vm_env::currentCallEnv(vm));
                     (*bgFn)(self, keel::ArrayRef<Value>(args, 1), 1,
                             keel::MutArrayRef<Value>(out, 1), ctx);
                     R[I.a] = keel::move(out[0]);
@@ -133,7 +133,7 @@ bool execCellOp(VmImpl &vm, const Instruction &I, Value *R, CallFrame &frame, co
                     Value self = R[I.b];
                     Value args[2] = {R[I.c], R[I.e]};
                     Value out[1];
-                    CallContext ctx{&vm.host.engineForCallback(), vm_env::currentCallEnv(vm)};
+                    CallContext ctx = vm.host.makeCallContext(vm_env::currentCallEnv(vm));
                     (*bgFn)(self, keel::ArrayRef<Value>(args, 2), 1,
                             keel::MutArrayRef<Value>(out, 1), ctx);
                     R[I.a] = keel::move(out[0]);
@@ -214,7 +214,7 @@ bool execCellOp(VmImpl &vm, const Instruction &I, Value *R, CallFrame &frame, co
                 if (const auto *bsFn = cls->methods.get("__brace_set")) {
                     Value args[2] = {R[I.b], R[I.c]};
                     Value out[1];
-                    CallContext ctx{&vm.host.engineForCallback(), vm_env::currentCallEnv(vm)};
+                    CallContext ctx = vm.host.makeCallContext(vm_env::currentCallEnv(vm));
                     (*bsFn)(R[I.a], keel::ArrayRef<Value>(args, 2), 0,
                             keel::MutArrayRef<Value>(out, 1), ctx);
                     break;
@@ -282,7 +282,7 @@ bool execCellOp(VmImpl &vm, const Instruction &I, Value *R, CallFrame &frame, co
                 if (const auto *bsFn = cls->methods.get("__brace_set")) {
                     Value args[3] = {R[I.b], R[I.c], R[I.e]};
                     Value out[1];
-                    CallContext ctx{&vm.host.engineForCallback(), vm_env::currentCallEnv(vm)};
+                    CallContext ctx = vm.host.makeCallContext(vm_env::currentCallEnv(vm));
                     (*bsFn)(R[I.a], keel::ArrayRef<Value>(args, 3), 0,
                             keel::MutArrayRef<Value>(out, 1), ctx);
                     break;

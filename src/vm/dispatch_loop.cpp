@@ -16,13 +16,6 @@
 
 namespace numkit {
 
-namespace {
-Environment *resolveCallEnv(void *ctx)
-{
-    return vm_env::currentCallEnv(*static_cast<VmImpl *>(ctx));
-}
-} // namespace
-
 ExecStatus VmImpl::dispatchLoop()
 {
     VmFiber *fibPtr = fibers.current();
@@ -42,7 +35,7 @@ enter_frame:
         const Instruction *end = chunk.code.data() + chunk.code.size();
         auto *R = frame.R;
         auto &resolvedFuncs = fib.chunkCache.forChunk(frame.chunk);
-        const vm_kernels::CallEnvRef callEnv{resolveCallEnv, this};
+        const vm_kernels::CallEnvRef callEnv = vm_env::makeCallEnvRef(*this);
 
     try {
         auto *dbgCtl = debugCtl(); // hoist out of hot loop

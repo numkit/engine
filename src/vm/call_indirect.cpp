@@ -20,13 +20,6 @@
 
 namespace numkit::vm_exec {
 
-namespace {
-Environment *resolveCallEnv(void *ctx)
-{
-    return vm_env::currentCallEnv(*static_cast<VmImpl *>(ctx));
-}
-} // namespace
-
 bool execCallIndirect(VmImpl &vm, const Instruction &I, Value *R,
                       CallFrame &frame, const Instruction *ip)
 {
@@ -91,7 +84,7 @@ bool execCallIndirectSpan(VmImpl &vm, const Value &target, keel::u16 dstReg,
         }
         return false;
     }
-    const vm_kernels::CallEnvRef callEnv{resolveCallEnv, &vm};
+    const vm_kernels::CallEnvRef callEnv = vm_env::makeCallEnvRef(vm);
     vm_kernels::indirectIndexSpan(vm.host, callEnv, target, dstReg, AB, na, R);
     return false;
 }
@@ -200,7 +193,7 @@ bool dispatchFuncHandle(VmImpl &vm, const Value &fh, const Value *userArgs,
         Value smallOut[8];
         keel::Array<Value> bigOut;
         Value *outPtr = (bufN <= 8u) ? smallOut : (bigOut.resize(bufN), bigOut.data());
-        CallContext ctx{&vm.host.engineForCallback(), vm_env::currentCallEnv(vm)};
+        CallContext ctx = vm.host.makeCallContext(vm_env::currentCallEnv(vm));
         (*res.extFunc)(keel::ArrayRef<Value>(argsPtr, totalArgs), nout,
                        keel::MutArrayRef<Value>(outPtr, bufN), ctx);
         if (isMulti) {
@@ -217,7 +210,7 @@ bool dispatchFuncHandle(VmImpl &vm, const Value &fh, const Value *userArgs,
     case VmResolvedHandle::Kind::ClassCtor: {
         if (isMulti && nout > 1)
             throw numkit::Error("Too many output arguments.");
-        CallContext ctx{&vm.host.engineForCallback(), vm_env::currentCallEnv(vm)};
+        CallContext ctx = vm.host.makeCallContext(vm_env::currentCallEnv(vm));
         Value obj = res.builtinClass->construct(
             keel::ArrayRef<Value>(argsPtr, totalArgs), ctx);
         if (!isMulti || nout > 0)
@@ -250,7 +243,7 @@ bool execCallIndirectMulti(VmImpl &vm, const Instruction &I, Value *R,
             for (keel::usize i = 0; i < na; ++i)
                 argsBuf[i] = R[argBase + i];
             keel::Array<Value> outBuf(nout);
-            CallContext ctx{&vm.host.engineForCallback(), vm_env::currentCallEnv(vm)};
+            CallContext ctx = vm.host.makeCallContext(vm_env::currentCallEnv(vm));
             cls->subsref(R[fhReg], keel::ArrayRef<Value>(argsBuf.data(), na), nout,
                          keel::MutArrayRef<Value>(outBuf.data(), nout), ctx);
             for (keel::u16 i = 0; i < nout; ++i)
@@ -320,14 +313,14 @@ bool execCallMethod(VmImpl &vm, const Instruction &I, Value *R,
                 Value self = obj;
                 keel::ArrayRef<Value> args(argPtr, argN);
                 Value out[1];
-                CallContext ctx{&vm.host.engineForCallback(), vm_env::currentCallEnv(vm)};
+                CallContext ctx = vm.host.makeCallContext(vm_env::currentCallEnv(vm));
                 (*mfn)(self, args, 1, keel::MutArrayRef<Value>(out, 1), ctx);
                 R[I.a] = keel::move(out[0]);
                 return false;
             }
         }
         Value out;
-        CallContext ctx{&vm.host.engineForCallback(), vm_env::currentCallEnv(vm)};
+        CallContext ctx = vm.host.makeCallContext(vm_env::currentCallEnv(vm));
         if (!cls || !cls->propGet || !cls->propGet(obj, mname, out, ctx))
             throw numkit::Error(
                 keel::format("No appropriate property '{}' for class '{}'",
@@ -416,7 +409,7 @@ bool execCallMethodMulti(VmImpl &vm, const Instruction &I, Value *R,
     Value self = obj;
     keel::ArrayRef<Value> args(argPtr, argN);
     keel::Array<Value> outBuf(nout);
-    CallContext ctx{&vm.host.engineForCallback(), vm_env::currentCallEnv(vm)};
+    CallContext ctx = vm.host.makeCallContext(vm_env::currentCallEnv(vm));
     (*mfn)(self, args, nout, keel::MutArrayRef<Value>(outBuf.data(), nout), ctx);
     for (keel::u16 i = 0; i < nout; ++i)
         if (outBuf[i].isUnset())

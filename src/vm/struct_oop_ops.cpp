@@ -1,4 +1,4 @@
-// src/vm/vm_exec_struct.cpp
+// src/vm/struct_oop_ops.cpp
 // Extracted VM opcode execution helpers: struct/object element ops, closures/upvalues,
 // superclass calls, indirect flatten calls, dynamic var lookup/clear/exist, throw.
 #include <keel/array.h>
