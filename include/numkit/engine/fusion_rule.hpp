@@ -1,11 +1,11 @@
-// modules/numkit/include/numkit/engine/fusion_rule.hpp
+// include/numkit/engine/fusion_rule.hpp
 //
 // Element-wise fusion rule registry — the GENERIC, domain-free half of VM
 // element-wise fusion. The engine owns a list of FusionRule; the standard
-// library (bundle) registers concrete rules (idiom → ops kernel). The engine
-// and both backends iterate the rules without knowing any specific idiom, so
-// adding a fused idiom later touches only the kernel (ops/) and its rule
-// (bundle/) — never core.
+// library (bundle) registers concrete rules (idiom -> keel::vmath kernel).
+// The engine and both backends iterate the rules without knowing any specific
+// idiom, so adding a fused idiom later touches only the kernel (keel::vmath)
+// and its rule (bundle/) — never engine.
 //
 // Each rule is two closures:
 //   * match    — pure AST inspection: is this node the idiom? If so, return the
@@ -17,7 +17,7 @@
 //                to the ordinary per-op path. The fast path is computed
 //                bit-identically to that path, so fused == unfused.
 //
-// The `execute` closure is where the type/shape guard and the ops-kernel call
+// The `execute` closure is where the type/shape guard and the SIMD-kernel call
 // live, so core needs no knowledge of kernel signatures (the bundle captures
 // them). This is what makes new idioms purely additive — see FUSE_EWISE.
 

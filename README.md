@@ -81,10 +81,10 @@ NumKit is organized as a modular ecosystem under [`github.com/numkit`](https://g
 
 | Repository | Layer | Description |
 |---|---|---|
-| **[numkit/value](https://github.com/numkit/value)** | Foundation (L0) | N-dimensional array container (`Value`), PMR memory arenas, type traits, `argcheck` |
-| **[numkit/sys](https://github.com/numkit/sys)** | Foundation (L0) | Virtual filesystem (`FsContext`), OS process runner, toolchain discovery (`zig c++`, `msvc`, `clang`, `gcc`, `cmake`, `ninja`), and C-ABI plugin interface |
-| **[numkit/ops](https://github.com/numkit/ops)** | Compute (L1) | Engine-free SIMD kernels (Google Highway), BLAS 1/2/3, LAPACK decompositions, FFT, ODE/optimization solvers, RNG, and image I/O |
-| **[numkit/numkit](https://github.com/numkit/numkit)** | Core Engine (L2) | Lexer, Parser, AST, TreeWalker, Bytecode VM, `ReactiveSession`, built-in language library, `pkg` manager, and `numkit` CLI/REPL |
+| **[numkit/value](https://github.com/numkit/value)** | Foundation (L0) | N-dimensional array container (`Value`), PMR memory arenas, type traits, `argcheck`, N-D coercions |
+| **[numkit/sys](https://github.com/numkit/sys)** | Foundation (L0) | Virtual filesystem (`FsContext`), RNG context, OS process runner, toolchain discovery (`zig c++`, `msvc`, `clang`, `gcc`, `cmake`, `ninja`), and C-ABI plugin interface |
+| **[numkit/math](https://github.com/numkit/math)**, **[linalg](https://github.com/numkit/linalg)**, **[dsp](https://github.com/numkit/dsp)**, **[ode](https://github.com/numkit/ode)**, **[optim](https://github.com/numkit/optim)** | Domain Core (L1.5) | C++20 `Value` libraries backed by `keelcpp` SIMD/BLAS/LAPACK/FFT and `stemcpp` solvers |
+| **[numkit/engine](https://github.com/numkit/engine)** | Core Engine (L2) | Lexer, Parser, AST, TreeWalker, Bytecode VM, `ReactiveSession`, built-in language library, and runtime host interfaces |
 | **[numkit/codegen](https://github.com/numkit/codegen)** | AOT Transpiler (L2) | Ahead-of-time C++17 transpiler (`numkit-codegen`), static type inference, and C-ABI runtime bridge |
 | **[numkit/signal](https://github.com/numkit/signal)** | Toolbox Plugin | Digital Signal Processing (filtering, spectral analysis, multirate, windows, transforms) |
 | **[numkit/control](https://github.com/numkit/control)** | Toolbox Plugin | Control Systems (`tf`, `ss`, `zpk`, LQR/Kalman, frequency/time response) |
@@ -101,8 +101,8 @@ NumKit is organized as a modular ecosystem under [`github.com/numkit`](https://g
 ## Manual CMake Build
 
 ```bash
-git clone https://github.com/numkit/numkit.git
-cd numkit
+git clone https://github.com/numkit/engine.git
+cd engine
 cmake -B build -S . -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release --parallel
 ```
