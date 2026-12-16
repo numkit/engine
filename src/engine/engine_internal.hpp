@@ -9,6 +9,7 @@
 #include <keel/small_array.h>
 #include <keel/smart_ptr.h>
 #include <keel/string.h>
+#include "common/user_function.hpp"
 #include <numkit/engine/engine.hpp>
 #include <numkit/engine/fusion_rule.hpp>
 #include <numkit/engine/types.hpp>

@@ -4,8 +4,6 @@
 #include <keel/core.h>
 #include "compiler/compiler.hpp"
 #include "compiler/compiler_internal.hpp"
-#include "engine/environment.hpp"
-#include <numkit/engine/engine.hpp>
 #include <numkit/value/error.hpp>
 
 namespace numkit {
@@ -71,7 +69,7 @@ bool Compiler::tryCompileChainedSubsref(const ASTNode *node, keel::u16 &outReg)
         const keel::String &rname = cur->strValue;
         const bool isVar = varRegisters_.contains(rname)
                            || upvalueRegs_.contains(rname)
-                           || (isTopLevel_ && engine_.workspaceEnv().getLocal(rname) != nullptr);
+                           || (isTopLevel_ && host_.hasWorkspaceLocalVar(rname));
         if (!isVar)
             return false;
     }

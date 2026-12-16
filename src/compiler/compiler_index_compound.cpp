@@ -8,8 +8,7 @@
 #include <keel/array.h>
 #include "compiler/compiler.hpp"
 #include "compiler/compiler_internal.hpp"
-#include "engine/stack_guard.hpp"
-#include <numkit/engine/engine.hpp>
+#include "common/stack_guard.hpp"
 #include <numkit/value/error.hpp>
 
 namespace numkit {

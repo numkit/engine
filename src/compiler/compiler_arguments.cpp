@@ -5,7 +5,6 @@
 #include <keel/array.h>
 #include "compiler/compiler.hpp"
 #include "compiler/compiler_internal.hpp"
-#include <numkit/engine/engine.hpp>
 #include <numkit/value/fn_handle.hpp>
 
 namespace numkit {
@@ -122,7 +121,7 @@ void Compiler::compileArgumentsPrologue(const ASTNode *bodyRoot)
                     keel::StringRef sub = resolveFileSubfunc(v->strValue);
                     Value fh = fn_handle::create(
                         sub.empty() ? v->strValue.as_ref() : sub,
-                        engine_.allocator());
+                        host_.allocator());
                     keel::i32 constIdx = appendConstant(keel::move(fh));
                     keel::u16 dst = tempReg();
                     emitAD(OpCode::LOAD_CONST, dst, constIdx);
@@ -256,11 +255,11 @@ void Compiler::compileArgumentsPrologue(const ASTNode *bodyRoot)
                 keel::u16 hasDefR = tempReg();
                 if (decl->elseBranch) {
                     defR = compileNode(decl->elseBranch.get());
-                    emitAD(OpCode::LOAD_CONST, hasDefR, appendConstant(Value::logicalScalar(true, engine_.allocator())));
+                    emitAD(OpCode::LOAD_CONST, hasDefR, appendConstant(Value::logicalScalar(true, host_.allocator())));
                 } else {
                     defR = tempReg();
                     emitA(OpCode::LOAD_EMPTY, defR);
-                    emitAD(OpCode::LOAD_CONST, hasDefR, appendConstant(Value::logicalScalar(false, engine_.allocator())));
+                    emitAD(OpCode::LOAD_CONST, hasDefR, appendConstant(Value::logicalScalar(false, host_.allocator())));
                 }
                 keel::u16 fieldArgs[6] = {fNameR, clsR, dimsR, valsR, defR, hasDefR};
                 nvSchemas.push_back(

@@ -8,9 +8,7 @@
 #include <keel/array.h>
 #include "compiler/compiler.hpp"
 #include "compiler/compiler_internal.hpp"
-#include "engine/environment.hpp"
-#include "engine/stack_guard.hpp"
-#include <numkit/engine/engine.hpp>
+#include "common/stack_guard.hpp"
 #include <numkit/value/error.hpp>
 
 namespace numkit {
@@ -320,7 +318,7 @@ keel::u16 Compiler::compileFieldAccess(const ASTNode *node)
             const keel::String &rootName = root->strValue;
             const bool isLocalVar = varRegisters_.contains(rootName)
                                     || upvalueRegs_.contains(rootName);
-            const bool isWsVar = isTopLevel_ && engine_.workspaceEnv().getLocal(rootName) != nullptr;
+            const bool isWsVar = isTopLevel_ && host_.hasWorkspaceLocalVar(rootName);
             if (!isLocalVar && !isWsVar) {
                 // Split into dotted segments. Normally the whole name is one
                 // qualified reference (`pkg.sub.fn`, `Class.Const`). But when
@@ -346,9 +344,9 @@ keel::u16 Compiler::compileFieldAccess(const ASTNode *node)
                     return r;
                 };
                 keel::usize prefixLen = segs.size(); // default: the whole name
-                if (segs.size() >= 3 && !engine_.hasExternalFunction(qualified))
+                if (segs.size() >= 3 && !host_.hasExternalFunction(qualified))
                     for (keel::usize k = segs.size() - 1; k >= 2; --k)
-                        if (engine_.hasExternalFunction(join(k))) {
+                        if (host_.hasExternalFunction(join(k))) {
                             prefixLen = k;
                             break;
                         }
@@ -364,10 +362,10 @@ keel::u16 Compiler::compileFieldAccess(const ASTNode *node)
                 // either — they keep the qualified CALL below.
                 // (bugs/closed/lang/dotted-rvalue-on-call-result.md)
                 if (prefixLen == segs.size()
-                    && !engine_.hasExternalFunction(qualified)
-                    && !engine_.findClass(segs[0])
-                    && !engine_.classCtor(segs[0])
-                    && engine_.hasCallableName(segs[0])) {
+                    && !host_.hasExternalFunction(qualified)
+                    && !host_.hasBuiltinClass(segs[0])
+                    && !host_.hasClassCtor(segs[0])
+                    && host_.hasCallableName(segs[0])) {
                     keel::u16 hd = tempReg();
                     keel::u16 argBase = nextReg_;
                     keel::i32 funcIdx = addStringConstant(segs[0]);

@@ -8,9 +8,7 @@
 #include <keel/array.h>
 #include "compiler/compiler.hpp"
 #include "compiler/compiler_internal.hpp"
-#include "engine/environment.hpp"
-#include "engine/stack_guard.hpp"
-#include <numkit/engine/engine.hpp>
+#include "common/stack_guard.hpp"
 #include <numkit/value/error.hpp>
 
 namespace numkit {
@@ -186,7 +184,7 @@ keel::u16 Compiler::compileMultiAssign(const ASTNode *node)
             const keel::String &root = rootIdent->strValue;
             rootIsVar = varRegisters_.contains(root)
                         || upvalueRegs_.contains(root)
-                        || (isTopLevel_ && engine_.workspaceEnv().getLocal(root) != nullptr);
+                        || (isTopLevel_ && host_.hasWorkspaceLocalVar(root));
         }
         auto compileArgsBlock = [&](keel::u16 &argBaseOut, bool splatCsl) {
             // splatCsl: a brace-index arg (obj.method(c{:})) stays an
@@ -220,10 +218,10 @@ keel::u16 Compiler::compileMultiAssign(const ASTNode *node)
             // the dotted name, but the HEAD is a plain callable → the
             // callee is a VALUE (call-then-fields chain, portion 30) and
             // the args index it — fall through to CALL_METHOD_MULTI.
-            && !(rootIdent && engine_.hasCallableName(rootIdent->strValue)
-                 && !engine_.findClass(rootIdent->strValue)
-                 && !engine_.classCtor(rootIdent->strValue)
-                 && !engine_.hasExternalFunction(qualified))) {
+            && !(rootIdent && host_.hasCallableName(rootIdent->strValue)
+                 && !host_.hasBuiltinClass(rootIdent->strValue)
+                 && !host_.hasClassCtor(rootIdent->strValue)
+                 && !host_.hasExternalFunction(qualified))) {
             keel::u16 argBase = 0;
             keel::usize nargs = compileArgsBlock(argBase, /*splatCsl=*/true);
             keel::u16 outBase = reserveRegs(nout);
@@ -326,7 +324,7 @@ keel::u16 Compiler::compileMultiAssign(const ASTNode *node)
         const keel::String &fname = callNode->children[0]->strValue;
         const bool calleeIsVar = varRegisters_.contains(fname)
                                  || upvalueRegs_.contains(fname)
-                                 || (isTopLevel_ && engine_.workspaceEnv().getLocal(fname) != nullptr);
+                                 || (isTopLevel_ && host_.hasWorkspaceLocalVar(fname));
         if (anyBraceArg && !calleeIsVar) {
             keel::Array<keel::u16> argRegs;
             for (keel::usize i = 1; i < callNode->children.size(); ++i)
@@ -392,12 +390,12 @@ keel::u16 Compiler::compileMultiAssign(const ASTNode *node)
 
     bool calleeIsVar = (varRegisters_.contains(funcName)
                         || upvalueRegs_.contains(funcName));
-    if (!calleeIsVar && isTopLevel_ && !engine_.isReservedName(funcName)) {
-        Value *existing = engine_.getVariable(funcName);
+    if (!calleeIsVar && isTopLevel_ && !host_.isReservedName(funcName)) {
+        const Value *existing = host_.lookupWorkspaceVar(funcName);
         if (existing && !existing->isUnset() && !existing->isDeleted()) {
             const bool isCallable = existing->isFuncHandle();
             if (isCallable
-                || (!engine_.isKnownLeafName(funcName) && !engine_.hasFunction(funcName)))
+                || (!host_.isKnownLeafName(funcName) && !host_.hasFunction(funcName)))
                 calleeIsVar = true;
         }
     }

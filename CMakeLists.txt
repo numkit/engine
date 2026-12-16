@@ -69,6 +69,7 @@ endif()
 
 # ── Pure L2 Language Runtime & VM: numkit_engine ──────────────────────────
 file(GLOB NUMKIT_ENGINE_SOURCES CONFIGURE_DEPENDS
+    "src/common/*.cpp"
     "src/frontend/*.cpp"
     "src/compiler/*.cpp"
     "src/vm/*.cpp"

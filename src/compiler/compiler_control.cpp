@@ -8,9 +8,7 @@
 #include <keel/array.h>
 #include "compiler/compiler.hpp"
 #include "compiler/compiler_internal.hpp"
-#include "engine/engine_internal.hpp"
-#include "engine/stack_guard.hpp"
-#include <numkit/engine/engine.hpp>
+#include "common/stack_guard.hpp"
 #include <numkit/value/error.hpp>
 
 namespace numkit {
@@ -105,7 +103,7 @@ keel::u16 Compiler::compileBlock(const ASTNode *node)
         //   t1     = X.'              | permute(X, p1);
         //   t2     = fn(..., t1, ...);
         //   dstVar = t2.'             | ipermute(t2, p1) | permute(t2, inv(p1));
-        if (idx + 2u < node->children.size() && EngineAccess::debugController(engine_) == nullptr) {
+        if (idx + 2u < node->children.size() && !host_.isDebugActive()) {
             const ASTNode *s0 = node->children[idx].get();
             const ASTNode *s1 = node->children[idx + 1u].get();
             const ASTNode *s2 = node->children[idx + 2u].get();
@@ -195,8 +193,8 @@ keel::u16 Compiler::compileBlock(const ASTNode *node)
                     auto isShadowedName = [&](keel::StringRef nm) -> bool {
                         return varRegisters_.contains(nm) || upvalueRegs_.contains(nm)
                                || nestedFuncInfo_.contains(nm)
-                               || (isTopLevel_ && !engine_.isReservedName(nm)
-                                   && engine_.getVariable(nm) != nullptr);
+                               || (isTopLevel_ && !host_.isReservedName(nm)
+                                   && host_.lookupWorkspaceVar(nm) != nullptr);
                     };
                     const bool permShadowed =
                         !is2DTrans && (isShadowedName("permute") || isShadowedName(outerPermFn)
@@ -369,7 +367,7 @@ keel::u16 Compiler::compileBlock(const ASTNode *node)
         }
 
         if (!isTopLevel_ && !inFusionFallback_ && chunkRootAst_ != nullptr && !mayClear_
-            && engine_.fusionEnabled() && idx + 1u < node->children.size()) {
+            && host_.fusionEnabled() && idx + 1u < node->children.size()) {
             auto countAstNodes = [](const auto &self, const ASTNode *n) -> keel::usize {
                 if (!n) return 0u;
                 keel::usize c = 1u;
@@ -577,7 +575,7 @@ keel::u16 Compiler::compileBlock(const ASTNode *node)
                             }
                             if (!reachesNext) chainConnected = false;
                         }
-                        if (chainConnected && engine_.tryMatchTreeFusion(keptFolded)) {
+                        if (chainConnected && host_.tryMatchTreeFusion(keptFolded)) {
                             bestEnd = k;
                             bestFoldedIdx = ownedFolded.size() - 1u;
                             bestElimCount = elimVars.size();

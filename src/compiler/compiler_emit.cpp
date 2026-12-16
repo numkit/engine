@@ -5,12 +5,10 @@
 #include <keel/format.h>
 #include <keel/utf8.h>
 #include "compiler/compiler.hpp"
+#include "common/stack_guard.hpp"
 #include <numkit/value/error.hpp>
 #include <numkit/value/fn_handle.hpp>
 #include <numkit/value/string_ops.hpp>
-#include <numkit/engine/engine.hpp>
-#include "engine/environment.hpp"
-#include "engine/stack_guard.hpp"
 #include "compiler/compiler_internal.hpp"
 
 namespace numkit {
@@ -44,11 +42,11 @@ keel::u16 Compiler::varRegLookup(keel::StringRef name, bool preloadReserved)
     // (pi/eps/… from constantsEnv_) and pseudo-vars that higher layers
     // have injected into workspaceEnv (e.g. the debug-console eval
     // injecting `nargin` so the user can inspect it from K>>).
-    if (preloadReserved && engine_.isReservedName(name)) {
-        Value *existing = isTopLevel_ ? engine_.getVariable(name)
-                                      : engine_.constantsEnv().get(name);
+    if (preloadReserved && host_.isReservedName(name)) {
+        const Value *existing = isTopLevel_ ? host_.lookupWorkspaceVar(name)
+                                            : host_.lookupConstantVar(name);
         if (!existing)
-            existing = engine_.getVariable(name);
+            existing = host_.lookupWorkspaceVar(name);
         if (existing && !existing->isEmpty()) {
             keel::i32 idx = appendConstant(*existing);
             emitAD(OpCode::LOAD_CONST, r, idx);
@@ -94,7 +92,7 @@ keel::u16 Compiler::emitNestedFuncHandle(const NestedFuncInfo &info)
 {
     if (info.upvalueNames.empty()) {
         keel::u16 dst = tempReg();
-        Value fh = fn_handle::create(info.compiledName, engine_.allocator());
+        Value fh = fn_handle::create(info.compiledName, host_.allocator());
         fn_handle::setSource(fh, info.displaySource);
         keel::i32 constIdx = appendConstant(keel::move(fh));
         emitAD(OpCode::LOAD_CONST, dst, constIdx);
@@ -103,7 +101,7 @@ keel::u16 Compiler::emitNestedFuncHandle(const NestedFuncInfo &info)
 
     keel::usize totalSlots = 1 + info.upvalueNames.size();
     keel::u16 fhReg = tempReg();
-    Value fh = fn_handle::create(info.compiledName, engine_.allocator());
+    Value fh = fn_handle::create(info.compiledName, host_.allocator());
     fn_handle::setSource(fh, info.displaySource);
     keel::i32 constIdx = appendConstant(keel::move(fh));
     emitAD(OpCode::LOAD_CONST, fhReg, constIdx);
@@ -138,17 +136,16 @@ Compiler::ResolvedSymbol Compiler::resolveSymbol(keel::StringRef name) const
         return {ResolvedSymbol::Kind::NestedFunc, kInvalidReg, nit, nit->compiledName.as_ref()};
     if (const keel::StringRef sub = resolveFileSubfunc(name); !sub.empty())
         return {ResolvedSymbol::Kind::FileSubfunc, kInvalidReg, nullptr, sub};
-    if (isTopLevel_ && !engine_.isReservedName(name)) {
-        if (Value *existing = engine_.getVariable(name); existing != nullptr)
+    if (isTopLevel_ && !host_.isReservedName(name)) {
+        if (const Value *existing = host_.lookupWorkspaceVar(name); existing != nullptr)
             return {ResolvedSymbol::Kind::WorkspaceVar, kInvalidReg, nullptr, name};
     }
-    if (engine_.isReservedName(name)) {
+    if (host_.isReservedName(name)) {
         const bool topLevelPseudo = isTopLevel_ && (name == "nargin" || name == "nargout");
         if (!topLevelPseudo)
             return {ResolvedSymbol::Kind::Reserved, kInvalidReg, nullptr, name};
     }
-    const BuiltinClass *kls = engine_.findClass(name);
-    if (engine_.hasFunction(name) || engine_.isKnownLeafName(name) || (kls && kls->construct))
+    if (host_.hasFunction(name) || host_.isKnownLeafName(name) || host_.hasBuiltinClassCtor(name))
         return {ResolvedSymbol::Kind::KnownFunc, kInvalidReg, nullptr, name};
     return {ResolvedSymbol::Kind::Dynamic, kInvalidReg, nullptr, name};
 }
@@ -165,7 +162,7 @@ keel::u16 Compiler::varRegRead(keel::StringRef name)
         return reg;
     }
     case ResolvedSymbol::Kind::LocalVar: {
-        if (sym.reg < chunk_.numParams || !engine_.isReservedName(name)) {
+        if (sym.reg < chunk_.numParams || !host_.isReservedName(name)) {
             if (mayClear_ || !definedRegs_.test(sym.reg)) {
                 keel::i32 nameIdx = addStringConstant(name);
                 emit(Instruction::make_abcde(OpCode::ASSERT_DEF, sym.reg, sym.reg, 0, nameIdx, nargoutContext_));
@@ -346,7 +343,7 @@ keel::i32 Compiler::addConstant(keel::f64 value)
                 return keel::as<keel::i32>(i);
         }
     }
-    return appendConstant(Value::scalar(value, engine_.allocator()));
+    return appendConstant(Value::scalar(value, host_.allocator()));
 }
 
 keel::i32 Compiler::addStringConstant(keel::StringRef s)
@@ -511,7 +508,7 @@ keel::u16 Compiler::compileNodeExpand(const ASTNode *node)
     case NodeType::ARGUMENTS_BLOCK:
         return 0;
     case NodeType::CLASSDEF_DEF:
-        engine_.registerClassDef(node); // register the class; emits no code
+        host_.registerClassDef(node); // register the class; emits no code
         return 0;
     case NodeType::RETURN_STMT:
         return compileReturn(node);

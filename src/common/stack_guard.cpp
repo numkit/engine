@@ -1,9 +1,9 @@
+// src/common/stack_guard.cpp
 #include <keel/core.h>
 #include <keel/format.h>
 #include <keel/process.h>
-#include "engine/stack_guard.hpp"
+#include "common/stack_guard.hpp"
 #include <numkit/value/error.hpp>
-
 
 namespace numkit {
 

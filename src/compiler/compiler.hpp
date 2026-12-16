@@ -11,18 +11,15 @@
 #include <keel/string.h>
 #include <numkit/engine/ast.hpp>
 #include "compiler/bytecode.hpp"
+#include "compiler/compile_host.hpp"
 
 namespace numkit {
 
-class Engine;
-class Environment;
-class CodeRegistry;
-struct UserFunction; // defined in types.hpp; used by-reference here
+struct UserFunction; // defined in common/user_function.hpp
 
 struct CompileContext
 {
-    Environment *inheritedScope = nullptr;
-    const keel::HashMap<keel::String, Value> *callerDynVars = nullptr;
+    const CompileScopeView *inheritedScope = nullptr;
 };
 
 class Compiler
@@ -30,7 +27,7 @@ class Compiler
     friend class IndexContextGuard;
 
 public:
-    Compiler(Engine &engine, CodeRegistry &codeReg);
+    explicit Compiler(CompileHost &host);
 
     BytecodeChunk compile(const ASTNode *ast,
                           keel::Arc<const keel::String> sourceCode = nullptr,
@@ -107,8 +104,7 @@ private:
         }
     };
 
-    Engine &engine_;
-    CodeRegistry &codeReg_;
+    CompileHost &host_;
     const CompileContext *activeCtx_ = nullptr;
 
     // Current chunk being compiled

@@ -7,9 +7,8 @@
 #include <numkit/value/error.hpp>
 #include <numkit/value/vm_fast.hpp>
 #include <numkit/value/text_format.hpp>
-#include <numkit/engine/engine.hpp>
-#include "engine/code_registry.hpp"
-#include "engine/stack_guard.hpp"
+#include "common/stack_guard.hpp"
+#include "common/user_function.hpp"
 #include "compiler/compiler_internal.hpp"
 
 
@@ -38,9 +37,9 @@ keel::u16 Compiler::compileFunctionDef(const ASTNode *node,
     uf.closureEnv = nullptr;
 
     auto funcChunkArc = keel::make_arc<BytecodeChunk>(keel::move(funcChunk));
-    const bool inScript = codeReg_.inScriptScope();
-    codeReg_.putInCurrentScope(node->strValue.clone(), keel::move(funcChunkArc));
-    engine_.adoptUserFunction(node->strValue, keel::move(uf), /*scriptScope=*/inScript);
+    const bool inScript = host_.inScriptScope();
+    host_.publishCurrentScopeChunk(node->strValue.clone(), keel::move(funcChunkArc));
+    host_.adoptUserFunction(node->strValue, keel::move(uf), /*scriptScope=*/inScript);
     return 0;
 }
 
@@ -108,7 +107,7 @@ void Compiler::registerFunctionAsImpl_(keel::StringRef qualifiedName,
     // embedded builtin .m sources). Force scriptDepth_ == 0 during compilation
     // so neither the function nor any nested functions inside it ever land in
     // scriptLocalCompiledFuncs_ when lazily loaded while a script is running.
-    CodeRegistry::GlobalScopeGuard globalGuard(codeReg_);
+    GlobalCompileScopeGuard globalGuard(host_);
 
     BytecodeChunk funcChunk;
     if (funcDef->strValue == qualifiedName) {
@@ -135,13 +134,13 @@ void Compiler::registerFunctionAsImpl_(keel::StringRef qualifiedName,
     uf.fileSubfuncs = fileSubfuncs_;
 
     auto funcChunkArc = keel::make_arc<BytecodeChunk>(keel::move(funcChunk));
-    codeReg_.putWorkspace(keel::String::from(qualifiedName), keel::move(funcChunkArc));
-    engine_.adoptUserFunction(qualifiedName, keel::move(uf), /*scriptScope=*/false);
+    host_.publishWorkspaceChunk(keel::String::from(qualifiedName), keel::move(funcChunkArc));
+    host_.adoptUserFunction(qualifiedName, keel::move(uf), /*scriptScope=*/false);
 }
 
 const BytecodeChunk *Compiler::ensureClassMethodCompiled(const UserFunction &uf)
 {
-    if (const BytecodeChunk *existing = codeReg_.find(uf.name))
+    if (const BytecodeChunk *existing = host_.findCompiledChunk(uf.name))
         return existing;
     ASTNode fn(NodeType::FUNCTION_DEF);
     fn.strValue = uf.name.clone();
@@ -166,7 +165,7 @@ const BytecodeChunk *Compiler::ensureClassMethodCompiled(const UserFunction &uf)
     chunk.originFs = uf.sourceFs.clone();
     chunk.originDir = uf.sourceDir.clone();
     chunk.originFile = uf.sourceFile.clone();
-    return codeReg_.tryInsertWorkspace(uf.name.clone(), keel::make_arc<BytecodeChunk>(keel::move(chunk)));
+    return host_.tryPublishWorkspaceChunk(uf.name.clone(), keel::make_arc<BytecodeChunk>(keel::move(chunk)));
 }
 
 keel::String Compiler::disassemble(const BytecodeChunk &chunk)

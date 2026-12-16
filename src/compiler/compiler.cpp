@@ -5,18 +5,16 @@
 #include <keel/utf8.h>
 #include <keel/array.h>
 #include "compiler/compiler.hpp"
-#include "engine/environment.hpp"
+#include "common/stack_guard.hpp"
+#include "common/user_function.hpp"
 #include <numkit/value/error.hpp>
-#include <numkit/engine/engine.hpp>
-#include "engine/stack_guard.hpp"
 #include "compiler/compiler_internal.hpp"
 
 
 namespace numkit {
 
-Compiler::Compiler(Engine &engine, CodeRegistry &codeReg)
-    : engine_(engine)
-    , codeReg_(codeReg)
+Compiler::Compiler(CompileHost &host)
+    : host_(host)
 {}
 
 BytecodeChunk Compiler::compile(const ASTNode *ast, keel::Arc<const keel::String> sourceCode,
@@ -63,8 +61,7 @@ BytecodeChunk Compiler::compile(const ASTNode *ast, keel::Arc<const keel::String
     // keeps routing writes through globalsEnv_. The base workspace's global
     // membership (workspaceEnv_->globals_) is the single source of truth,
     // populated as each top-level `global X` runs on either engine.
-    for (const auto &g : engine_.workspaceEnv().globalNames())
-        chunk_.globalNames.push_back(g.clone());
+    host_.copyWorkspaceGlobalNames(chunk_.globalNames);
 
     // Pre-import: scan AST for identifiers that exist in workspaceEnv,
     // allocate registers and emit LOAD_CONST before main code.
@@ -115,16 +112,11 @@ void Compiler::preImportGlobals(const ASTNode *ast)
         if (varRegisters_.contains(name))
             continue; // already allocated
 
-        Value *existing = nullptr;
+        const Value *existing = nullptr;
         if (activeCtx_ && activeCtx_->inheritedScope) {
-            if (activeCtx_->callerDynVars) {
-                if (const Value *v = activeCtx_->callerDynVars->get(name))
-                    existing = const_cast<Value *>(v);
-            }
-            if (!existing)
-                existing = activeCtx_->inheritedScope->get(name);
+            existing = activeCtx_->inheritedScope->lookup(name);
         } else {
-            existing = engine_.getVariable(name);
+            existing = host_.lookupWorkspaceVar(name);
         }
         // Import any defined value (including `[]` empty matrices, which
         // are legal values). Only unset / deleted slots get skipped.
@@ -163,7 +155,7 @@ void Compiler::preallocateAssignedVars(const ASTNode *body)
     for (const auto &name : assignedNames) {
         if (varRegisters_.contains(name))
             continue;
-        if (engine_.isReservedName(name))
+        if (host_.isReservedName(name))
             continue; // reserved/pseudo-vars are looked up on demand
         if (nextReg_ >= keel::as<keel::i32>(kInvalidReg))
             throw numkit::Error(
@@ -296,23 +288,23 @@ void Compiler::collectAssignedNames(const ASTNode *node, keel::Array<keel::Strin
                                    : node->strValue.substr(0, dot);
         out.push_back(keel::String::from(root));
     }
-    if (node->type == NodeType::COMMAND_CALL && engine_.isVarDeclCommand(node->strValue)) {
+    if (node->type == NodeType::COMMAND_CALL && host_.isVarDeclCommand(node->strValue)) {
         keel::Array<keel::StringRef> rawArgs;
         rawArgs.reserve(node->children.size());
         for (const auto &ch : node->children)
             rawArgs.push_back(ch->strValue.as_ref());
-        engine_.extractVarDeclCommandNames(node->strValue, rawArgs.as_ref(), out);
+        host_.extractVarDeclCommandNames(node->strValue, rawArgs.as_ref(), out);
     }
     if (node->type == NodeType::CALL && !node->children.empty()
         && node->children[0]->type == NodeType::IDENTIFIER
-        && engine_.isVarDeclCommand(node->children[0]->strValue)) {
+        && host_.isVarDeclCommand(node->children[0]->strValue)) {
         keel::Array<keel::StringRef> rawArgs;
         for (keel::usize i = 1; i < node->children.size(); ++i) {
             const auto *ch = node->children[i].get();
             if (ch->type == NodeType::STRING_LITERAL && !ch->strValue.empty())
                 rawArgs.push_back(ch->strValue.as_ref());
         }
-        engine_.extractVarDeclCommandNames(node->children[0]->strValue, rawArgs.as_ref(), out);
+        host_.extractVarDeclCommandNames(node->children[0]->strValue, rawArgs.as_ref(), out);
     }
 
     for (const auto &child : node->children)

@@ -8,8 +8,7 @@
 #include <keel/array.h>
 #include "compiler/compiler.hpp"
 #include "compiler/compiler_internal.hpp"
-#include "engine/stack_guard.hpp"
-#include <numkit/engine/engine.hpp>
+#include "common/stack_guard.hpp"
 #include <numkit/value/error.hpp>
 
 namespace numkit {
@@ -17,7 +16,7 @@ namespace numkit {
 keel::u16 Compiler::compileNumber(const ASTNode *node)
 {
     if (node->isIntLiteral) {
-        Value v = Value::matrixUninit(1, 1, node->intLiteralType, engine_.allocator());
+        Value v = Value::matrixUninit(1, 1, node->intLiteralType, host_.allocator());
         const keel::u64 bits = node->intLiteralBits;
         switch (node->intLiteralType) {
         case ValueType::INT8:   *static_cast<keel::i8 *>(v.rawDataMut()) = keel::as<keel::i8>(keel::as<keel::u8>(bits)); break;
@@ -98,7 +97,7 @@ keel::u16 Compiler::compileBinaryOp(const ASTNode *node)
         emitD(OpCode::JMP, 0);
 
         patchJump(scJumpPos, keel::as<keel::i32>(currentPos()) - keel::as<keel::i32>(scJumpPos));
-        keel::i32 scIdx = appendConstant(Value::logicalScalar(op == "|", engine_.allocator()));
+        keel::i32 scIdx = appendConstant(Value::logicalScalar(op == "|", host_.allocator()));
         emitAD(OpCode::LOAD_CONST, dst, scIdx);
         patchJump(endJumpPos, keel::as<keel::i32>(currentPos()) - keel::as<keel::i32>(endJumpPos));
 
@@ -454,8 +453,8 @@ keel::u16 Compiler::compileUnaryOp(const ASTNode *node)
             const bool calleeIsVar =
                 varRegisters_.contains(fn) || upvalueRegs_.contains(fn)
                 || nestedFuncInfo_.contains(fn)
-                || (isTopLevel_ && !engine_.isReservedName(fn)
-                    && engine_.getVariable(fn) != nullptr);
+                || (isTopLevel_ && !host_.isReservedName(fn)
+                    && host_.lookupWorkspaceVar(fn) != nullptr);
             const keel::StringRef fileSub = calleeIsVar ? keel::StringRef{} : resolveFileSubfunc(fn);
             const bool specialCmd =
                 (fn == "who" || fn == "whos" || fn == "clear" || fn == "eval"

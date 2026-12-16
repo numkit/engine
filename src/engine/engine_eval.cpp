@@ -525,7 +525,28 @@ Value Engine::runAstInScope_(ASTNode *ast, const keel::Arc<const keel::String> &
     session_->clearAllCalled = false;
     vm_->clearLastVarMap();
 
-    CompileContext cctx{scope, callerDynPtr};
+    struct EnvCompileScopeView final : CompileScopeView
+    {
+        Environment *env = nullptr;
+        const keel::HashMap<keel::String, Value> *callerDynVars = nullptr;
+
+        EnvCompileScopeView(Environment *e,
+                            const keel::HashMap<keel::String, Value> *d) noexcept
+            : env(e)
+            , callerDynVars(d)
+        {}
+
+        const Value *lookup(keel::StringRef name) const override
+        {
+            if (callerDynVars) {
+                if (const Value *v = callerDynVars->get(name))
+                    return v;
+            }
+            return env ? env->get(name) : nullptr;
+        }
+    } scopeView{scope, callerDynPtr};
+
+    CompileContext cctx{&scopeView};
     auto chunk = compiler_->compile(ast, src, cctx);
 
     Value result;

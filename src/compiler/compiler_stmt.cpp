@@ -7,9 +7,7 @@
 #include <keel/utf8.h>
 #include "compiler/compiler.hpp"
 #include "compiler/compiler_internal.hpp"
-#include "engine/environment.hpp"
-#include "engine/stack_guard.hpp"
-#include <numkit/engine/engine.hpp>
+#include "common/stack_guard.hpp"
 #include <numkit/value/error.hpp>
 
 namespace numkit {
@@ -94,12 +92,14 @@ keel::u16 Compiler::compileExprStmt(const ASTNode *node)
     if (child->type == NodeType::IDENTIFIER) {
         const keel::String &name = child->strValue;
         if (isTopLevel_) {
-            Value *local = engine_.workspaceEnv().getLocal(name);
-            if (local && !local->isUnset() && !local->isDeleted())
-                bareUserVar = true; // empty `[]` is a defined value: `x=[]; x` shows x, not ans
+            if (host_.hasWorkspaceLocalVar(name)) {
+                const Value *local = host_.lookupWorkspaceVar(name);
+                if (local && !local->isUnset() && !local->isDeleted())
+                    bareUserVar = true; // empty `[]` is a defined value: `x=[]; x` shows x, not ans
+            }
         } else {
             if ((varRegisters_.contains(name) || upvalueRegs_.contains(name))
-                && !engine_.isReservedName(name))
+                && !host_.isReservedName(name))
                 bareUserVar = true;
         }
         if (bareUserVar)
@@ -111,8 +111,8 @@ keel::u16 Compiler::compileExprStmt(const ASTNode *node)
         bool isKnownVar = varRegisters_.contains(name) || upvalueRegs_.contains(name);
 
         // Also check workspaceEnv for variables from previous eval() calls
-        if (!isKnownVar && isTopLevel_ && !engine_.isReservedName(name)) {
-            Value *existing = engine_.getVariable(name);
+        if (!isKnownVar && isTopLevel_ && !host_.isReservedName(name)) {
+            const Value *existing = host_.lookupWorkspaceVar(name);
             if (existing && !existing->isUnset() && !existing->isDeleted())
                 isKnownVar = true;
         }
@@ -166,12 +166,12 @@ keel::u16 Compiler::compileExprStmt(const ASTNode *node)
         }
 
         bool knownCallable = !isKnownVar && !mayInjectVars_
-            && (engine_.isKnownLeafName(name) || engine_.hasFunction(name));
+            && (host_.isKnownLeafName(name) || host_.hasFunction(name));
         if (!isKnownVar && !mayInjectVars_ && !knownCallable) {
             // lookupUserFunction may register a script or classdef .m file as an
             // external callable while returning nullptr; re-check hasFunction after.
-            if (engine_.lookupUserFunction(name, &engine_.workspaceEnv()) != nullptr
-                || engine_.hasFunction(name)) {
+            if (host_.hasOrLoadUserFunctionInWorkspace(name)
+                || host_.hasFunction(name)) {
                 knownCallable = true;
             }
         }
@@ -188,7 +188,7 @@ keel::u16 Compiler::compileExprStmt(const ASTNode *node)
                 }
                 if (name == "clear") {
                     for (auto [vname, reg] : varRegisters_) {
-                        if (!engine_.isReservedName(vname)) {
+                        if (!host_.isReservedName(vname)) {
                             emitA(OpCode::CLEAR_VAR, reg);
                             emitUpvalStoreIfShared(vname, reg);
                         }
@@ -201,7 +201,7 @@ keel::u16 Compiler::compileExprStmt(const ASTNode *node)
                 }
             } else if (name == "clear") {
                 for (auto [vname, reg] : varRegisters_) {
-                    if (!engine_.isReservedName(vname)) {
+                    if (!host_.isReservedName(vname)) {
                         emitA(OpCode::CLEAR_VAR, reg);
                         emitUpvalStoreIfShared(vname, reg);
                     }

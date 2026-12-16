@@ -7,10 +7,8 @@
 #include <keel/array.h>
 #include "compiler/compiler.hpp"
 #include "compiler/compiler_internal.hpp"
-#include "engine/code_registry.hpp"
-#include "engine/environment.hpp"
-#include "engine/stack_guard.hpp"
-#include <numkit/engine/engine.hpp>
+#include "common/stack_guard.hpp"
+#include "common/user_function.hpp"
 #include <numkit/value/error.hpp>
 #include <numkit/value/fn_handle.hpp>
 
@@ -39,8 +37,8 @@ void Compiler::collectFreeVars(const ASTNode *node,
             return;
         // Skip unshadowed built-in reserved constants (pi, eps, inf, nan, ...):
         // the anonymous function chunk resolves them directly from constantsEnv_.
-        if (engine_.isReservedName(name) && !chunk_.assignedVars.contains(name)
-            && (!isTopLevel_ || !engine_.workspaceEnv().get(name)))
+        if (host_.isReservedName(name) && !chunk_.assignedVars.contains(name)
+            && (!isTopLevel_ || !host_.hasWorkspaceVar(name)))
             return;
         // Check if exists in outer scope
         if (varRegisters_.contains(name) || upvalueRegs_.contains(name) || nestedFuncInfo_.contains(name)) {
@@ -93,7 +91,7 @@ keel::u16 Compiler::compileAnonFunc(const ASTNode *node)
         keel::u16 dst = tempReg();
         keel::StringRef sub = resolveFileSubfunc(node->strValue);
         Value fh = fn_handle::create(sub.empty() ? node->strValue.as_ref() : sub,
-                                     engine_.allocator());
+                                     host_.allocator());
         if (!sub.empty())
             fn_handle::setSource(fh, node->strValue);
         keel::i32 constIdx = appendConstant(keel::move(fh));
@@ -102,7 +100,7 @@ keel::u16 Compiler::compileAnonFunc(const ASTNode *node)
     }
 
     // Case 2: @(params) expr — anonymous function with possible closure capture.
-    keel::i32 id = engine_.anonNameCounter_.fetch_add(1, keel::MemoryOrder::Relaxed);
+    keel::i32 id = host_.nextAnonFuncId();
     keel::String anonName = keel::format("__anon_{}", id);
 
     // Build a synthetic function AST node
@@ -264,7 +262,7 @@ keel::u16 Compiler::compileAnonFunc(const ASTNode *node)
             stamp.sourceDir = anonOriginDir_.clone();
             stamp.sourceFile = anonOriginFile_.clone();
         } else {
-            engine_.captureScriptOrigin(stamp);
+            host_.captureCurrentOrigin(stamp);
         }
         funcChunk.originKnown = true;
         funcChunk.originFs = keel::move(stamp.sourceFs);
@@ -273,7 +271,7 @@ keel::u16 Compiler::compileAnonFunc(const ASTNode *node)
     }
     funcChunk.fileSubfuncs = fileSubfuncs_;
     funcChunk.isAnonymous = true;
-    codeReg_.putWorkspace(anonName.clone(), keel::make_arc<BytecodeChunk>(keel::move(funcChunk)));
+    host_.publishWorkspaceChunk(anonName.clone(), keel::make_arc<BytecodeChunk>(keel::move(funcChunk)));
 
     // Mirror-register the anon-fn into engine.userFuncs_ so that callbacks
     // routed through Engine::callFunctionHandle (engine-side) can find it
@@ -290,14 +288,14 @@ keel::u16 Compiler::compileAnonFunc(const ASTNode *node)
         uf.body = keel::Arc<const ASTNode>(cloneNode(funcNode->children[0].get()));
         uf.closureEnv = nullptr;
         uf.fileSubfuncs = fileSubfuncs_;
-        engine_.captureScriptOrigin(uf);
-        engine_.adoptUserFunction(anonName, keel::move(uf));
+        host_.captureCurrentOrigin(uf);
+        host_.adoptUserFunction(anonName, keel::move(uf));
     }
 
     if (capturedOuterRegs.empty()) {
         // No captures — simple func handle
         keel::u16 dst = tempReg();
-        Value fh = fn_handle::create(anonName, engine_.allocator());
+        Value fh = fn_handle::create(anonName, host_.allocator());
         fn_handle::setSource(fh, node->strValue);   // reconstructed "@(...)..." for func2str
         keel::i32 constIdx = appendConstant(keel::move(fh));
         emitAD(OpCode::LOAD_CONST, dst, constIdx);
@@ -311,7 +309,7 @@ keel::u16 Compiler::compileAnonFunc(const ASTNode *node)
     keel::Array<keel::u16> elemRegs;
     // funcHandle constant
     keel::u16 fhReg = tempReg();
-    Value fh = fn_handle::create(anonName, engine_.allocator());
+    Value fh = fn_handle::create(anonName, host_.allocator());
     fn_handle::setSource(fh, node->strValue);   // reconstructed "@(...)..." for func2str
     keel::i32 constIdx = appendConstant(keel::move(fh));
     emitAD(OpCode::LOAD_CONST, fhReg, constIdx);

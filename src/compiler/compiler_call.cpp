@@ -7,9 +7,7 @@
 #include <keel/array.h>
 #include "compiler/compiler.hpp"
 #include "compiler/compiler_internal.hpp"
-#include "engine/environment.hpp"
-#include "engine/stack_guard.hpp"
-#include <numkit/engine/engine.hpp>
+#include "common/stack_guard.hpp"
 #include <numkit/value/error.hpp>
 
 namespace numkit {
@@ -35,7 +33,7 @@ void Compiler::recordCallArgNames(const ASTNode *callNode, keel::usize callInstr
             cslShifted = true;
         }
         if (!cslShifted && child && child->type == NodeType::IDENTIFIER
-            && !engine_.isReservedName(child->strValue)) {
+            && !host_.isReservedName(child->strValue)) {
             names.push_back(child->strValue.clone());
             anyIdent = true;
         } else {
@@ -101,7 +99,7 @@ keel::u16 Compiler::compileCall(const ASTNode *node)
             const bool isLocalVar = varRegisters_.contains(root)
                                     || upvalueRegs_.contains(root);
             const bool isWorkspaceVar =
-                isTopLevel_ && engine_.workspaceEnv().getLocal(root) != nullptr;
+                isTopLevel_ && host_.hasWorkspaceLocalVar(root);
             if (!isLocalVar && !isWorkspaceVar
                 // Reference `gca.Parent.Children(2)`: nothing registered
                 // under the dotted name, but the HEAD is a plain
@@ -109,10 +107,10 @@ keel::u16 Compiler::compileCall(const ASTNode *node)
                 // chain, portion 30) and the args index it — fall
                 // through to the CALL_METHOD (property-then-index) path
                 // below.
-                && !(engine_.hasCallableName(root)
-                     && !engine_.findClass(root)
-                     && !engine_.classCtor(root)
-                     && !engine_.hasExternalFunction(qualified))) {
+                && !(host_.hasCallableName(root)
+                     && !host_.hasBuiltinClass(root)
+                     && !host_.hasClassCtor(root)
+                     && !host_.hasExternalFunction(qualified))) {
                 // Compile arguments and emit a regular CALL with the
                 // dotted name as the function reference. Resolution is
                 // delegated to the runtime CALL handler, which already
@@ -270,7 +268,7 @@ keel::u16 Compiler::compileCall(const ASTNode *node)
     const keel::String &name = funcNode->strValue;
     keel::usize nargs = node->children.size() - 1;
 
-    if (engine_.isVarDeclCommand(name)) {
+    if (host_.isVarDeclCommand(name)) {
         keel::Array<keel::StringRef> rawArgs;
         for (keel::usize i = 1; i <= nargs; ++i) {
             auto *argNode = node->children[i].get();
@@ -278,9 +276,9 @@ keel::u16 Compiler::compileCall(const ASTNode *node)
                 rawArgs.push_back(argNode->strValue.as_ref());
         }
         keel::Array<keel::String> declared;
-        engine_.extractVarDeclCommandNames(name, rawArgs.as_ref(), declared);
+        host_.extractVarDeclCommandNames(name, rawArgs.as_ref(), declared);
         for (const auto &tok : declared) {
-            if (!engine_.isReservedName(tok)) {
+            if (!host_.isReservedName(tok)) {
                 keel::u16 reg = varRegWrite(tok);
                 if (!mayClear_)
                     definedRegs_.set(reg);
@@ -300,21 +298,18 @@ keel::u16 Compiler::compileCall(const ASTNode *node)
     }
 
     // Also check workspaceEnv (or scoped eval caller vars) for variables from previous eval() calls
-    if (!isKnownVar && isTopLevel_ && !engine_.isReservedName(name)) {
-        Value *existing = nullptr;
+    if (!isKnownVar && isTopLevel_ && !host_.isReservedName(name)) {
+        const Value *existing = nullptr;
         if (activeCtx_ && activeCtx_->inheritedScope) {
-            if (activeCtx_->callerDynVars)
-                existing = const_cast<Value *>(activeCtx_->callerDynVars->get(name));
-            if (!existing)
-                existing = activeCtx_->inheritedScope->get(name);
+            existing = activeCtx_->inheritedScope->lookup(name);
         } else {
-            existing = engine_.getVariable(name);
+            existing = host_.lookupWorkspaceVar(name);
         }
         if (existing && !existing->isUnset() && !existing->isDeleted()) {
             // Variable exists — check if it's a callable function handle.
             // Callable variables take priority over same-name external functions.
             bool isCallable = existing->isFuncHandle();
-            if (isCallable || (!engine_.isKnownLeafName(name) && !engine_.hasFunction(name))) {
+            if (isCallable || (!host_.isKnownLeafName(name) && !host_.hasFunction(name))) {
                 isKnownVar = true;
             }
         }

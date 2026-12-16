@@ -61,6 +61,13 @@ public:
     void beginScriptScope();
     void endScriptScope();
     bool inScriptScope() const noexcept { return scriptDepth_ > 0; }
+    keel::i32 enterGlobalScope() noexcept
+    {
+        const keel::i32 prev = scriptDepth_;
+        scriptDepth_ = 0;
+        return prev;
+    }
+    void leaveGlobalScope(keel::i32 prev) noexcept { scriptDepth_ = prev; }
     void promoteScriptLocalsToWorkspace();
 
     const ChunkMap *workspaceMapPtr() const noexcept { return &workspaceChunks_; }

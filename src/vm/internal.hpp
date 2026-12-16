@@ -6,6 +6,7 @@
 #include <keel/core.h>
 #include <keel/format.h>
 #include <keel/string.h>
+#include "common/upvalue.hpp"
 #include "compiler/bytecode.hpp"
 #include <numkit/value/error.hpp>
 #include <numkit/engine/types.hpp>

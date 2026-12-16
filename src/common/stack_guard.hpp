@@ -1,3 +1,4 @@
+// src/common/stack_guard.hpp
 #pragma once
 
 #include <keel/core.h>

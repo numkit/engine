@@ -21,6 +21,7 @@
 #include "compiler/compiler.hpp"
 #include "debug/debugger.hpp"
 #include "engine/code_registry.hpp"
+#include "engine/compile_host.hpp"
 #include "engine/engine_internal.hpp"
 #include "engine/environment.hpp"
 #include "vm/vm.hpp"
@@ -56,7 +57,8 @@ Engine::Engine(keel::Allocator *mr)
     constantsEnv_ = keel::make_unique<Environment>(nullptr, globalsEnv_.get());
     workspaceEnv_ = keel::make_unique<Environment>(constantsEnv_.get(), globalsEnv_.get());
     codeReg_ = keel::make_unique<CodeRegistry>();
-    compiler_ = keel::make_unique<Compiler>(*this, *codeReg_);
+    compileHost_ = keel::make_unique<EngineCompileHost>(*this, *codeReg_);
+    compiler_ = keel::make_unique<Compiler>(*compileHost_);
     vm_ = keel::make_unique<VM>(*this, *codeReg_);
     pluginLoader_ = keel::make_unique<PluginLoader>(*this);
 
@@ -84,6 +86,7 @@ Engine::~Engine()
 
     vm_.reset();
     compiler_.reset();
+    compileHost_.reset();
     codeReg_.reset();
     debug_.reset();
     workspaceEnv_.reset();

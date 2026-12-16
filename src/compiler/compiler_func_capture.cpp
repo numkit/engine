@@ -6,9 +6,8 @@
 #include <keel/array.h>
 #include "compiler/compiler.hpp"
 #include <numkit/value/error.hpp>
-#include <numkit/engine/engine.hpp>
-#include "engine/stack_guard.hpp"
-#include "engine/code_registry.hpp"
+#include "common/stack_guard.hpp"
+#include "common/user_function.hpp"
 #include "compiler/compiler_internal.hpp"
 #include "frontend/scope_analysis.hpp"
 
@@ -362,16 +361,16 @@ BytecodeChunk Compiler::compileFunction(const ASTNode *funcDef,
             nuf.numUpvalueCaptures = info.upvalueNames.size();
 
             auto nestedChunkArc = keel::make_arc<BytecodeChunk>(keel::move(nestedChunk));
-            const bool inScript = codeReg_.inScriptScope();
-            codeReg_.putInCurrentScope(info.compiledName.clone(), keel::move(nestedChunkArc));
-            engine_.adoptUserFunction(info.compiledName, keel::move(nuf), /*scriptScope=*/inScript);
+            const bool inScript = host_.inScriptScope();
+            host_.publishCurrentScopeChunk(info.compiledName.clone(), keel::move(nestedChunkArc));
+            host_.adoptUserFunction(info.compiledName, keel::move(nuf), /*scriptScope=*/inScript);
         }
     }
 
     for (const auto &name : identifiers) {
         if (varRegisters_.contains(name) || assignedSet.contains(name) || upvalueRegs_.contains(name))
             continue;
-        if (engine_.isReservedName(name)) {
+        if (host_.isReservedName(name)) {
             varRegLookup(name, /*preloadReserved=*/true);
         }
     }

@@ -7,8 +7,7 @@
 #include <keel/array.h>
 #include "compiler/compiler.hpp"
 #include "compiler/compiler_internal.hpp"
-#include "engine/stack_guard.hpp"
-#include <numkit/engine/engine.hpp>
+#include "common/stack_guard.hpp"
 #include <numkit/value/error.hpp>
 
 namespace numkit {
@@ -126,9 +125,9 @@ keel::u16 Compiler::compileFused(const ASTNode *node, keel::i32 ruleId,
 bool Compiler::isFusionKnownIdent(const keel::String &name) const
 {
     if (varRegisters_.contains(name) || upvalueRegs_.contains(name)
-        || engine_.isReservedName(name))
+        || host_.isReservedName(name))
         return true;
-    if (isTopLevel_ && engine_.getVariable(name) != nullptr)
+    if (isTopLevel_ && host_.lookupWorkspaceVar(name) != nullptr)
         return true;
     return false;
 }
@@ -180,7 +179,7 @@ bool Compiler::isFusionPureSubtree(const ASTNode *op, keel::i32 depth) const
                     return false;
             return true;
         }
-        if (isFusionKnownIdent(head->strValue) || !engine_.hasCallableName(head->strValue))
+        if (isFusionKnownIdent(head->strValue) || !host_.hasCallableName(head->strValue))
             return false;
         for (keel::usize k = 1; k < op->children.size(); ++k)
             if (!isFusionPureSubtree(op->children[k].get(), depth + 1))
@@ -192,7 +191,7 @@ bool Compiler::isFusionPureSubtree(const ASTNode *op, keel::i32 depth) const
 
 keel::i32 Compiler::tryCompileFused(const ASTNode *node)
 {
-    if (inFusionFallback_ || !engine_.fusionEnabled() || nextReg_ >= 65000)
+    if (inFusionFallback_ || !host_.fusionEnabled() || nextReg_ >= 65000)
         return -1;
     // Guard variable-indexed CALL nodes (`x(x >= c)`): if `node` is `CALL(ident, ...)`
     // where `ident` is a known variable (not a builtin), ensure top-level workspace
@@ -202,11 +201,11 @@ keel::i32 Compiler::tryCompileFused(const ASTNode *node)
         && node->children[0] && node->children[0]->type == NodeType::IDENTIFIER) {
         const keel::String &nm = node->children[0]->strValue;
         if (isFusionKnownIdent(nm) && !varRegisters_.contains(nm) && !upvalueRegs_.contains(nm)
-            && (engine_.isKnownLeafName(nm) || engine_.hasFunction(nm))) {
+            && (host_.isKnownLeafName(nm) || host_.hasFunction(nm))) {
             return -1;
         }
     }
-    const auto &rules = engine_.fusionRules();
+    const auto &rules = host_.fusionRules();
     for (keel::usize ri = 0; ri < rules.size(); ++ri) {
         auto operands = rules[ri].match(node);
         if (!operands)
@@ -222,7 +221,7 @@ keel::i32 Compiler::tryCompileFused(const ASTNode *node)
             return -1;
         return compileFused(node, keel::as<keel::i32>(ri), operands->as_ref());
     }
-    if (auto tm = engine_.tryMatchTreeFusion(node)) {
+    if (auto tm = host_.tryMatchTreeFusion(node)) {
         if (tm->planId >= 0 && tm->operands.size() <= 32u) {
             bool allPure = true;
             for (const ASTNode *op : tm->operands) {
@@ -244,11 +243,11 @@ bool Compiler::tryCompileCoalescedFused(const ASTNode *foldedRhs,
                                         const keel::String &dstVar,
                                         keel::ArrayRef<keel::StringRef> elimVars)
 {
-    if (inFusionFallback_ || !engine_.fusionEnabled() || nextReg_ >= 65000
+    if (inFusionFallback_ || !host_.fusionEnabled() || nextReg_ >= 65000
         || numStmts < 2u || !stmts[numStmts - 1]->suppressOutput
         || upvalueRegs_.contains(dstVar))
         return false;
-    auto tm = engine_.tryMatchTreeFusion(foldedRhs);
+    auto tm = host_.tryMatchTreeFusion(foldedRhs);
     if (!tm || tm->planId < 0 || tm->operands.size() > 32u)
         return false;
     for (const ASTNode *op : tm->operands) {
@@ -338,8 +337,8 @@ keel::i32 Compiler::tryCompilePairedPermuteCall(const ASTNode *node, keel::u16 c
         auto isShadowedVar = [&](keel::StringRef nm) -> bool {
             return varRegisters_.contains(nm) || upvalueRegs_.contains(nm)
                    || nestedFuncInfo_.contains(nm)
-                   || (isTopLevel_ && !engine_.isReservedName(nm)
-                       && engine_.getVariable(nm) != nullptr);
+                   || (isTopLevel_ && !host_.isReservedName(nm)
+                       && host_.lookupWorkspaceVar(nm) != nullptr);
         };
         const ASTNode *innerCall = node->children[1].get();
         keel::SmallArray<keel::usize, 8> pOut;

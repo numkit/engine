@@ -8,8 +8,7 @@
 #include <keel/array.h>
 #include "compiler/compiler.hpp"
 #include "compiler/compiler_internal.hpp"
-#include "engine/stack_guard.hpp"
-#include <numkit/engine/engine.hpp>
+#include "common/stack_guard.hpp"
 #include <numkit/value/error.hpp>
 
 namespace numkit {
@@ -50,7 +49,7 @@ keel::u16 Compiler::compileIndexStore(const ASTNode *lhs, const ASTNode *rhs,
     // the exact per-op sequence if any runtime guard declines.
     keel::usize sliceFusePos = keel::Limits<keel::usize>::kMax;
     if (inValReg < 0 && nargs >= 1 && nargs <= 4 && rhs && rhs->type == NodeType::BINARY_OP
-        && rhs->children.size() == 2 && engine_.fusionEnabled()) {
+        && rhs->children.size() == 2 && host_.fusionEnabled()) {
         keel::i32 binOpKind = -1;
         if (rhs->strValue == "+")       binOpKind = 0;
         else if (rhs->strValue == "-")  binOpKind = 1;

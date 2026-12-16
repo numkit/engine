@@ -33,10 +33,13 @@ class EngineAttachment;
 class PluginLoader;
 class CodeRegistry;
 class Compiler;
+class CompileHost;
 class VM;
 class VmHost;
+class EngineCompileHost;
 struct CallbackBuiltin;
 struct BytecodeChunk;
+struct UserFunction;
 struct FunctionRegistryState;
 struct ClassRegistryState;
 struct MFileResolverState;
@@ -147,14 +150,9 @@ public:
     keel::usize fusionHits() const;
     void resetFusionHits();
 
-    struct TreeFusionMatch {
-        keel::i32 planId = -1;
-        keel::Array<const ASTNode *> operands;
-    };
-    using TreeFusionMatchFn = keel::Function<keel::Optional<TreeFusionMatch>(const ASTNode *)>;
-    using TreeFusionExecFn  = keel::Function<bool(keel::usize planId, const Value *operands,
-                                                  keel::usize nOperands, Value &out,
-                                                  keel::Allocator *mr)>;
+    using TreeFusionMatch = numkit::TreeFusionMatch;
+    using TreeFusionMatchFn = numkit::TreeFusionMatchFn;
+    using TreeFusionExecFn  = numkit::TreeFusionExecFn;
     void setTreeFusion(TreeFusionMatchFn matchFn, TreeFusionExecFn execFn);
     keel::Optional<TreeFusionMatch> tryMatchTreeFusion(const ASTNode *node) const;
     bool execTreeFusion(keel::usize planId, const Value *operands, keel::usize nOperands,
@@ -304,7 +302,7 @@ public:
     const keel::String &lastFopenError() const { return fsCtx_.lastFopenError(); }
 
 private:
-    friend class Compiler;
+    friend class EngineCompileHost;
     friend class VmHost;
     friend class DebugSession;
     friend class ReactiveSession;
@@ -468,6 +466,7 @@ private:
     sys::RngContext rng_;
     keel::Atomic<keel::i32> anonNameCounter_{0};
     keel::UniquePtr<CodeRegistry> codeReg_;
+    keel::UniquePtr<EngineCompileHost> compileHost_;
     keel::UniquePtr<Compiler> compiler_;
     keel::UniquePtr<VM> vm_;
     keel::i32 maxRecursionDepth_ = 500;

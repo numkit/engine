@@ -14,6 +14,7 @@
 #include "compiler/bytecode.hpp"
 #include "engine/code_registry.hpp"
 #include <numkit/engine/types.hpp>
+#include <numkit/sys/plugin.hpp>
 
 namespace numkit {
 

@@ -48,4 +48,15 @@ struct FusionRule {
         execute;
 };
 
+struct TreeFusionMatch
+{
+    keel::i32 planId = -1;
+    keel::Array<const ASTNode *> operands;
+};
+
+using TreeFusionMatchFn = keel::Function<keel::Optional<TreeFusionMatch>(const ASTNode *)>;
+using TreeFusionExecFn  = keel::Function<bool(keel::usize planId, const Value *operands,
+                                              keel::usize nOperands, Value &out,
+                                              keel::Allocator *mr)>;
+
 } // namespace numkit

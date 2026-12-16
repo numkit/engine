@@ -12,9 +12,11 @@
 #include <keel/ref.h>
 #include <keel/smart_ptr.h>
 #include <keel/string.h>
+#include "common/user_function.hpp"
 #include "engine/code_registry.hpp"
 #include <numkit/engine/fusion_rule.hpp>
 #include <numkit/engine/types.hpp>
+#include <numkit/sys/plugin.hpp>
 #include <numkit/value/text_format.hpp>
 #include <numkit/value/value.hpp>
 

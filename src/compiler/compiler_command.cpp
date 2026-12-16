@@ -7,9 +7,8 @@
 #include <keel/array.h>
 #include "compiler/compiler.hpp"
 #include "compiler/compiler_internal.hpp"
-#include "engine/engine_internal.hpp"
-#include "engine/stack_guard.hpp"
-#include <numkit/engine/engine.hpp>
+#include "common/glob.hpp"
+#include "common/stack_guard.hpp"
 #include <numkit/value/error.hpp>
 
 namespace numkit {
@@ -59,13 +58,13 @@ keel::i32 Compiler::tryCompileWorkspaceBuiltinCall(const ASTNode *node,
                 if (hasGlob) anyWildcard = true;
                 if (hasGlob) {
                     for (const auto &[vname, reg] : varRegisters_) {
-                        if (engine_.isReservedName(vname) == 0 && matchClearGlob(pat, vname)) {
+                        if (host_.isReservedName(vname) == 0 && matchClearGlob(pat, vname)) {
                             emitA(OpCode::CLEAR_VAR, reg);
                             emitUpvalStoreIfShared(vname, reg);
                         }
                     }
                 } else if (const keel::u16 *regp = varRegisters_.get(pat);
-                           regp && engine_.isReservedName(pat) == 0) {
+                           regp && host_.isReservedName(pat) == 0) {
                     emitA(OpCode::CLEAR_VAR, *regp);
                     emitUpvalStoreIfShared(pat, *regp);
                 }
@@ -83,7 +82,7 @@ keel::i32 Compiler::tryCompileWorkspaceBuiltinCall(const ASTNode *node,
         }
         if (nargs == 0) {
             for (auto [vname, reg] : varRegisters_) {
-                if (engine_.isReservedName(vname) == 0) {
+                if (host_.isReservedName(vname) == 0) {
                     emitA(OpCode::CLEAR_VAR, reg);
                     emitUpvalStoreIfShared(vname, reg);
                 }
@@ -154,9 +153,9 @@ keel::u16 Compiler::compileCommandCall(const ASTNode *node)
     // Variable-headed command-syntax misparse inside functions: `x -1`, `x /2`, `x -y`
     if (!isTopLevel_ && nargs == 1
         && name != "clear" && name != "who" && name != "whos"
-        && name != "exist" && !engine_.isVarDeclCommand(name)
+        && name != "exist" && !host_.isVarDeclCommand(name)
         && (varRegisters_.contains(name) || upvalueRegs_.contains(name)
-            || engine_.isReservedName(name) != 0)) {
+            || host_.isReservedName(name) != 0)) {
         const keel::String &arg = node->children[0]->strValue;
         if (arg.size() >= 2 && (arg[0] == '-' || arg[0] == '/')) {
             const keel::StringRef rest = arg.substr(1);
@@ -213,7 +212,7 @@ keel::u16 Compiler::compileCommandCall(const ASTNode *node)
         // Step 1: emit CLEAR_VAR opcodes for local registers
         if (isClearAll) {
             for (auto [vname, reg] : varRegisters_) {
-                if (engine_.isReservedName(vname) == 0) {
+                if (host_.isReservedName(vname) == 0) {
                     emitA(OpCode::CLEAR_VAR, reg);
                     emitUpvalStoreIfShared(vname, reg);
                 }
@@ -226,12 +225,12 @@ keel::u16 Compiler::compileCommandCall(const ASTNode *node)
                 if (isGlob) {
                     hasWildcard = true;
                     for (const auto &[vname, reg] : varRegisters_) {
-                        if (engine_.isReservedName(vname) == 0 && matchClearGlob(varName, vname)) {
+                        if (host_.isReservedName(vname) == 0 && matchClearGlob(varName, vname)) {
                             emitA(OpCode::CLEAR_VAR, reg);
                             emitUpvalStoreIfShared(vname, reg);
                         }
                     }
-                } else if (engine_.isReservedName(varName) == 0) {
+                } else if (host_.isReservedName(varName) == 0) {
                     if (const keel::u16 *regp = varRegisters_.get(varName)) {
                         emitA(OpCode::CLEAR_VAR, *regp);
                         emitUpvalStoreIfShared(varName, *regp);
@@ -303,15 +302,15 @@ keel::u16 Compiler::compileCommandCall(const ASTNode *node)
     }
 
     // ── Generic command call ──
-    if (engine_.isVarDeclCommand(name)) {
+    if (host_.isVarDeclCommand(name)) {
         keel::Array<keel::StringRef> rawArgs;
         rawArgs.reserve(nargs);
         for (keel::usize i = 0; i < nargs; ++i)
             rawArgs.push_back(node->children[i]->strValue.as_ref());
         keel::Array<keel::String> declared;
-        engine_.extractVarDeclCommandNames(name, rawArgs.as_ref(), declared);
+        host_.extractVarDeclCommandNames(name, rawArgs.as_ref(), declared);
         for (const auto &tok : declared) {
-            if (!engine_.isReservedName(tok)) {
+            if (!host_.isReservedName(tok)) {
                 keel::u16 reg = varRegWrite(tok);
                 if (!mayClear_)
                     definedRegs_.set(reg);
