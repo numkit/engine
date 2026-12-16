@@ -12,14 +12,18 @@
 #include <numkit/engine/engine.hpp>
 #include <numkit/value/error.hpp>
 #include <numkit/value/object.hpp>
-#include "engine/engine_internal.hpp"
+#include "common/user_function.hpp"
+#include "engine/class_system.hpp"
+#include "engine/engine_impl.hpp"
+#include "engine/func_registry.hpp"
+#include "engine/runtime_utils.hpp"
 #include "vm/vm.hpp"
 
 namespace numkit {
 
-const BytecodeChunk *Engine::resolveSubsrefChunk(const Value &self, keel::ArrayRef<Value> idx,
-                                                 keel::String &ownerClassOut,
-                                                 keel::Array<Value> &argsOut)
+const BytecodeChunk *ClassSystem::resolveSubsrefChunk(const Value &self, keel::ArrayRef<Value> idx,
+                                                       keel::String &ownerClassOut,
+                                                       keel::Array<Value> &argsOut)
 {
     const keel::StringRef cn = objects::classNameRef(self);
     if (shouldBypassCustomSubs(cn))
@@ -33,7 +37,7 @@ const BytecodeChunk *Engine::resolveSubsrefChunk(const Value &self, keel::ArrayR
     const BytecodeChunk *cc = ensureClassMethodChunk(**mfp);
     if (!cc)
         return nullptr;
-    Value s = buildSubsStruct("()", idx, allocator());
+    Value s = buildSubsStruct("()", idx, eng_.mr);
     argsOut.clear();
     argsOut.reserve(2);
     argsOut.push_back(self);          // subsref(obj, S)
@@ -42,9 +46,9 @@ const BytecodeChunk *Engine::resolveSubsrefChunk(const Value &self, keel::ArrayR
     return cc;
 }
 
-const BytecodeChunk *Engine::resolveSubsasgnChunk(const Value &self, keel::ArrayRef<Value> idxAndVal,
-                                                  keel::String &ownerClassOut,
-                                                  keel::Array<Value> &argsOut)
+const BytecodeChunk *ClassSystem::resolveSubsasgnChunk(const Value &self, keel::ArrayRef<Value> idxAndVal,
+                                                        keel::String &ownerClassOut,
+                                                        keel::Array<Value> &argsOut)
 {
     const keel::StringRef cn = objects::classNameRef(self);
     if (shouldBypassCustomSubs(cn))
@@ -60,7 +64,7 @@ const BytecodeChunk *Engine::resolveSubsasgnChunk(const Value &self, keel::Array
         return nullptr;
     // Hook convention: idxAndVal = [subscripts..., value] (value last).
     const keel::usize nsub = idxAndVal.empty() ? 0 : idxAndVal.size() - 1;
-    Value s = buildSubsStruct("()", keel::ArrayRef<Value>(idxAndVal.data(), nsub), allocator());
+    Value s = buildSubsStruct("()", keel::ArrayRef<Value>(idxAndVal.data(), nsub), eng_.mr);
     argsOut.clear();
     argsOut.reserve(3);
     argsOut.push_back(self);          // subsasgn(obj, S, val)
@@ -70,8 +74,8 @@ const BytecodeChunk *Engine::resolveSubsasgnChunk(const Value &self, keel::Array
     return cc;
 }
 
-bool Engine::tryObjectSubsref(Value &self, keel::ArrayRef<Value> args, keel::usize nargout,
-                              Value &out, Environment *env)
+bool ClassSystem::tryObjectSubsref(Value &self, keel::ArrayRef<Value> args, keel::usize nargout,
+                                   Value &out, Environment *env)
 {
     ensureValidHandleObject(self);
     if (shouldBypassCustomSubs(objects::classNameRef(self)))
@@ -80,13 +84,13 @@ bool Engine::tryObjectSubsref(Value &self, keel::ArrayRef<Value> args, keel::usi
     if (!cls || !cls->subsref)
         return false;
     Value res[1];
-    CallContext ctx{this, env};
+    CallContext ctx{&eng_.facade, env};
     cls->subsref(self, args, nargout, keel::MutArrayRef<Value>(res, 1), ctx);
     out = keel::move(res[0]);
     return true;
 }
 
-bool Engine::tryObjectSubsasgn(Value &self, keel::ArrayRef<Value> idxAndVal, Environment *env)
+bool ClassSystem::tryObjectSubsasgn(Value &self, keel::ArrayRef<Value> idxAndVal, Environment *env)
 {
     ensureValidHandleObject(self);
     if (shouldBypassCustomSubs(objects::classNameRef(self)))
@@ -95,19 +99,19 @@ bool Engine::tryObjectSubsasgn(Value &self, keel::ArrayRef<Value> idxAndVal, Env
     if (!cls || !cls->subsasgn)
         return false;
     Value res[1];
-    CallContext ctx{this, env};
+    CallContext ctx{&eng_.facade, env};
     cls->subsasgn(self, idxAndVal, 0, keel::MutArrayRef<Value>(res, 1), ctx);
     return true;
 }
 
-Value Engine::objectPropGet(const Value &obj, keel::StringRef name, Environment *env)
+Value ClassSystem::objectPropGet(const Value &obj, keel::StringRef name, Environment *env)
 {
     if (!isDeletedHandleAllowedMethod(name))
         ensureValidHandleObject(obj);
     const keel::StringRef clsName = objects::classNameRef(obj);
     const BuiltinClass *cls = findClass(clsName);
     if (cls) {
-        CallContext ctx{this, env};
+        CallContext ctx{&eng_.facade, env};
         if (cls->propGet) {
             Value out;
             if (cls->propGet(obj, name, out, ctx))
@@ -126,13 +130,13 @@ Value Engine::objectPropGet(const Value &obj, keel::StringRef name, Environment 
     throw numkit::Error(msg.c_str());
 }
 
-void Engine::objectPropSet(Value &objSlot, keel::StringRef name,
-                           const Value &rhs, Environment *env)
+void ClassSystem::objectPropSet(Value &objSlot, keel::StringRef name,
+                                const Value &rhs, Environment *env)
 {
     ensureValidHandleObject(objSlot);
     const BuiltinClass *cls = findClass(objects::classNameRef(objSlot));
     if (cls && cls->propSet) {
-        CallContext ctx{this, env};
+        CallContext ctx{&eng_.facade, env};
         if (cls->propSet(objSlot, name, rhs, ctx))
             return;
     }
@@ -141,19 +145,19 @@ void Engine::objectPropSet(Value &objSlot, keel::StringRef name,
     throw numkit::Error(msg.c_str());
 }
 
-void Engine::objectElemPropSet(Value &objSlot, keel::usize linearIdx, keel::StringRef name,
-                               const Value &rhs, Environment *env)
+void ClassSystem::objectElemPropSet(Value &objSlot, keel::usize linearIdx, keel::StringRef name,
+                                    const Value &rhs, Environment *env)
 {
     if (linearIdx >= objects::count(objSlot))
         throw numkit::Error("Index exceeds object array bounds");
-    Value elem = objects::subArray(objSlot, keel::ArrayRef<keel::usize>(&linearIdx, 1), mr_);
+    Value elem = objects::subArray(objSlot, keel::ArrayRef<keel::usize>(&linearIdx, 1), eng_.mr);
     objectPropSet(elem, name, rhs, env);
     if (!objects::isHandle(objSlot))
-        objects::assignLinear(objSlot, keel::ArrayRef<keel::usize>(&linearIdx, 1), elem, elem, mr_);
+        objects::assignLinear(objSlot, keel::ArrayRef<keel::usize>(&linearIdx, 1), elem, elem, eng_.mr);
 }
 
-bool Engine::tryObjectSubscriptAssign(keel::ArrayRef<Value> idxArgs, const Value &rhs,
-                                      Environment *env, Value &out)
+bool ClassSystem::tryObjectSubscriptAssign(keel::ArrayRef<Value> idxArgs, const Value &rhs,
+                                           Environment *env, Value &out)
 {
     for (keel::usize i = 0; i < idxArgs.size(); ++i) {
         if (!idxArgs[i].isObject())
@@ -169,7 +173,7 @@ bool Engine::tryObjectSubscriptAssign(keel::ArrayRef<Value> idxArgs, const Value
             callArgs.push_back(idxArgs[j]);
         Value self = idxArgs[i];
         Value res[1];
-        CallContext ctx{this, env};
+        CallContext ctx{&eng_.facade, env};
         (*m)(self, callArgs.as_ref(), 1, keel::MutArrayRef<Value>(res, 1), ctx);
         out = keel::move(res[0]);
         return true;
@@ -177,7 +181,7 @@ bool Engine::tryObjectSubscriptAssign(keel::ArrayRef<Value> idxArgs, const Value
     return false;
 }
 
-bool Engine::prepareObjectArrayStore(Value &dst, const Value &rhs) const
+bool ClassSystem::prepareObjectArrayStore(Value &dst, const Value &rhs) const
 {
     const bool canPromote =
         dst.isObject() && !rhs.isObject()
@@ -208,8 +212,8 @@ bool Engine::prepareObjectArrayStore(Value &dst, const Value &rhs) const
     return false;
 }
 
-void Engine::objectStoreSlice(Value &dst, keel::ArrayRef<keel::Array<keel::usize>> perDim,
-                              const Value &val, Environment *env)
+void ClassSystem::objectStoreSlice(Value &dst, keel::ArrayRef<keel::Array<keel::usize>> perDim,
+                                    const Value &val, Environment *env)
 {
     const keel::StringRef clsName = dst.isObject() ? objects::classNameRef(dst) : objects::classNameRef(val);
     const BuiltinClass *cls = findClass(clsName);
@@ -217,7 +221,7 @@ void Engine::objectStoreSlice(Value &dst, keel::ArrayRef<keel::Array<keel::usize
     if (dst.isObject() && !val.isObject() && cls && cls->construct) {
         const ObjectState *st = objects::stateConst(dst);
         if (st && st->native && st->native->fromScalarDouble(0.0) != nullptr) {
-            CallContext ctx{this, env};
+            CallContext ctx{&eng_.facade, env};
             Value argBuf[1] = {val};
             coercedVal = cls->construct(keel::ArrayRef<Value>(argBuf, 1), ctx);
         }
@@ -225,23 +229,23 @@ void Engine::objectStoreSlice(Value &dst, keel::ArrayRef<keel::Array<keel::usize
     Value fill; // default element for grown gaps
     if (cls && cls->heterogeneousGroup == "graphics") {
         if (const BuiltinClass *ph = findClass("matlab.graphics.GraphicsPlaceholder"); ph && ph->construct) {
-            CallContext ctx{this, env};
+            CallContext ctx{&eng_.facade, env};
             fill = ph->construct(keel::ArrayRef<Value>(nullptr, 0), ctx);
         }
     } else if (cls && cls->construct) {
-        CallContext ctx{this, env};
+        CallContext ctx{&eng_.facade, env};
         fill = cls->construct(keel::ArrayRef<Value>(nullptr, 0), ctx);
     }
     if (perDim.size() == 1)
-        objects::assignLinear(dst, perDim[0], coercedVal, fill, allocator());
+        objects::assignLinear(dst, perDim[0], coercedVal, fill, eng_.mr);
     else
-        objects::assignND(dst, perDim, coercedVal, fill, allocator());
+        objects::assignND(dst, perDim, coercedVal, fill, eng_.mr);
 }
 
-const UserFunction *Engine::classGetter(keel::StringRef className,
-                                        keel::StringRef prop) const
+const UserFunction *ClassSystem::classGetter(keel::StringRef className,
+                                             keel::StringRef prop) const
 {
-    const auto *dp = classReg_->classDefs.get(className);
+    const auto *dp = state_.classDefs.get(className);
     if (!dp)
         return nullptr;
     const auto *gp = (*dp)->getters.get(prop);
@@ -252,10 +256,10 @@ const UserFunction *Engine::classGetter(keel::StringRef className,
     return gp->get();
 }
 
-const UserFunction *Engine::classSetter(keel::StringRef className,
-                                        keel::StringRef prop) const
+const UserFunction *ClassSystem::classSetter(keel::StringRef className,
+                                             keel::StringRef prop) const
 {
-    const auto *dp = classReg_->classDefs.get(className);
+    const auto *dp = state_.classDefs.get(className);
     if (!dp)
         return nullptr;
     const auto *sp = (*dp)->setters.get(prop);
@@ -266,28 +270,39 @@ const UserFunction *Engine::classSetter(keel::StringRef className,
     return sp->get();
 }
 
-bool Engine::isPropAccessorActive(keel::StringRef accessorName) const
+bool ClassSystem::isPropAccessorActive(keel::StringRef accessorName) const
 {
-    for (const auto &a : classReg_->activePropAccessors)
+    for (const auto &a : state_.activePropAccessors)
         if (a == accessorName)
             return true;
-    if (vm_ && vm_->hasActiveFrameNamed(accessorName))
+    if (eng_.vm && eng_.vm->hasActiveFrameNamed(accessorName))
         return true;
     return false;
 }
 
-void Engine::enforcePropGetAccess(keel::StringRef className, keel::StringRef prop)
+void ClassSystem::pushPropAccessor(keel::StringRef accessorName)
 {
-    const auto *dp = classReg_->classDefs.get(className);
+    state_.activePropAccessors.push_back(keel::String::from(accessorName));
+}
+
+void ClassSystem::popPropAccessor()
+{
+    if (!state_.activePropAccessors.empty())
+        state_.activePropAccessors.pop_back();
+}
+
+void ClassSystem::enforcePropGetAccess(keel::StringRef className, keel::StringRef prop)
+{
+    const auto *dp = state_.classDefs.get(className);
     if (!dp || !(*dp)->anyNonPublicProp)
         return;
     if (const PropInfo *pi = findProp(**dp, prop); pi && pi->getAccess != Access::Public)
-        enforceAccess(this, pi->getAccess, pi->declClass, "property", prop);
+        enforceAccess(*this, pi->getAccess, pi->declClass, "property", prop);
 }
 
-void Engine::enforcePropSetAccess(keel::StringRef className, keel::StringRef prop)
+void ClassSystem::enforcePropSetAccess(keel::StringRef className, keel::StringRef prop)
 {
-    const auto *dp = classReg_->classDefs.get(className);
+    const auto *dp = state_.classDefs.get(className);
     if (!dp)
         return;
     const ClassDefDesc &desc = **dp;
@@ -299,7 +314,7 @@ void Engine::enforcePropSetAccess(keel::StringRef className, keel::StringRef pro
             throw numkit::Error(msg.c_str());
         }
         if (pi->setAccess != Access::Public)
-            enforceAccess(this, pi->setAccess, pi->declClass, "property", prop);
+            enforceAccess(*this, pi->setAccess, pi->declClass, "property", prop);
     } else if (!desc.setters.contains(prop)
                && keel::find(desc.superclasses.begin(), desc.superclasses.end(), "dynamicprops")
                       == desc.superclasses.end()) {

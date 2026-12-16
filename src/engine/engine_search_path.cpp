@@ -17,13 +17,18 @@
 #include <numkit/engine/lexer.hpp>
 #include <numkit/engine/parser.hpp>
 #include <numkit/value/error.hpp>
+#include "common/user_function.hpp"
 #include "compiler/compiler.hpp"
+#include "engine/class_system.hpp"
 #include "engine/code_registry.hpp"
-#include "engine/engine_internal.hpp"
+#include "engine/engine_impl.hpp"
+#include "engine/func_registry.hpp"
+#include "engine/mfile_resolver.hpp"
+#include "engine/session_context.hpp"
 
 namespace numkit {
 
-void Engine::addPath(keel::StringRef dir)
+void MFileResolver::addPath(keel::StringRef dir)
 {
     if (dir.find(';') != keel::kInvalidIndex) {
         keel::usize start = 0;
@@ -42,7 +47,7 @@ void Engine::addPath(keel::StringRef dir)
         return;
     keel::String effectiveDir = keel::String::from(dir);
     try {
-        ResolvedPath rp = fsCtx_.resolvePath(dir);
+        FsContext::ResolvedPath rp = eng_.session->resolvePath(dir);
         if (rp.fs && rp.fs->exists(rp.path)) {
             keel::String fsName = rp.fs->name();
             effectiveDir = (fsName != "native")
@@ -53,15 +58,15 @@ void Engine::addPath(keel::StringRef dir)
         // Unregistered VFS prefix or invalid path — keep literal `dir` entry.
     }
     // De-dup: ignore if already present.
-    for (const auto &p : mFileReg_->mPath) {
+    for (const auto &p : state_.mPath) {
         if (p == effectiveDir || p == dir) return;
     }
-    mFileReg_->mFileMissCache.clear();
-    mFileReg_->mPath.push_back(keel::move(effectiveDir));
-    bumpCallCacheEpoch();
+    state_.mFileMissCache.clear();
+    state_.mPath.push_back(keel::move(effectiveDir));
+    eng_.bumpCallCacheEpoch();
 }
 
-void Engine::rmPath(keel::StringRef dir)
+void MFileResolver::rmPath(keel::StringRef dir)
 {
     if (dir.find(';') != keel::kInvalidIndex) {
         keel::usize start = 0;
@@ -78,7 +83,7 @@ void Engine::rmPath(keel::StringRef dir)
     }
     keel::String effectiveDir = keel::String::from(dir);
     try {
-        ResolvedPath rp = fsCtx_.resolvePath(dir);
+        FsContext::ResolvedPath rp = eng_.session->resolvePath(dir);
         if (rp.fs) {
             keel::String fsName = rp.fs->name();
             effectiveDir = (fsName != "native")
@@ -88,45 +93,45 @@ void Engine::rmPath(keel::StringRef dir)
     } catch (const keel::Exception &) {
         // Unregistered VFS prefix or invalid path — keep literal `dir` entry.
     }
-    for (keel::usize i = 0; i < mFileReg_->mPath.size(); ++i) {
-        if (mFileReg_->mPath[i] == dir || mFileReg_->mPath[i] == effectiveDir) {
-            mFileReg_->mFileMissCache.clear();
-            mFileReg_->mPath.remove_at(i);
-            bumpCallCacheEpoch();
+    for (keel::usize i = 0; i < state_.mPath.size(); ++i) {
+        if (state_.mPath[i] == dir || state_.mPath[i] == effectiveDir) {
+            state_.mFileMissCache.clear();
+            state_.mPath.remove_at(i);
+            eng_.bumpCallCacheEpoch();
             break;
         }
     }
 }
 
-void Engine::adoptUserFunction(keel::StringRef name,
-                                UserFunction uf,
-                                bool scriptScope)
+void FunctionRegistry::adoptUserFunction(keel::StringRef name,
+                                         UserFunction uf,
+                                         bool scriptScope)
 {
     clearPersistentForFunc(name);
     auto arc = keel::make_arc<UserFunction>(keel::move(uf));
     if (scriptScope)
-        funcReg_->scriptLocalUserFuncs.put(keel::String::from(name), keel::move(arc));
+        state_.scriptLocalUserFuncs.put(keel::String::from(name), keel::move(arc));
     else
-        funcReg_->userFuncs.put(keel::String::from(name), keel::move(arc));
-    bumpCallCacheEpoch();
+        state_.userFuncs.put(keel::String::from(name), keel::move(arc));
+    eng_.bumpCallCacheEpoch();
 }
 
-void Engine::registerBuiltinMSource(keel::StringRef src)
+void FunctionRegistry::registerBuiltinMSource(keel::StringRef src)
 {
-    funcReg_->builtinMSourceTexts.push_back(keel::String::from(src));
-    adoptBuiltinMSource_(src);
+    state_.builtinMSourceTexts.push_back(keel::String::from(src));
+    adoptBuiltinMSource(src);
 }
 
 // Parse and register one startup m-source: the parse+adopt half of
 // registerBuiltinMSource, factored out so reinstallBuiltinSources() can
 // replay a retained text without re-appending it to the retention list.
-void Engine::adoptBuiltinMSource_(keel::StringRef src)
+void FunctionRegistry::adoptBuiltinMSource(keel::StringRef src)
 {
     Lexer lexer(src);
     Parser parser(lexer.tokenize());
     auto ast = parser.parse();
     // Persistently register one parsed `function` def (mirrors the m-file
-    // loader): VM compiled chunk via registerFunctionAs + AST entry in funcReg_->userFuncs.
+    // loader): VM compiled chunk via registerFunctionAs + AST entry in state_.userFuncs.
     auto adopt = [this](const ASTNode *fd) {
         UserFunction func;
         func.name = fd->strValue.clone();
@@ -134,17 +139,17 @@ void Engine::adoptBuiltinMSource_(keel::StringRef src)
         func.returns = fd->returnNames.clone();
         func.body = keel::Arc<const ASTNode>(cloneNode(fd->children[0].get()));
         func.closureEnv = nullptr;
-        if (compiler_) {
+        if (eng_.compiler) {
             try {
-                compiler_->registerFunctionAs(func.name, fd);
+                eng_.compiler->registerFunctionAs(func.name, fd);
             } catch (const keel::Exception &) {
-                // Non-fatal at adopt time — funcReg_->userFuncs remains populated and
+                // Non-fatal at adopt time — state_.userFuncs remains populated and
                 // VM call sites re-trigger compilation via ensureClassMethodChunk.
             }
         }
         keel::String key = func.name.clone();
-        funcReg_->userFuncs.put(keel::move(key), keel::make_arc<UserFunction>(keel::move(func)));
-        bumpCallCacheEpoch();
+        state_.userFuncs.put(keel::move(key), keel::make_arc<UserFunction>(keel::move(func)));
+        eng_.bumpCallCacheEpoch();
     };
     if (ast->type == NodeType::FUNCTION_DEF) {
         adopt(ast.get());
@@ -155,17 +160,17 @@ void Engine::adoptBuiltinMSource_(keel::StringRef src)
     }
 }
 
-void Engine::registerBuiltinClassSource(keel::StringRef src)
+void ClassSystem::registerBuiltinClassSource(keel::StringRef src)
 {
-    classReg_->builtinClassSourceTexts.push_back(keel::String::from(src));
-    adoptBuiltinClassSource_(src);
+    state_.builtinClassSourceTexts.push_back(keel::String::from(src));
+    adoptBuiltinClassSource(src);
 }
 
 // Parse and register each top-level CLASSDEF_DEF in one startup source —
 // the identical registerClassDef call the compiler makes for a classdef
 // statement, so direct registration is equivalent to evalSafe minus the
 // (codeless) run.
-void Engine::adoptBuiltinClassSource_(keel::StringRef src)
+void ClassSystem::adoptBuiltinClassSource(keel::StringRef src)
 {
     Lexer lexer(src);
     Parser parser(lexer.tokenize());
@@ -179,86 +184,73 @@ void Engine::adoptBuiltinClassSource_(keel::StringRef src)
     }
 }
 
-// The reference engine reloads cleared functions/classes from disk on the next call;
-// engine-startup registrations have no disk backing, so after
-// clearUserFunctions()/clearClassDefs() wipe them, re-register from the
-// retained texts. Parser/registry work only — no VM run — safe to call
-// from inside the `clear` external mid-chunk.
-void Engine::reinstallBuiltinSources()
+void FunctionRegistry::evictUserFunction(keel::StringRef name)
 {
-    for (const auto &src : funcReg_->builtinMSourceTexts)
-        adoptBuiltinMSource_(src);
-    for (const auto &src : classReg_->builtinClassSourceTexts)
-        adoptBuiltinClassSource_(src);
-}
-
-void Engine::evictUserFunction_(keel::StringRef name)
-{
-    funcReg_->userFuncs.remove(name);
+    state_.userFuncs.remove(name);
     clearPersistentForFunc(name);
     const keel::String subPrefix = keel::format("{}>", name);
     keel::Array<keel::String> staleSubs;
-    for (auto [k, v] : funcReg_->userFuncs) {
+    for (auto [k, v] : state_.userFuncs) {
         keel::unused(v);
         if (k.size() > subPrefix.size() && k.starts_with(subPrefix))
             staleSubs.push_back(k.clone());
     }
     for (const auto &sk : staleSubs) {
-        funcReg_->userFuncs.remove(sk);
+        state_.userFuncs.remove(sk);
         clearPersistentForFunc(sk);
     }
-    if (codeReg_)
-        codeReg_->erase(name);
+    if (eng_.codeReg)
+        eng_.codeReg->erase(name);
 }
 
-void Engine::rehashMFiles()
+void MFileResolver::rehashMFiles()
 {
     // Drop cache entries AND the user-function/compiled mirrors created
-    // by resolveMFile_. Functions registered by execFunctionDef from
+    // by resolveMFile. Functions registered by execFunctionDef from
     // top-level scripts are kept — only m-file-loaded ones should go.
-    // The compiler stores chunks under the same key resolveMFile_ used
+    // The compiler stores chunks under the same key resolveMFile used
     // (qualified for +pkg/foo.m, bare for plain foo.m), so erase that exact
     // key — NOT clearCompiledFuncs(), which would also nuke script-defined
     // compiled functions (contradicting the "kept" promise above).
     keel::Array<keel::String> unregisteredClasses;
-    for (auto [name, entry] : mFileReg_->mFileCache) {
-        evictUserFunction_(name);
-        if (classReg_->classDefs.contains(name)) {
+    for (auto [name, entry] : state_.mFileCache) {
+        eng_.funcs->evictUserFunction(name);
+        if (eng_.classes->state().classDefs.contains(name)) {
             // A class loaded from `Name.m`: evicting the bare chunk above is not
             // enough — the class machinery (registry, descriptor, `Name>method`
             // chunks, qualified externals) and the bare constructor external all
             // persist and would shadow the edited file. Drop them so the next
             // reference re-reads and re-registers. (mFileCache_ is still
             // populated here, so the ctor-external guard passes.)
-            dropFileClassCtorExternal_(name);
-            unregisterClassDef(name);
+            dropFileClassCtorExternal(name);
+            eng_.classes->unregisterClassDef(name);
             unregisteredClasses.push_back(name.clone());
         } else if (entry.hasExternal) {
-            dropFileClassCtorExternal_(name);
+            dropFileClassCtorExternal(name);
         }
     }
-    mFileReg_->mFileCache.clear();
-    mFileReg_->mFileMissCache.clear();
-    bumpCallCacheEpoch();
+    state_.mFileCache.clear();
+    state_.mFileMissCache.clear();
+    eng_.bumpCallCacheEpoch();
 
     // An INLINE subclass of a just-unregistered file base survives rehash still
     // holding the old base snapshot (it is not in mFileCache_, so the loop above
     // didn't touch it). File subclasses need no help — they were unregistered
     // too and reload lazily on next use.
-    reloadEvictedClassBases_(unregisteredClasses);
+    reloadEvictedClassBases(unregisteredClasses);
 }
 
-void Engine::refreshStaleMFiles()
+void MFileResolver::refreshStaleMFiles()
 {
-    mFileReg_->mFileMissCache.clear();
-    if (mFileReg_->mFileCache.empty())
+    state_.mFileMissCache.clear();
+    if (state_.mFileCache.empty())
         return;
     keel::Array<keel::String> stale;
     keel::Array<keel::String> evictedClasses;
-    for (auto [name, entry] : mFileReg_->mFileCache) {
-        ResolvedPath rp;
+    for (auto [name, entry] : state_.mFileCache) {
+        FsContext::ResolvedPath rp;
         try {
-            rp = resolvePath(entry.fullPath);
+            rp = eng_.session->resolvePath(entry.fullPath);
         } catch (...) {
             stale.push_back(name.clone());
             continue;
@@ -288,34 +280,34 @@ void Engine::refreshStaleMFiles()
         }
     }
     if (!stale.empty())
-        bumpCallCacheEpoch();
+        eng_.bumpCallCacheEpoch();
     for (const auto &name : stale) {
-        if (const auto *entry = mFileReg_->mFileCache.get(name)) {
+        if (const auto *entry = state_.mFileCache.get(name)) {
             const bool hadExternal = entry->hasExternal;
-            evictUserFunction_(name);
-            if (classReg_->classDefs.contains(name)) {
-                dropFileClassCtorExternal_(name);
-                unregisterClassDef(name);
+            eng_.funcs->evictUserFunction(name);
+            if (eng_.classes->state().classDefs.contains(name)) {
+                dropFileClassCtorExternal(name);
+                eng_.classes->unregisterClassDef(name);
                 evictedClasses.push_back(name.clone());
             } else if (hadExternal) {
-                dropFileClassCtorExternal_(name);
+                dropFileClassCtorExternal(name);
             }
-            mFileReg_->mFileCache.remove(name);
+            state_.mFileCache.remove(name);
         }
     }
     // Without this cascade an inline subclass of an evicted base keeps its
     // stale base snapshot (d9ab393f regression: the manual `rehash` that
     // follows this refresh found nothing left to reload).
-    reloadEvictedClassBases_(evictedClasses);
+    reloadEvictedClassBases(evictedClasses);
 }
 
-void Engine::reloadEvictedClassBases_(keel::ArrayRef<keel::String> bases)
+void MFileResolver::reloadEvictedClassBases(keel::ArrayRef<keel::String> bases)
 {
     for (const auto &base : bases) {
-        if (findClass(base))
+        if (eng_.classes->findClass(base))
             continue; // already pulled back in by an earlier base's reload
         bool hasLiveDependent = false;
-        for (auto [cn, desc] : classReg_->classDefs) {
+        for (auto [cn, desc] : eng_.classes->state().classDefs) {
             keel::unused(cn);
             if (keel::find(desc->superclasses.begin(), desc->superclasses.end(), base)
                 != desc->superclasses.end()) {
@@ -324,7 +316,7 @@ void Engine::reloadEvictedClassBases_(keel::ArrayRef<keel::String> bases)
             }
         }
         if (hasLiveDependent)
-            resolveMFile_(base); // reload from the edited file + cascade to subclasses
+            resolveMFile(base); // reload from the edited file + cascade to subclasses
     }
 }
 

@@ -16,10 +16,15 @@
 #include <numkit/engine/lexer.hpp>
 #include <numkit/engine/parser.hpp>
 #include <numkit/value/error.hpp>
+#include "common/user_function.hpp"
 #include "compiler/compiler.hpp"
+#include "engine/class_system.hpp"
 #include "engine/code_registry.hpp"
-#include "engine/engine_internal.hpp"
+#include "engine/engine_impl.hpp"
 #include "engine/environment.hpp"
+#include "engine/func_registry.hpp"
+#include "engine/mfile_resolver.hpp"
+#include "engine/session_context.hpp"
 
 namespace numkit {
 
@@ -32,33 +37,33 @@ static keel::usize findLastPathSep(keel::StringRef s) noexcept
     return keel::kInvalidIndex;
 }
 
-const UserFunction *Engine::resolveMFile_(keel::StringRef name)
+const UserFunction *MFileResolver::resolveMFile(keel::StringRef name)
 {
     // Negative-lookup fast path: avoid walking searchDirs and hitting OS
     // filesystem stat/exists on every builtin call inside a hot loop.
-    const keel::String *curDir = currentScriptDir();
+    const keel::String *curDir = eng_.session->currentScriptDir();
     keel::StringRef curDirRef = curDir ? curDir->as_ref() : keel::StringRef{};
     keel::String missKey = !curDirRef.empty()
                                ? keel::format("{}\n{}", curDirRef, name)
                                : keel::String::from(name);
-    if (mFileReg_->mFileMissCache.contains(missKey))
+    if (state_.mFileMissCache.contains(missKey))
         return nullptr;
 
     // Build search-path list: script-dir first (if any), then current working
-    // folder (pwd), then mPath_. The reference engine always resolves the
+    // folder (pwd), then mPath. The reference engine always resolves the
     // current working folder ahead of entries on the search path.
-    keel::String actualCwd = fsCtx_.cwd().clone();
+    keel::String actualCwd = eng_.session->fsContext().cwd().clone();
     if (actualCwd.empty()) {
-        if (auto *nfs = findVirtualFS("native"))
+        if (auto *nfs = eng_.session->findVirtualFS("native"))
             actualCwd = nfs->cwd();
     }
     keel::Array<keel::StringRef> searchDirs;
-    searchDirs.reserve(mFileReg_->mPath.size() + 2);
+    searchDirs.reserve(state_.mPath.size() + 2);
     if (!curDirRef.empty())
         searchDirs.push_back(curDirRef);
     if (!actualCwd.empty() && actualCwd.as_ref() != curDirRef)
         searchDirs.push_back(actualCwd.as_ref());
-    for (const auto &p : mFileReg_->mPath)
+    for (const auto &p : state_.mPath)
         searchDirs.push_back(p.as_ref());
 
     // Decompose dotted name. "pkg.sub.foo" -> +pkg/+sub/foo.m. The leaf
@@ -89,9 +94,9 @@ const UserFunction *Engine::resolveMFile_(keel::StringRef name)
         userPath.append(leafName);
         userPath.append(".m");
 
-        ResolvedPath rp;
+        FsContext::ResolvedPath rp;
         try {
-            rp = resolvePath(userPath);
+            rp = eng_.session->resolvePath(userPath);
         } catch (const keel::Exception &) {
             continue;
         }
@@ -124,7 +129,7 @@ const UserFunction *Engine::resolveMFile_(keel::StringRef name)
             : keel::String::from(rpPath);
 
         // Cache hit? Validate via mtime; re-parse if stale.
-        if (const auto *ce = mFileReg_->mFileCache.get(name);
+        if (const auto *ce = state_.mFileCache.get(name);
             ce && (ce->fullPath == cachePath || ce->fullPath == userPath)) {
             auto st = rp.fs->stat(rp.path);
             const bool haveCachedStat = (ce->mtime != 0 || ce->mtimeNs != 0);
@@ -135,19 +140,19 @@ const UserFunction *Engine::resolveMFile_(keel::StringRef name)
                     : (st->mtime == ce->mtime);
                 const bool sameSize = (ce->fileSize < 0) || (st->size == ce->fileSize);
                 if (sameMtime && sameSize) {
-                    if (auto *uf = lookupUserFunctionLocal(name))
+                    if (auto *uf = eng_.funcs->lookupUserFunctionLocal(name))
                         return uf;
-                    if (ce->hasExternal && funcReg_->externalFuncs.contains(name))
+                    if (ce->hasExternal && eng_.funcs->hasDirectExternalFunction(name))
                         return nullptr;
                 }
             }
             // Stale or no mtime — drop and re-parse.
             const bool hadExternal = ce->hasExternal;
             if (hadExternal)
-                dropFileClassCtorExternal_(name);
-            mFileReg_->mFileCache.remove(name);
-            evictUserFunction_(name);
-            bumpCallCacheEpoch();
+                dropFileClassCtorExternal(name);
+            state_.mFileCache.remove(name);
+            eng_.funcs->evictUserFunction(name);
+            eng_.bumpCallCacheEpoch();
         }
 
         // Read + parse + extract FUNCTION_DEF. The file EXISTS (checked above),
@@ -235,16 +240,16 @@ const UserFunction *Engine::resolveMFile_(keel::StringRef name)
                 // — the source node carries only the leaf. The ctor external and
                 // mFileCache_ key below already use the qualified `name`, so all
                 // three now agree (clear/rehash evict cleanly).
-                registerClassDefFrom(classDef, name, rpFsName, scriptDir, rpPath);
+                eng_.classes->registerClassDefFrom(classDef, name, rpFsName, scriptDir, rpPath);
                 keel::String cn = keel::String::from(name);
-                registerDynamicFunction(name, [cn = keel::move(cn)](keel::ArrayRef<Value> args, keel::usize, keel::MutArrayRef<Value> outs,
+                eng_.funcs->registerDynamicFunction(name, [cn = keel::move(cn)](keel::ArrayRef<Value> args, keel::usize, keel::MutArrayRef<Value> outs,
                                             CallContext &ctx) {
                     const BuiltinClass *c = ctx.engine->findClass(cn);
                     if (!c || !c->construct) {
                         auto msg = keel::format("classdef '{}' has no constructor", cn);
                         throw numkit::Error(msg.c_str());
                     }
-                    outs[0] = coreEngine(ctx).constructChecked(c, args, ctx);
+                    outs[0] = engineImpl(coreEngine(ctx)).classes->constructChecked(c, args, ctx);
                 });
                 MFileCacheEntry ce;
                 ce.fullPath = cachePath.clone();
@@ -255,17 +260,17 @@ const UserFunction *Engine::resolveMFile_(keel::StringRef name)
                 }
                 ce.sourceCode = keel::make_arc<const keel::String>(keel::move(content));
                 ce.hasExternal = true;
-                mFileReg_->mFileCache.put(keel::String::from(name), keel::move(ce));
-                bumpCallCacheEpoch();
+                state_.mFileCache.put(keel::String::from(name), keel::move(ce));
+                eng_.bumpCallCacheEpoch();
                 return nullptr; // class + ctor-external resolve the call
             }
-            if (!hasExternalFunction(name) && !findExternal(name, nullptr)) {
+            if (!eng_.funcs->hasExternalFunction(name) && !findExternal(name, nullptr)) {
                 keel::String scriptName = leafName.clone();
                 keel::String fsName = keel::String::from(rpFsName);
                 keel::String sDir = scriptDir.clone();
                 keel::String sPath = keel::String::from(rpPath);
                 auto srcPtr = keel::make_arc<const keel::String>(keel::move(content));
-                registerDynamicFunction(name, [scriptName = keel::move(scriptName),
+                eng_.funcs->registerDynamicFunction(name, [scriptName = keel::move(scriptName),
                                         fsName = keel::move(fsName),
                                         sDir = keel::move(sDir),
                                         sPath = keel::move(sPath),
@@ -304,8 +309,8 @@ const UserFunction *Engine::resolveMFile_(keel::StringRef name)
                 }
                 ce.sourceCode = keel::move(srcPtr);
                 ce.hasExternal = true;
-                mFileReg_->mFileCache.put(keel::String::from(name), keel::move(ce));
-                bumpCallCacheEpoch();
+                state_.mFileCache.put(keel::String::from(name), keel::move(ce));
+                eng_.bumpCallCacheEpoch();
                 return nullptr;
             }
             continue;
@@ -366,20 +371,20 @@ const UserFunction *Engine::resolveMFile_(keel::StringRef name)
         // compiler is unavailable or rejects the chunk.
         auto srcArc = keel::make_arc<const keel::String>(keel::move(content));
 
-        if (compiler_) {
+        if (eng_.compiler) {
             try {
                 // Provenance rides along so anonymous functions compiled
                 // inside the body capture THIS file (their origin frame
                 // is not active yet at resolve-time compilation).
-                compiler_->registerFunctionAs(name, funcDef, rpFsName,
-                                              scriptDir, rpPath, fileSubfuncs, srcArc);
+                eng_.compiler->registerFunctionAs(name, funcDef, rpFsName,
+                                                  scriptDir, rpPath, fileSubfuncs, srcArc);
             } catch (const keel::Exception &) {
                 // Defer compile errors (e.g. bare 'end') until actual invocation.
             }
         }
-        funcReg_->userFuncs.put(keel::String::from(name), keel::make_arc<UserFunction>(keel::move(func)));
-        if (codeReg_)
-            codeReg_->stampOrigin(name, rpFsName, scriptDir, rpPath);
+        eng_.funcs->state().userFuncs.put(keel::String::from(name), keel::make_arc<UserFunction>(keel::move(func)));
+        if (eng_.codeReg)
+            eng_.codeReg->stampOrigin(name, rpFsName, scriptDir, rpPath);
 
         // Cache stat metadata for mtime-based invalidation.
         MFileCacheEntry e;
@@ -390,19 +395,19 @@ const UserFunction *Engine::resolveMFile_(keel::StringRef name)
             e.fileSize = st->size;
         }
         e.sourceCode = srcArc;
-        mFileReg_->mFileCache.put(keel::String::from(name), keel::move(e));
-        bumpCallCacheEpoch();
+        state_.mFileCache.put(keel::String::from(name), keel::move(e));
+        eng_.bumpCallCacheEpoch();
 
         // Register each file-private subfunction under `"main>sub"`.
         for (const ASTNode *sf : subFuncDefs) {
             const keel::String &ln = sf->strValue;
             const keel::String subKey = keel::format("{}>{}", name, ln);
-            if (compiler_) {
+            if (eng_.compiler) {
                 try {
-                    compiler_->registerFunctionAs(subKey, sf, rpFsName,
-                                                  scriptDir, rpPath, fileSubfuncs, srcArc);
+                    eng_.compiler->registerFunctionAs(subKey, sf, rpFsName,
+                                                      scriptDir, rpPath, fileSubfuncs, srcArc);
                 } catch (const keel::Exception &) {
-                    /* fallback still dispatches via funcReg_->userFuncs */
+                    /* fallback still dispatches via userFuncs */
                 }
             }
             UserFunction lf;
@@ -416,14 +421,14 @@ const UserFunction *Engine::resolveMFile_(keel::StringRef name)
             lf.sourceDir    = scriptDir.clone();
             lf.sourceFile   = keel::String::from(rpPath);
             lf.fileSubfuncs = fileSubfuncs;
-            funcReg_->userFuncs.put(subKey.clone(), keel::make_arc<UserFunction>(keel::move(lf)));
-            if (codeReg_)
-                codeReg_->stampOrigin(subKey, rpFsName, scriptDir, rpPath);
+            eng_.funcs->state().userFuncs.put(subKey.clone(), keel::make_arc<UserFunction>(keel::move(lf)));
+            if (eng_.codeReg)
+                eng_.codeReg->stampOrigin(subKey, rpFsName, scriptDir, rpPath);
         }
 
-        return lookupUserFunctionLocal(name);
+        return eng_.funcs->lookupUserFunctionLocal(name);
     }
-    mFileReg_->mFileMissCache.insert(keel::move(missKey));
+    state_.mFileMissCache.insert(keel::move(missKey));
     return nullptr;
 }
 

@@ -5,6 +5,8 @@
 #include <numkit/engine/reactive_session.hpp>
 
 #include "reactive/dependency_graph.hpp"
+#include "engine/engine_impl.hpp"
+#include "engine/eval_driver.hpp"
 #include <numkit/engine/engine.hpp>
 #include <numkit/engine/lexer.hpp>
 #include <numkit/engine/parser.hpp>
@@ -189,7 +191,7 @@ Value ReactiveSession::runStatement(keel::usize index)
         bool was;
         ~Restore() { n->suppressOutput = was; }
     } restore{stmt, had};
-    Value out = engine_.evalStatement(stmt, src_);
+    Value out = engineImpl(engine_).eval->evalStatement(stmt, src_);
     if (index < checkpoints_.size()) {
         if (const auto *att = engine_.findAttachment("graphics"))
             checkpoints_[index] = att->checkpoint();

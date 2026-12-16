@@ -14,21 +14,49 @@
 #include <numkit/value/error.hpp>
 #include <numkit/value/object.hpp>
 
-#include "engine/engine_internal.hpp"
+#include "engine/class_system.hpp"
+#include "engine/engine_impl.hpp"
+#include "engine/session_context.hpp"
 
 namespace numkit {
 
-void Engine::deleteSingleHandleState_(const keel::Arc<ObjectState> &st)
+void ClassRegistryState::registerFinalizer(const keel::Arc<ObjectState> &st)
 {
-    if (!st || st->deleted || !classReg_)
+    if (!st || finalizerIndex.contains(st.get()))
+        return;
+    finalizerIndex.put(st.get(), finalizerPool.size());
+    finalizerPool.push_back(st);
+}
+
+void ClassRegistryState::unregisterFinalizer(ObjectState *raw) noexcept
+{
+    if (!raw)
+        return;
+    const auto *idxPtr = finalizerIndex.get(raw);
+    if (!idxPtr)
+        return;
+    const keel::usize idx = *idxPtr;
+    const keel::usize last = finalizerPool.size() - 1;
+    if (idx < last) {
+        finalizerPool[idx] = keel::move(finalizerPool[last]);
+        if (finalizerPool[idx])
+            finalizerIndex.put(finalizerPool[idx].get(), idx);
+    }
+    finalizerPool.pop_back();
+    finalizerIndex.remove(raw);
+}
+
+void ClassSystem::deleteSingleHandleState(const keel::Arc<ObjectState> &st)
+{
+    if (!st || st->deleted)
         return;
 
-    for (const ObjectState *active : classReg_->deletingStates) {
+    for (const ObjectState *active : state_.deletingStates) {
         if (active == st.get())
             return;
     }
 
-    classReg_->unregisterFinalizer(st.get());
+    state_.unregisterFinalizer(st.get());
 
     struct FinalizeStateGuard {
         ClassRegistryState *reg;
@@ -45,21 +73,21 @@ void Engine::deleteSingleHandleState_(const keel::Arc<ObjectState> &st)
             propsTmp.clear();
             nativeTmp.reset();
         }
-    } _finGuard{classReg_.get(), st.get()};
+    } _finGuard{&state_, st.get()};
 
-    classReg_->deletingStates.push_back(st.get());
+    state_.deletingStates.push_back(st.get());
 
     if (!st->className.empty()) {
-        if (const auto *dp = classReg_->classDefs.get(st->className)) {
+        if (const auto *dp = state_.classDefs.get(st->className)) {
             if (const auto *mp = (*dp)->methods.get("delete"); mp && *mp) {
                 keel::Arc<UserFunction> delFn = *mp;
                 try {
-                    Value selfVal = objects::create(st->className, st, /*isHandle=*/true, mr_);
+                    Value selfVal = objects::create(st->className, st, /*isHandle=*/true, eng_.mr);
                     invokeClassMethod(*delFn, keel::ArrayRef<Value>(&selfVal, 1), 0);
                 } catch (const Error &e) {
                     // Never allow a user destructor to swallow cooperative
                     // cancellation or wall-clock execution timeouts!
-                    if (!classReg_->inTeardown
+                    if (!state_.inTeardown
                         && (e.identifier() == "numkit:interrupted"
                             || e.identifier() == "numkit:ExecutionTimeout")) {
                         throw;
@@ -69,16 +97,16 @@ void Engine::deleteSingleHandleState_(const keel::Arc<ObjectState> &st)
                     // or cycle breaking (_finGuard still clears state).
                 }
             }
-        } else if (const auto *cp = classReg_->classes.get(st->className); cp && *cp) {
+        } else if (const auto *cp = state_.classes.get(st->className); cp && *cp) {
             if (const auto *mp = (*cp)->methods.get("delete"); mp && *mp) {
                 try {
-                    Value selfVal = objects::create(st->className, st, /*isHandle=*/true, mr_);
+                    Value selfVal = objects::create(st->className, st, /*isHandle=*/true, eng_.mr);
                     Value outBuf[1];
-                    CallContext ctx{this, workspaceEnv_.get()};
+                    CallContext ctx{&eng_.facade, &eng_.session->workspaceEnv()};
                     (*mp)(selfVal, keel::ArrayRef<Value>(), 0,
                           keel::MutArrayRef<Value>(outBuf, 1), ctx);
                 } catch (const Error &e) {
-                    if (!classReg_->inTeardown
+                    if (!state_.inTeardown
                         && (e.identifier() == "numkit:interrupted"
                             || e.identifier() == "numkit:ExecutionTimeout")) {
                         throw;
@@ -90,20 +118,18 @@ void Engine::deleteSingleHandleState_(const keel::Arc<ObjectState> &st)
     }
 }
 
-Value Engine::makeOnCleanup(const Value &task)
+Value ClassSystem::makeOnCleanup(const Value &task)
 {
-    auto *res = mr_ ? mr_ : keel::default_allocator();
+    auto *res = eng_.mr ? eng_.mr : keel::default_allocator();
     auto st = keel::make_arc_in<ObjectState>(res, res);
     st->className = keel::String::from("onCleanup", res);
     st->props.put(keel::String::from("task", res), task);
-    if (classReg_) {
-        st->linkToRegistry(classReg_->liveHandleHead);
-        classReg_->registerFinalizer(st);
-    }
-    return objects::create("onCleanup", keel::move(st), /*isHandle=*/true, mr_);
+    st->linkToRegistry(state_.liveHandleHead);
+    state_.registerFinalizer(st);
+    return objects::create("onCleanup", keel::move(st), /*isHandle=*/true, eng_.mr);
 }
 
-void Engine::deleteHandleObject(const Value &obj)
+void ClassSystem::deleteHandleObject(const Value &obj)
 {
     if (!obj.isObject() || !objects::isHandle(obj))
         return;
@@ -111,17 +137,17 @@ void Engine::deleteHandleObject(const Value &obj)
     for (keel::usize i = 0; i < n; ++i) {
         keel::Arc<ObjectState> st = objects::stateArcAt(obj, i);
         if (st && !st->deleted)
-            deleteSingleHandleState_(st);
+            deleteSingleHandleState(st);
     }
 }
 
-Value Engine::isValidHandleObject(const Value &obj) const
+Value ClassSystem::isValidHandleObject(const Value &obj) const
 {
     if (!obj.isObject() || !objects::isHandle(obj))
-        return Value::logicalScalar(false, mr_);
+        return Value::logicalScalar(false, eng_.mr);
     const Dims &d = obj.dims();
     const keel::usize n = d.numel();
-    Value res = Value::forDims(d, ValueType::LOGICAL, mr_);
+    Value res = Value::forDims(d, ValueType::LOGICAL, eng_.mr);
     keel::u8 *out = res.logicalSpanMut().data();
     const keel::usize count = objects::count(obj);
     for (keel::usize i = 0; i < n; ++i) {
@@ -131,47 +157,42 @@ Value Engine::isValidHandleObject(const Value &obj) const
     return res;
 }
 
-bool Engine::hasPendingFinalizers() const noexcept
+void ClassSystem::drainUnreferencedFinalizers()
 {
-    return classReg_ && !classReg_->inHandleGc && !classReg_->finalizerPool.empty();
-}
-
-void Engine::drainUnreferencedFinalizers()
-{
-    if (!classReg_ || classReg_->inHandleGc || classReg_->finalizerPool.empty())
+    if (state_.inHandleGc || state_.finalizerPool.empty())
         return;
 
     struct GcReentryGuard {
         bool &flag;
         explicit GcReentryGuard(bool &f) noexcept : flag(f) { flag = true; }
         ~GcReentryGuard() noexcept { flag = false; }
-    } _guard{classReg_->inHandleGc};
+    } _guard{state_.inHandleGc};
 
     // Scan in reverse (LIFO) order and restart after each deletion so nested
     // destructors and cleanup handles execute deterministically in stack order.
     bool progressed = true;
-    while (progressed && !classReg_->finalizerPool.empty()) {
+    while (progressed && !state_.finalizerPool.empty()) {
         progressed = false;
-        for (keel::usize i = classReg_->finalizerPool.size(); i > 0;) {
+        for (keel::usize i = state_.finalizerPool.size(); i > 0;) {
             --i;
-            const auto &arc = classReg_->finalizerPool[i];
+            const auto &arc = state_.finalizerPool[i];
             if (!arc || arc->deleted) {
                 if (arc)
-                    classReg_->unregisterFinalizer(arc.get());
+                    state_.unregisterFinalizer(arc.get());
                 else {
-                    const keel::usize last = classReg_->finalizerPool.size() - 1;
+                    const keel::usize last = state_.finalizerPool.size() - 1;
                     if (i < last) {
-                        classReg_->finalizerPool[i] = keel::move(classReg_->finalizerPool[last]);
-                        if (classReg_->finalizerPool[i])
-                            classReg_->finalizerIndex.put(classReg_->finalizerPool[i].get(), i);
+                        state_.finalizerPool[i] = keel::move(state_.finalizerPool[last]);
+                        if (state_.finalizerPool[i])
+                            state_.finalizerIndex.put(state_.finalizerPool[i].get(), i);
                     }
-                    classReg_->finalizerPool.pop_back();
+                    state_.finalizerPool.pop_back();
                 }
                 continue;
             }
             if (arc.use_count() == 1u) {
                 keel::Arc<ObjectState> ready = arc;
-                deleteSingleHandleState_(ready);
+                deleteSingleHandleState(ready);
                 progressed = true;
                 break;
             }
@@ -179,59 +200,57 @@ void Engine::drainUnreferencedFinalizers()
     }
 }
 
-keel::usize Engine::collectHandleCycles()
+keel::usize ClassSystem::collectHandleCycles()
 {
-    if (!classReg_ || classReg_->inHandleGc)
+    if (state_.inHandleGc)
         return 0;
-    classReg_->handleAllocsSinceGc = 0;
-    if (!classReg_->liveHandleHead && classReg_->finalizerPool.empty())
+    state_.handleAllocsSinceGc = 0;
+    if (!state_.liveHandleHead && state_.finalizerPool.empty())
         return 0;
 
     struct GcReentryGuard {
         bool &flag;
         explicit GcReentryGuard(bool &f) noexcept : flag(f) { flag = true; }
         ~GcReentryGuard() noexcept { flag = false; }
-    } _guard{classReg_->inHandleGc};
+    } _guard{state_.inHandleGc};
 
     keel::Array<keel::Arc<ObjectState>> garbage(keel::default_allocator());
-    findUnreachableHandleCycles(classReg_->liveHandleHead,
-                                classReg_->finalizerPool.as_ref(),
+    findUnreachableHandleCycles(state_.liveHandleHead,
+                                state_.finalizerPool.as_ref(),
                                 garbage,
                                 keel::default_allocator());
     for (const auto &st : garbage) {
         if (st && !st->deleted)
-            deleteSingleHandleState_(st);
+            deleteSingleHandleState(st);
     }
     return garbage.size();
 }
 
-void Engine::teardownAllHandleStates_()
+void ClassSystem::teardownAllHandleStates()
 {
-    if (!classReg_)
-        return;
-    classReg_->inHandleGc = true;
-    classReg_->inTeardown = true;
+    state_.inHandleGc = true;
+    state_.inTeardown = true;
 
     // Bound total user-destructor execution during ~Engine() so a runaway loop
     // inside `function delete(obj)` can never hang engine destruction.
-    const keel::u64 cfgMs = timeoutMs_.load(keel::MemoryOrder::Acquire);
+    const keel::u64 cfgMs = eng_.session->timeoutMs_.load(keel::MemoryOrder::Acquire);
     const keel::u64 budgetMs = (cfgMs > 0 && cfgMs < 250ULL) ? cfgMs : 250ULL;
-    deadlineNs_ = keel::monotonic_ns() + budgetMs * 1000000ULL;
-    timeoutCheckTick_ = 0;
+    eng_.session->deadlineNs_ = keel::monotonic_ns() + budgetMs * 1000000ULL;
+    eng_.session->timeoutCheckTick_ = 0;
 
     // Run destructors on remaining finalizable handles while VM and classDefs live.
-    while (!classReg_->finalizerPool.empty()) {
-        keel::Arc<ObjectState> arc = classReg_->finalizerPool.back();
+    while (!state_.finalizerPool.empty()) {
+        keel::Arc<ObjectState> arc = state_.finalizerPool.back();
         if (arc) {
-            classReg_->unregisterFinalizer(arc.get());
-            if (!arc->deleted && keel::monotonic_ns() < deadlineNs_)
-                deleteSingleHandleState_(arc);
+            state_.unregisterFinalizer(arc.get());
+            if (!arc->deleted && keel::monotonic_ns() < eng_.session->deadlineNs_)
+                deleteSingleHandleState(arc);
         } else {
-            classReg_->finalizerPool.pop_back();
+            state_.finalizerPool.pop_back();
         }
     }
-    deadlineNs_ = 0;
-    classReg_->finalizerIndex.clear();
+    eng_.session->deadlineNs_ = 0;
+    state_.finalizerIndex.clear();
 
     // Deterministically break any remaining handle property cycles and unlink
     // surviving ObjectStates BEFORE destroying any props/native payloads, so
@@ -239,8 +258,8 @@ void Engine::teardownAllHandleStates_()
     // HashMap is still being cleared via raw ObjectState*.
     keel::Array<keel::HashMap<keel::String, Value>> detachedProps(keel::default_allocator());
     keel::Array<keel::Arc<NativePayload>> detachedNatives(keel::default_allocator());
-    while (classReg_->liveHandleHead) {
-        ObjectState *st = classReg_->liveHandleHead;
+    while (state_.liveHandleHead) {
+        ObjectState *st = state_.liveHandleHead;
         st->unlinkFromRegistry();
         st->deleted = true;
         detachedProps.push_back(keel::move(st->props));
@@ -249,8 +268,8 @@ void Engine::teardownAllHandleStates_()
     }
     detachedProps.clear();
     detachedNatives.clear();
-    classReg_->inTeardown = false;
-    classReg_->inHandleGc = false;
+    state_.inTeardown = false;
+    state_.inHandleGc = false;
 }
 
 } // namespace numkit

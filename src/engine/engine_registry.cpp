@@ -1,5 +1,5 @@
 // modules/numkit/src/engine/engine_registry.cpp
-// Function/plugin/variable/output registration and symbol-presence predicates.
+// Function, namespace, callback-builtin, persistent, and symbol-presence registry.
 #include <keel/array.h>
 #include <keel/core.h>
 #include <keel/format.h>
@@ -12,46 +12,93 @@
 #include <keel/string.h>
 #include <numkit/engine/engine.hpp>
 #include <numkit/engine/plugin_loader.hpp>
-#include "engine/engine_internal.hpp"
+#include "common/user_function.hpp"
+#include "engine/code_registry.hpp"
+#include "engine/engine_impl.hpp"
 #include "engine/environment.hpp"
+#include "engine/func_registry.hpp"
+#include "engine/mfile_resolver.hpp"
+#include "engine/session_context.hpp"
+#include <numkit/value/error.hpp>
 
 namespace numkit {
 
-void Engine::registerFunction(keel::StringRef ns,
-                              keel::StringRef name,
-                              BuiltinFn fn)
+FunctionRegistry::FunctionRegistry(EngineImpl &eng) noexcept
+    : eng_(eng)
+{}
+
+bool FunctionRegistry::registerFunctionImpl(keel::StringRef fullName,
+                                            keel::StringRef leafName,
+                                            ExternalFunc func,
+                                            bool ignoreDuplicate)
+{
+    if (state_.externalFuncs.contains(fullName)) {
+        if (ignoreDuplicate)
+            return false;
+        auto msg = keel::format("duplicate function registration: {}", fullName);
+        throw numkit::Error(msg.c_str());
+    }
+    state_.externalFuncs.put(keel::String::from(fullName),
+                             keel::make_arc<ExternalFunc>(keel::move(func)));
+    state_.shortNameIndex.get_or_insert(keel::String::from(leafName),
+                                        keel::SmallArray<keel::String, 2>{})
+        .push_back(keel::String::from(fullName));
+    eng_.bumpCallCacheEpoch();
+
+    const keel::usize dot = fullName.find('.');
+    if (dot != keel::kInvalidIndex) {
+        keel::StringRef topNs = fullName.substr(0, dot);
+        if (state_.namespaceSet.insert(keel::String::from(topNs)))
+            state_.namespaceOrder.push_back(keel::String::from(topNs));
+    }
+    return true;
+}
+
+void FunctionRegistry::registerFunction(keel::StringRef name, BuiltinFn fn)
+{
+    registerFunctionImpl(name, name, ExternalFunc(fn), false);
+}
+
+void FunctionRegistry::registerFunction(keel::StringRef ns,
+                                        keel::StringRef name,
+                                        BuiltinFn fn)
 {
     registerDynamicFunction(ns, name, ExternalFunc(fn));
 }
 
-void Engine::registerFunctionArity(keel::StringRef ns,
-                                   keel::StringRef name,
-                                   keel::i32 maxOut)
+void FunctionRegistry::registerFunctionArity(keel::StringRef ns,
+                                             keel::StringRef name,
+                                             keel::i32 maxOut)
 {
     if (maxOut < 0 || name.empty())
         return;
     const keel::String full = ns.empty() ? keel::String::from(name) : keel::format("{}.{}", ns, name);
-    if (const auto *arc = funcReg_->externalFuncs.get(full); arc && *arc)
-        funcReg_->externalMaxOuts.put(reinterpret_cast<keel::usize>(arc->get()), maxOut);
+    if (const auto *arc = state_.externalFuncs.get(full); arc && *arc)
+        state_.externalMaxOuts.put(reinterpret_cast<keel::usize>(arc->get()), maxOut);
 }
 
-void Engine::registerFunctionArity(keel::StringRef name, keel::i32 maxOut)
+void FunctionRegistry::registerFunctionArity(keel::StringRef name, keel::i32 maxOut)
 {
     registerFunctionArity(keel::StringRef{}, name, maxOut);
 }
 
-bool Engine::registerFunctionIfAbsent(keel::StringRef ns,
-                                      keel::StringRef name,
-                                      BuiltinFn fn)
+bool FunctionRegistry::registerFunctionIfAbsent(keel::StringRef name, BuiltinFn fn)
+{
+    return registerFunctionImpl(name, name, ExternalFunc(fn), true);
+}
+
+bool FunctionRegistry::registerFunctionIfAbsent(keel::StringRef ns,
+                                                keel::StringRef name,
+                                                BuiltinFn fn)
 {
     return registerDynamicFunctionIfAbsent(ns, name, ExternalFunc(fn));
 }
 
-void Engine::registerHostCallback(keel::StringRef ns,
-                                  keel::StringRef name,
-                                  HostCallbackFn fn,
-                                  OpaqueFnPtr targetFn,
-                                  void *userData)
+void FunctionRegistry::registerHostCallback(keel::StringRef ns,
+                                            keel::StringRef name,
+                                            HostCallbackFn fn,
+                                            OpaqueFnPtr targetFn,
+                                            void *userData)
 {
     if (name.empty() || !fn) return;
     ExternalFunc wrapped([fn, targetFn, userData](keel::ArrayRef<Value> args,
@@ -60,97 +107,121 @@ void Engine::registerHostCallback(keel::StringRef ns,
                                                 CallContext &ctx) {
         fn(targetFn, userData, args, nargout, outs, ctx);
     });
-    if (ns.empty()) {
+    if (ns.empty())
         registerDynamicFunction(name, keel::move(wrapped));
-    } else {
+    else
         registerDynamicFunction(ns, name, keel::move(wrapped));
-    }
 }
 
-void Engine::registerDynamicFunction(keel::StringRef ns,
-                                     keel::StringRef name,
-                                     ExternalFunc func)
+void FunctionRegistry::registerDynamicFunction(keel::StringRef name, ExternalFunc func)
+{
+    registerFunctionImpl(name, name, keel::move(func), false);
+}
+
+void FunctionRegistry::registerDynamicFunction(keel::StringRef ns,
+                                               keel::StringRef name,
+                                               ExternalFunc func)
 {
     if (ns.empty()) {
-        registerFunctionImpl_(name, name, keel::move(func), false);
+        registerFunctionImpl(name, name, keel::move(func), false);
     } else {
         keel::String full = keel::format("{}.{}", ns, name);
-        registerFunctionImpl_(full, name, keel::move(func), false);
+        registerFunctionImpl(full, name, keel::move(func), false);
     }
 }
 
-bool Engine::registerDynamicFunctionIfAbsent(keel::StringRef ns,
-                                             keel::StringRef name,
-                                             ExternalFunc func)
+bool FunctionRegistry::registerDynamicFunctionIfAbsent(keel::StringRef name, ExternalFunc func)
 {
-    if (ns.empty()) {
-        return registerFunctionImpl_(name, name, keel::move(func), true);
-    }
-    keel::String full = keel::format("{}.{}", ns, name);
-    return registerFunctionImpl_(full, name, keel::move(func), true);
+    return registerFunctionImpl(name, name, keel::move(func), true);
 }
 
-void Engine::markPluginNamespace(keel::StringRef ns, bool isolated)
+bool FunctionRegistry::registerDynamicFunctionIfAbsent(keel::StringRef ns,
+                                                       keel::StringRef name,
+                                                       ExternalFunc func)
+{
+    if (ns.empty())
+        return registerFunctionImpl(name, name, keel::move(func), true);
+    keel::String full = keel::format("{}.{}", ns, name);
+    return registerFunctionImpl(full, name, keel::move(func), true);
+}
+
+void FunctionRegistry::registerCallbackBuiltin(keel::StringRef name, keel::Arc<CallbackBuiltin> cb)
+{
+    state_.callbackBuiltins.put(keel::String::from(name), keel::move(cb));
+    eng_.bumpCallCacheEpoch();
+}
+
+CallbackBuiltin *FunctionRegistry::callbackBuiltin(keel::StringRef name) const
+{
+    const auto *p = state_.callbackBuiltins.get(name);
+    return p ? p->get() : nullptr;
+}
+
+void FunctionRegistry::setNamespaceMode(NamespaceMode mode) noexcept
+{
+    state_.namespaceMode = mode;
+    eng_.bumpCallCacheEpoch();
+}
+
+void FunctionRegistry::markPluginNamespace(keel::StringRef ns, bool isolated)
 {
     if (ns.empty()) return;
     const keel::usize dot = ns.find('.');
     keel::StringRef topNs = (dot != keel::kInvalidIndex) ? ns.substr(0, dot) : ns;
-    funcReg_->pluginNamespaces.insert(keel::String::from(topNs));
-    if (isolated) {
-        funcReg_->isolatedPluginNamespaces.insert(keel::String::from(topNs));
-    }
-    bumpCallCacheEpoch();
+    state_.pluginNamespaces.insert(keel::String::from(topNs));
+    if (isolated)
+        state_.isolatedPluginNamespaces.insert(keel::String::from(topNs));
+    eng_.bumpCallCacheEpoch();
 }
 
-bool Engine::isPluginNamespace(keel::StringRef ns) const
+bool FunctionRegistry::isPluginNamespace(keel::StringRef ns) const
 {
     const keel::usize dot = ns.find('.');
     keel::StringRef topNs = (dot != keel::kInvalidIndex) ? ns.substr(0, dot) : ns;
-    return funcReg_->pluginNamespaces.contains(topNs);
+    return state_.pluginNamespaces.contains(topNs);
 }
 
-bool Engine::isIsolatedPluginNamespace(keel::StringRef ns) const
+bool FunctionRegistry::isIsolatedPluginNamespace(keel::StringRef ns) const
 {
     const keel::usize dot = ns.find('.');
     keel::StringRef topNs = (dot != keel::kInvalidIndex) ? ns.substr(0, dot) : ns;
-    return funcReg_->isolatedPluginNamespaces.contains(topNs);
+    return state_.isolatedPluginNamespaces.contains(topNs);
 }
 
-keel::String Engine::formatUndefinedFunctionError(keel::StringRef name,
-                                                  keel::StringRef baseMsg) const
+keel::String FunctionRegistry::formatUndefinedFunctionError(keel::StringRef name,
+                                                            keel::StringRef baseMsg) const
 {
     if (name.find('.') != keel::kInvalidIndex)
         return keel::String::from(baseMsg);
 
-    if (funcReg_->namespaceMode == NamespaceMode::Isolated) {
+    if (state_.namespaceMode == NamespaceMode::Isolated) {
         keel::String modName;
-        if (const auto *vec = funcReg_->shortNameIndex.get(name)) {
+        if (const auto *vec = state_.shortNameIndex.get(name)) {
             for (const auto &full : *vec) {
                 const keel::usize dot = full.find('.');
                 if (dot != keel::kInvalidIndex) {
                     keel::StringRef topNs = full.substr(0, dot);
-                    if (funcReg_->pluginNamespaces.contains(topNs)) {
+                    if (state_.pluginNamespaces.contains(topNs)) {
                         modName.assign(topNs);
                         break;
                     }
                 }
             }
         }
-        if (modName.empty()) {
-            modName = pluginLoader_->moduleProvidingFunction(name);
-        }
+        if (modName.empty())
+            modName = eng_.session->pluginLoader().moduleProvidingFunction(name);
         if (!modName.empty()) {
             return keel::format(
                 "{} (isolated namespace mode: '{}' is in module '{}' — use '{}.{}(...)' or 'import {}.*')",
                 baseMsg, name, modName, modName, name, modName);
         }
     } else {
-        if (const auto *vec = funcReg_->shortNameIndex.get(name)) {
+        if (const auto *vec = state_.shortNameIndex.get(name)) {
             for (const auto &full : *vec) {
                 const keel::usize dot = full.find('.');
                 if (dot != keel::kInvalidIndex) {
                     keel::StringRef topNs = full.substr(0, dot);
-                    if (funcReg_->isolatedPluginNamespaces.contains(topNs)) {
+                    if (state_.isolatedPluginNamespaces.contains(topNs)) {
                         return keel::format(
                             "{} ('{}' is loaded in isolated namespace '{}' — use '{}.{}(...)' or 'import {}.*')",
                             baseMsg, name, topNs, topNs, name, topNs);
@@ -162,114 +233,110 @@ keel::String Engine::formatUndefinedFunctionError(keel::StringRef name,
     return keel::String::from(baseMsg);
 }
 
-PluginLoader &Engine::pluginLoader()
+bool FunctionRegistry::hasFunction(keel::StringRef name) const
 {
-    return *pluginLoader_;
+    return state_.externalFuncs.contains(name) || hasUserFunction(name);
 }
 
-const PluginLoader &Engine::pluginLoader() const
+bool FunctionRegistry::hasUserFunction(keel::StringRef name) const
 {
-    return *pluginLoader_;
+    return state_.scriptLocalUserFuncs.contains(name)
+           || state_.userFuncs.contains(name);
 }
 
-void Engine::registerVarDeclCommand(keel::StringRef cmdName, PluginContext::VarDeclExtractor fn)
+bool FunctionRegistry::hasExternalFunction(keel::StringRef name) const
 {
-    session_->varDeclCommands.put(keel::String::from(cmdName), keel::move(fn));
-}
-
-bool Engine::isVarDeclCommand(keel::StringRef cmdName) const
-{
-    if (session_->varDeclCommands.contains(cmdName))
+    if (state_.externalFuncs.contains(name))
         return true;
-    return pluginLoader_->isVarDeclCommand(cmdName);
-}
-
-void Engine::extractVarDeclCommandNames(keel::StringRef cmdName,
-                                        keel::ArrayRef<keel::StringRef> args,
-                                        keel::Array<keel::String> &outNames) const
-{
-    const auto *fn = session_->varDeclCommands.get(cmdName);
-    if (!fn) {
-        if (pluginLoader_->isVarDeclCommand(cmdName))
-            keel::discard(pluginLoader_->tryAutoLoadForFunction(cmdName));
-        fn = session_->varDeclCommands.get(cmdName);
-    }
-    if (fn && *fn)
-        (*fn)(args, outNames);
-}
-
-void Engine::setVariable(keel::StringRef name, Value val)
-{
-    workspaceEnv_->set(name, keel::move(val));
-}
-
-Value *Engine::getVariable(keel::StringRef name)
-{
-    // Environment::get already routes a name the base workspace declared global
-    // to globalsEnv_ (its isGlobal delegation), and resolves everything else
-    // against local storage then the constants parent. That single call is the
-    // whole gate: a function's `global G; G=5` lives in globalsEnv_ but the base
-    // never declared G global, so workspaceEnv_->get("G") never consults
-    // globalsEnv_ — no leak into the base who/exist/IDE-viewer view. Base
-    // membership is the single set workspaceEnv_->globals_, populated by every
-    // top-level `global X` (e.g. Engine::runOneChunk's updateTopLevelGlobals).
-    // See FrameIntrospectionEdgesTest.GlobalInsideEvalinBase.
-    return workspaceEnv_->get(name);
-}
-
-void Engine::setOutputFunc(OutputFunc f)
-{
-    outputFunc_ = keel::move(f);
-}
-
-Engine::OutputFunc Engine::swapOutputFunc(OutputFunc f)
-{
-    OutputFunc old = keel::move(outputFunc_);
-    outputFunc_ = keel::move(f);
-    return old;
-}
-
-void Engine::setMaxRecursionDepth(keel::i32 d)
-{
-    maxRecursionDepth_ = (d > 0) ? d : 1;
-}
-
-void Engine::outputText(keel::StringRef s)
-{
-    if (outputFunc_) {
-        outputFunc_(s);
-    } else {
-        keel::stdout_write(s);
-        keel::stdout_flush();
-    }
-}
-
-bool Engine::hasFunction(keel::StringRef name) const
-{
-    return funcReg_->externalFuncs.contains(name) || hasUserFunction(name);
-}
-
-bool Engine::hasUserFunction(keel::StringRef name) const
-{
-    return funcReg_->scriptLocalUserFuncs.contains(name)
-           || funcReg_->userFuncs.contains(name);
-}
-
-bool Engine::hasExternalFunction(keel::StringRef name) const
-{
-    if (funcReg_->externalFuncs.contains(name))
-        return true;
-    if (name.find('.') != keel::kInvalidIndex) {
-        return findExternal(name, workspaceEnv_.get()) != nullptr;
-    }
+    if (name.find('.') != keel::kInvalidIndex)
+        return eng_.mfiles->findExternal(name, &eng_.session->workspaceEnv()) != nullptr;
     return false;
 }
 
-bool Engine::hasCallableName(keel::StringRef name) const
+bool FunctionRegistry::hasCallableName(keel::StringRef name) const
 {
-    return funcReg_->externalFuncs.contains(name)
-        || !bareNameSource(name).empty()
+    return state_.externalFuncs.contains(name)
+        || !eng_.mfiles->bareNameSource(name).empty()
         || lookupUserFunctionLocal(name) != nullptr;
+}
+
+bool FunctionRegistry::hasDirectExternalFunction(keel::StringRef name) const
+{
+    return state_.externalFuncs.contains(name);
+}
+
+void FunctionRegistry::putUserFunction(keel::String key, keel::Arc<UserFunction> uf)
+{
+    state_.userFuncs.put(keel::move(key), keel::move(uf));
+}
+
+void FunctionRegistry::putScriptLocalUserFunction(keel::String key, keel::Arc<UserFunction> uf)
+{
+    state_.scriptLocalUserFuncs.put(keel::move(key), keel::move(uf));
+}
+
+void FunctionRegistry::clearUserFunctions()
+{
+    state_.userFuncs.clear();
+    clearAllPersistent();
+    if (eng_.codeReg)
+        eng_.codeReg->clearWorkspace();
+    eng_.bumpCallCacheEpoch();
+}
+
+const keel::Arc<keel::HashMap<keel::String, Value>> &
+FunctionRegistry::persistentBucketPtr(keel::StringRef funcName)
+{
+    if (auto *existing = state_.persistentStore.get(funcName)) {
+        if (!*existing)
+            *existing = keel::make_arc<keel::HashMap<keel::String, Value>>();
+        return *existing;
+    }
+    auto res = state_.persistentStore.try_insert(
+        keel::String::from(funcName),
+        keel::make_arc<keel::HashMap<keel::String, Value>>());
+    return *res.value;
+}
+
+keel::HashMap<keel::String, Value> &FunctionRegistry::persistentBucket(keel::StringRef funcName)
+{
+    return *persistentBucketPtr(funcName);
+}
+
+void FunctionRegistry::clearPersistentForFunc(keel::StringRef funcName)
+{
+    if (auto *bp = state_.persistentStore.get(funcName); bp && *bp)
+        (*bp)->clear();
+    const keel::String prefix = keel::format("{}>", funcName);
+    for (auto [key, bucket] : state_.persistentStore) {
+        if (bucket && key.starts_with(prefix))
+            bucket->clear();
+    }
+}
+
+void FunctionRegistry::clearAllPersistent()
+{
+    for (auto [k, b] : state_.persistentStore)
+        if (b)
+            b->clear();
+}
+
+keel::Array<keel::String> FunctionRegistry::externalFunctionNames(keel::Allocator *alloc) const
+{
+    keel::Array<keel::String> names(alloc);
+    names.reserve(state_.externalFuncs.size());
+    for (const auto &[k, _] : state_.externalFuncs)
+        names.push_back(k.clone(alloc));
+    return names;
+}
+
+keel::Array<keel::String> FunctionRegistry::userFunctionNames(keel::Allocator *alloc) const
+{
+    keel::Array<keel::String> names(alloc);
+    names.reserve(state_.userFuncs.size());
+    for (const auto &[k, _] : state_.userFuncs)
+        names.push_back(k.clone(alloc));
+    return names;
 }
 
 } // namespace numkit

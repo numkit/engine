@@ -8,7 +8,12 @@
 #include <keel/smart_ptr.h>
 #include <keel/string.h>
 #include <numkit/engine/engine.hpp>
-#include "engine/engine_internal.hpp"
+#include "common/user_function.hpp"
+#include "engine/engine_impl.hpp"
+#include "engine/eval_driver.hpp"
+#include "engine/func_registry.hpp"
+#include "engine/mfile_resolver.hpp"
+#include "engine/session_context.hpp"
 
 namespace numkit {
 
@@ -47,9 +52,9 @@ keel::usize lastSepPos(keel::StringRef s) noexcept
 
 } // namespace
 
-const UserFunction *Engine::resolvePrivateMFile_(keel::StringRef name)
+const UserFunction *MFileResolver::resolvePrivateMFile(keel::StringRef name)
 {
-    const keel::String *curDirPtr = currentScriptDir();
+    const keel::String *curDirPtr = eng_.session->currentScriptDir();
     if (!curDirPtr || curDirPtr->empty())
         return nullptr;
 
@@ -57,19 +62,19 @@ const UserFunction *Engine::resolvePrivateMFile_(keel::StringRef name)
     keel::String privKey = keel::format("{}#priv>{}", normDir, name);
     keel::String missKey = keel::format("PRIV\n{}\n{}", normDir, name);
 
-    if (mFileReg_->mFileMissCache.contains(missKey))
+    if (state_.mFileMissCache.contains(missKey))
         return nullptr;
 
     keel::String privPath = keel::format("{}/private/{}.m", normDir, name);
-    ResolvedPath rp;
+    FsContext::ResolvedPath rp;
     try {
-        rp = resolvePath(privPath);
+        rp = eng_.session->resolvePath(privPath);
     } catch (const keel::Exception &) {
-        mFileReg_->mFileMissCache.insert(keel::move(missKey));
+        state_.mFileMissCache.insert(keel::move(missKey));
         return nullptr;
     }
     if (!rp.fs || !rp.fs->exists(rp.path)) {
-        mFileReg_->mFileMissCache.insert(keel::move(missKey));
+        state_.mFileMissCache.insert(keel::move(missKey));
         return nullptr;
     }
 
@@ -91,7 +96,7 @@ const UserFunction *Engine::resolvePrivateMFile_(keel::StringRef name)
                 }
             }
             if (!exactFound) {
-                mFileReg_->mFileMissCache.insert(keel::move(missKey));
+                state_.mFileMissCache.insert(keel::move(missKey));
                 return nullptr;
             }
         }
@@ -102,7 +107,7 @@ const UserFunction *Engine::resolvePrivateMFile_(keel::StringRef name)
         ? keel::format("{}:{}", rpFsName, rpPath)
         : keel::String::from(rpPath);
 
-    if (const auto *ce = mFileReg_->mFileCache.get(privKey);
+    if (const auto *ce = state_.mFileCache.get(privKey);
         ce && (ce->fullPath == cachePath || ce->fullPath == privPath)) {
         auto st = rp.fs->stat(rp.path);
         const bool haveCached = (ce->mtime != 0 || ce->mtimeNs != 0);
@@ -113,7 +118,7 @@ const UserFunction *Engine::resolvePrivateMFile_(keel::StringRef name)
                 : (st->mtime == ce->mtime);
             const bool sameSize = (ce->fileSize < 0) || (st->size == ce->fileSize);
             if (sameMtime && sameSize) {
-                if (const auto *uf = lookupUserFunctionLocal(privKey))
+                if (const auto *uf = eng_.funcs->lookupUserFunctionLocal(privKey))
                     return uf;
             }
         }
@@ -126,7 +131,7 @@ const UserFunction *Engine::resolvePrivateMFile_(keel::StringRef name)
         return nullptr;
     }
     keel::String content = stripUtf8Bom(keel::move(rawContent));
-    auto ast = parseCode_(content);
+    auto ast = eng_.eval->parseCode(content);
     if (!ast)
         return nullptr;
 
@@ -157,7 +162,7 @@ const UserFunction *Engine::resolvePrivateMFile_(keel::StringRef name)
         suf->sourceDir = keel::String::from(parentDir);
         suf->sourceFile = keel::String::from(rpPath);
         suf->fileSubfuncs = subMap;
-        putUserFunction(keel::move(subKey), keel::move(suf));
+        eng_.funcs->putUserFunction(keel::move(subKey), keel::move(suf));
     }
 
     auto uf = keel::make_arc<UserFunction>();
@@ -172,7 +177,7 @@ const UserFunction *Engine::resolvePrivateMFile_(keel::StringRef name)
     uf->fileSubfuncs = subMap;
 
     const UserFunction *raw = uf.get();
-    putUserFunction(privKey.clone(), keel::move(uf));
+    eng_.funcs->putUserFunction(privKey.clone(), keel::move(uf));
 
     MFileCacheEntry entry;
     entry.fullPath = keel::move(cachePath);
@@ -181,8 +186,8 @@ const UserFunction *Engine::resolvePrivateMFile_(keel::StringRef name)
         entry.mtimeNs = st->mtimeNs;
         entry.fileSize = st->size;
     }
-    mFileReg_->mFileCache.put(keel::move(privKey), keel::move(entry));
-    bumpCallCacheEpoch();
+    state_.mFileCache.put(keel::move(privKey), keel::move(entry));
+    eng_.bumpCallCacheEpoch();
     return raw;
 }
 

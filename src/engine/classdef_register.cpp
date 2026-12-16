@@ -13,14 +13,16 @@
 #include <numkit/engine/engine.hpp>
 #include <numkit/value/error.hpp>
 #include <numkit/value/object.hpp>
+#include "common/user_function.hpp"
 #include "compiler/compiler.hpp"
+#include "engine/class_system.hpp"
 #include "engine/code_registry.hpp"
-#include "engine/engine_internal.hpp"
+#include "engine/engine_impl.hpp"
+#include "engine/func_registry.hpp"
+#include "engine/mfile_resolver.hpp"
+#include "engine/session_context.hpp"
 
 namespace numkit {
-
-BuiltinClass synthesizeBuiltinClass(const keel::Arc<ClassDefDesc> &desc);
-void registerClassStaticAndConstExternals(Engine &engine, const keel::Arc<ClassDefDesc> &desc);
 
 namespace {
 
@@ -107,23 +109,24 @@ bool hasAttr(const ASTNode *n, const char *attr)
 
 // ── Engine classdef registration / unregistration / inheritance cascade ──
 
-void Engine::unregisterClassDef(keel::StringRef name)
+void ClassSystem::unregisterClassDef(keel::StringRef name)
 {
-    if (const auto *dp = classReg_->classDefs.get(name)) {
+    if (const auto *dp = state_.classDefs.get(name)) {
         const ClassDefDesc &desc = **dp;
         // Remove the `Name.member` qualified externals registered for Static
-        // methods and Constant properties. registerFunctionImpl_ throws on a
+        // methods and Constant properties. registerFunctionImpl throws on a
         // duplicate full name, so these MUST be cleared before re-registration.
+        auto &fstate = eng_.funcs->state();
         auto dropExternal = [&](keel::StringRef leaf) {
             keel::String full = keel::format("{}.{}", name, leaf);
-            funcReg_->externalFuncs.remove(full);
-            if (auto *vec = funcReg_->shortNameIndex.get(leaf)) {
+            fstate.externalFuncs.remove(full);
+            if (auto *vec = fstate.shortNameIndex.get(leaf)) {
                 for (keel::usize i = vec->size(); i > 0; --i) {
                     if ((*vec)[i - 1] == full)
                         vec->remove_at(i - 1);
                 }
                 if (vec->empty())
-                    funcReg_->shortNameIndex.remove(leaf);
+                    fstate.shortNameIndex.remove(leaf);
             }
         };
         for (auto [sname, si] : desc.statics) {
@@ -133,81 +136,82 @@ void Engine::unregisterClassDef(keel::StringRef name)
         for (const auto &p : desc.props)
             if (p.isConstant)
                 dropExternal(p.name);
-        classReg_->classDefs.remove(name);
+        state_.classDefs.remove(name);
     }
     // Drop compiled method chunks ("Name>method") so rewritten bodies recompile
     // instead of serving the stale cache.
-    if (codeReg_)
-        codeReg_->eraseForClass(name);
-    clearPersistentForFunc(name);
+    if (eng_.codeReg)
+        eng_.codeReg->eraseForClass(name);
+    eng_.funcs->clearPersistentForFunc(name);
     // Source AST kept for derived-class re-merge — drop it too (the cascade in
     // reregisterDerivedClasses holds its own Arc across this erase).
-    classReg_->classDefAst.remove(name);
+    state_.classDefAst.remove(name);
     // Drop the registry class last: registerClass throws on a duplicate, so the
     // re-registration that follows depends on this entry being gone.
-    classReg_->classes.remove(name);
-    bumpCallCacheEpoch();
+    state_.classes.remove(name);
+    eng_.bumpCallCacheEpoch();
 }
 
-void Engine::dropFileClassCtorExternal_(keel::StringRef name)
+void MFileResolver::dropFileClassCtorExternal(keel::StringRef name)
 {
-    // resolveMFile_ registers a bare constructor external for a class loaded
-    // from `Name.m`. Guard on mFileCache_ membership: only a file-loaded class
+    // resolveMFile registers a bare constructor external for a class loaded
+    // from `Name.m`. Guard on mFileCache membership: only a file-loaded class
     // has this external, so we never erase a core builtin that merely shares a
     // name with an inline classdef.
-    if (!mFileReg_->mFileCache.contains(name))
+    if (!state_.mFileCache.contains(name))
         return;
-    funcReg_->externalFuncs.remove(name);
-    if (auto *vec = funcReg_->shortNameIndex.get(name)) {
+    auto &fstate = eng_.funcs->state();
+    fstate.externalFuncs.remove(name);
+    if (auto *vec = fstate.shortNameIndex.get(name)) {
         for (keel::usize i = vec->size(); i > 0; --i) {
             if ((*vec)[i - 1] == name)
                 vec->remove_at(i - 1);
         }
         if (vec->empty())
-            funcReg_->shortNameIndex.remove(name);
+            fstate.shortNameIndex.remove(name);
     }
-    bumpCallCacheEpoch();
+    eng_.bumpCallCacheEpoch();
 }
 
-void Engine::clearClassDefs()
+void ClassSystem::clearClassDefs()
 {
-    // Collect names first — unregisterClassDef mutates classDefs_ as it goes.
-    // Built-in classes live in classes_ but NOT classDefs_, so iterating
-    // classDefs_ touches only user classes.
+    // Collect names first — unregisterClassDef mutates classDefs as it goes.
+    // Built-in classes live in classes but NOT classDefs, so iterating
+    // classDefs touches only user classes.
     keel::Array<keel::String> names;
-    names.reserve(classReg_->classDefs.size());
-    for (auto [k, v] : classReg_->classDefs) {
+    names.reserve(state_.classDefs.size());
+    for (auto [k, v] : state_.classDefs) {
         keel::unused(v);
         names.push_back(k.clone());
     }
     for (const auto &name : names) {
-        dropFileClassCtorExternal_(name); // enable file-class reload on next ref
+        eng_.mfiles->dropFileClassCtorExternal(name); // enable file-class reload on next ref
         unregisterClassDef(name);
     }
-    bumpCallCacheEpoch();
+    eng_.bumpCallCacheEpoch();
 }
 
-void Engine::registerClassDef(const ASTNode *cd, keel::StringRef qualifiedName)
+void ClassSystem::registerClassDef(const ASTNode *cd, keel::StringRef qualifiedName)
 {
     // Inline classdef (script statement / eval'd source): the defining file
     // is whatever is executing now. Known-but-empty at the command window.
     UserFunction prov;
-    captureScriptOrigin(prov);
-    registerClassDefImpl_(cd, qualifiedName, prov.originKnown,
-                          prov.sourceFs, prov.sourceDir, prov.sourceFile);
+    eng_.session->captureScriptOrigin(prov);
+    registerClassDefImpl(cd, qualifiedName, prov.originKnown,
+                         prov.sourceFs, prov.sourceDir, prov.sourceFile);
 }
 
-void Engine::registerClassDefFrom(const ASTNode *cd, keel::StringRef qualifiedName,
-                                  keel::StringRef fsName, keel::StringRef scriptDir,
-                                  keel::StringRef scriptFile)
+void ClassSystem::registerClassDefFrom(const ASTNode *cd, keel::StringRef qualifiedName,
+                                       keel::StringRef fsName, keel::StringRef scriptDir,
+                                       keel::StringRef scriptFile)
 {
-    registerClassDefImpl_(cd, qualifiedName, /*originKnown=*/true,
-                          fsName, scriptDir, scriptFile);
+    registerClassDefImpl(cd, qualifiedName, /*originKnown=*/true,
+                         fsName, scriptDir, scriptFile);
 }
 
-void Engine::registerClassDefImpl_(const ASTNode *cd, keel::StringRef qualifiedName,
-                                   bool originKnown, keel::StringRef fsName,
-                                   keel::StringRef scriptDir, keel::StringRef scriptFile)
+void ClassSystem::registerClassDefImpl(const ASTNode *cd, keel::StringRef qualifiedName,
+                                       bool originKnown, keel::StringRef fsName,
+                                       keel::StringRef scriptDir, keel::StringRef scriptFile)
 {
     if (!cd || cd->type != NodeType::CLASSDEF_DEF || cd->strValue.empty())
         return;
@@ -314,15 +318,15 @@ void Engine::registerClassDefImpl_(const ASTNode *cd, keel::StringRef qualifiedN
 
     // Pull in any file-based superclasses not yet loaded so inheritance is order-independent.
     for (const auto &superName : cd->paramNames)
-        if (superName != "handle" && !classReg_->classDefs.contains(superName)
+        if (superName != "handle" && !state_.classDefs.contains(superName)
             && !findClass(superName))
-            resolveMFile_(superName);
+            eng_.mfiles->resolveMFile(superName);
 
     // 2. Merge registered superclasses (base members first, derived overrides).
     for (const auto &superName : cd->paramNames) {
         if (superName == "handle")
             continue;
-        const auto *bp = classReg_->classDefs.get(superName);
+        const auto *bp = state_.classDefs.get(superName);
         if (!bp) {
             if (const BuiltinClass *bc = findClass(superName)) {
                 if (bc->isSealed) {
@@ -401,7 +405,7 @@ void Engine::registerClassDefImpl_(const ASTNode *cd, keel::StringRef qualifiedN
         if (superName == "handle")
             continue;
         desc->superclasses.push_back(superName.clone());
-        if (const auto *bp = classReg_->classDefs.get(superName)) {
+        if (const auto *bp = state_.classDefs.get(superName)) {
             for (const auto &a : (*bp)->superclasses)
                 if (keel::find(desc->superclasses.begin(), desc->superclasses.end(), a)
                     == desc->superclasses.end())
@@ -419,7 +423,7 @@ void Engine::registerClassDefImpl_(const ASTNode *cd, keel::StringRef qualifiedN
             break;
         }
     }
-    classReg_->classDefs.put(desc->name.clone(), desc);
+    state_.classDefs.put(desc->name.clone(), desc);
 
     // 3. Register `ClassName.member` qualified externals for Static methods and
     // Constant properties (own + inherited). Desc is immutable from here on.
@@ -471,12 +475,12 @@ void Engine::registerClassDefImpl_(const ASTNode *cd, keel::StringRef qualifiedN
                 keel::Array<Value> args;
                 for (const auto &a : child->children)
                     args.push_back(evalConstExpr(a.get()));
-                CallContext ctx{this, workspaceEnv_.get()};
+                CallContext ctx{&eng_.facade, &eng_.session->workspaceEnv()};
                 Value inst = ecls->construct(keel::ArrayRef<Value>(args.data(), args.size()), ctx);
                 if (inst.isObject())
                     objects::stateMut(inst)->enumName = child->strValue.clone();
                 auto instPtr = keel::make_arc<Value>(keel::move(inst));
-                registerDynamicFunction(desc->name, child->strValue,
+                eng_.funcs->registerDynamicFunction(desc->name, child->strValue,
                                         [instPtr](keel::ArrayRef<Value>, keel::usize,
                                                   keel::MutArrayRef<Value> outs, CallContext &) {
                                             outs[0] = *instPtr;
@@ -486,15 +490,15 @@ void Engine::registerClassDefImpl_(const ASTNode *cd, keel::StringRef qualifiedN
     }
 
     // 6. Store source AST and propagate to derived classes.
-    classReg_->classDefAst.put(className.clone(), keel::Arc<const ASTNode>(cloneNode(cd)));
-    if (!classReg_->suppressDependentCascade)
+    state_.classDefAst.put(className.clone(), keel::Arc<const ASTNode>(cloneNode(cd)));
+    if (!state_.suppressDependentCascade)
         reregisterDerivedClasses(className);
 }
 
-void Engine::reregisterDerivedClasses(keel::StringRef base)
+void ClassSystem::reregisterDerivedClasses(keel::StringRef base)
 {
     keel::Array<keel::String> deps;
-    for (auto [name, desc] : classReg_->classDefs) {
+    for (auto [name, desc] : state_.classDefs) {
         if (name == base)
             continue;
         if (keel::find(desc->superclasses.begin(), desc->superclasses.end(), base)
@@ -505,8 +509,8 @@ void Engine::reregisterDerivedClasses(keel::StringRef base)
         return;
     // Parent-first: ascending transitive-ancestor count is a valid topological order.
     keel::sort(deps.begin(), deps.end(), [&](const keel::String &a, const keel::String &b) {
-        return (*classReg_->classDefs.get(a))->superclasses.size()
-             < (*classReg_->classDefs.get(b))->superclasses.size();
+        return (*state_.classDefs.get(a))->superclasses.size()
+             < (*state_.classDefs.get(b))->superclasses.size();
     });
     struct CascadeGuard
     {
@@ -516,9 +520,9 @@ void Engine::reregisterDerivedClasses(keel::StringRef base)
         ~CascadeGuard() { flag = prev; }
         CascadeGuard(const CascadeGuard &) = delete;
         CascadeGuard &operator=(const CascadeGuard &) = delete;
-    } guard(classReg_->suppressDependentCascade);
+    } guard(state_.suppressDependentCascade);
     for (const auto &name : deps) {
-        const auto *astPtr = classReg_->classDefAst.get(name);
+        const auto *astPtr = state_.classDefAst.get(name);
         if (!astPtr || !*astPtr)
             continue;
         keel::Arc<const ASTNode> ast = *astPtr;

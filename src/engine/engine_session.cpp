@@ -1,24 +1,32 @@
 // src/engine/engine_session.cpp
 //
-// Engine operator/callback/help hooks, display & workspace API, VFS path
-// forwarding, and EngineAccess internal bridge.
-
+// SessionContext domain methods (environments, attachments, fusion, JIT, timers,
+// IO, VFS, errors, cancellation) and temporary Wave-E3 EngineAccess bridge.
 #include <keel/algo.h>
+#include <keel/array.h>
 #include <keel/core.h>
 #include <keel/exception.h>
 #include <keel/format.h>
 #include <keel/hash_set.h>
+#include <keel/io.h>
 #include <keel/string.h>
-#include <keel/array.h>
+#include <keel/time.h>
 
 #include "compiler/compiler.hpp"
 #include "debug/debugger.hpp"
 #include "engine/callback_builtin.hpp"
 #include "engine/code_registry.hpp"
+#include "engine/engine_impl.hpp"
 #include "engine/engine_internal.hpp"
 #include "engine/environment.hpp"
+#include "engine/eval_driver.hpp"
+#include "engine/func_registry.hpp"
+#include "engine/mfile_resolver.hpp"
+#include "engine/session_context.hpp"
 #include "vm/vm.hpp"
 #include <numkit/engine/engine.hpp>
+#include <numkit/engine/engine_attachment.hpp>
+#include <numkit/engine/plugin_loader.hpp>
 #include <numkit/sys/env.hpp>
 #include <numkit/value/error.hpp>
 
@@ -39,7 +47,7 @@ struct PlannedLoopCallbackBuiltin final : CallbackBuiltin
     {
         if (args.empty() || !planner)
             return nullptr;
-        const bool isUser = eng.isUserCodeHandle(args[0]);
+        const bool isUser = engineImpl(eng).eval->isUserCodeHandle(args[0]);
         sys::PausableLoopPlan plan;
         if (!planner(args, nargout, isUser, eng.allocator(), plan))
             return nullptr;
@@ -56,28 +64,106 @@ struct PlannedLoopCallbackBuiltin final : CallbackBuiltin
 
 } // namespace
 
-void Engine::registerBinaryOpFn(keel::StringRef op, BinaryOpFn fn)
+SessionContext::SessionContext(EngineImpl &eng)
+    : eng_(eng)
+    , debug_(keel::make_unique<DebugRuntimeState>())
+{
+    globalsEnv_ = keel::make_arc<Environment>();
+    constantsEnv_ = keel::make_unique<Environment>(nullptr, globalsEnv_.get());
+    workspaceEnv_ = keel::make_unique<Environment>(constantsEnv_.get(), globalsEnv_.get());
+}
+
+SessionContext::~SessionContext() = default;
+
+void SessionContext::setVariable(keel::StringRef name, Value val)
+{
+    workspaceEnv_->set(name, keel::move(val));
+}
+
+Value *SessionContext::getVariable(keel::StringRef name)
+{
+    return workspaceEnv_->get(name);
+}
+
+bool SessionContext::removeVariable(keel::StringRef name)
+{
+    const bool hadLocal = workspaceEnv_->getLocal(name) != nullptr;
+    const bool isGlob = workspaceEnv_->isGlobal(name);
+    const bool hadGlob = isGlob && globalsEnv_ && globalsEnv_->getLocal(name) != nullptr;
+    if (!hadLocal && !hadGlob)
+        return false;
+    workspaceEnv_->remove(name);
+    if (isGlob && globalsEnv_)
+        globalsEnv_->remove(name);
+    eng_.eval->syncEnvRemovalsToFrame(workspaceEnv_.get());
+    return true;
+}
+
+keel::Array<keel::String> SessionContext::workspaceVarNames(bool includeGlobals) const
+{
+    auto names = workspaceEnv_->localNames();
+    if (includeGlobals && globalsEnv_) {
+        keel::HashSet<keel::String> seen;
+        for (const auto &n : names)
+            seen.insert(n.clone());
+        for (const auto &g : workspaceEnv_->globalNames()) {
+            const Value *gv = globalsEnv_->getLocal(g.as_ref());
+            if (!gv || gv->isDeleted() || gv->isUnset())
+                continue;
+            if (!seen.contains(g)) {
+                seen.insert(g.clone());
+                names.push_back(g.clone());
+            }
+        }
+    }
+    keel::sort(names.begin(), names.end());
+    return names;
+}
+
+void SessionContext::reinstallConstants()
+{
+    constantsEnv_->set("pi", Value::scalar(keel::kPi, eng_.mr));
+    constantsEnv_->set("i", Value::complexScalar(0.0, 1.0, eng_.mr));
+    constantsEnv_->set("j", Value::complexScalar(0.0, 1.0, eng_.mr));
+    for (auto [name, val] : state_.userConstants)
+        constantsEnv_->set(name, val);
+}
+
+void SessionContext::registerConstant(keel::StringRef name, Value val)
+{
+    state_.userConstants.put(keel::String::from(name), val);
+    constantsEnv_->set(name, keel::move(val));
+}
+
+bool SessionContext::isReservedName(keel::StringRef name) const
+{
+    return isBuiltinName(name) || state_.userConstants.contains(name);
+}
+
+void SessionContext::registerBinaryOpFn(keel::StringRef op, sys::BinaryOpFn fn)
 {
     if (!fn)
         return;
-    session_->binaryOpFns.put(keel::String::from(op), fn);
+    state_.binaryOpFns.put(keel::String::from(op), fn);
 }
 
-void Engine::registerUnaryOpFn(keel::StringRef op, UnaryOpFn fn)
+void SessionContext::registerUnaryOpFn(keel::StringRef op, sys::UnaryOpFn fn)
 {
     if (!fn)
         return;
-    session_->unaryOpFns.put(keel::String::from(op), fn);
+    state_.unaryOpFns.put(keel::String::from(op), fn);
 }
 
-void Engine::registerGemmFastPaths(MtimesTransposedFn transFn, MtimesAccumulateFn accFn)
+void SessionContext::registerGemmFastPaths(sys::MtimesTransposedFn transFn,
+                                           sys::MtimesAccumulateFn accFn)
 {
     mtimesTransposedFn_ = transFn;
     mtimesAccumulateFn_ = accFn;
 }
 
-Value Engine::callMtimesTransposed(const Value &a, keel::u8 trA, const Value &b, keel::u8 trB,
-                                   keel::Allocator *mr) const
+Value SessionContext::callMtimesTransposed(const Value &a, keel::u8 trA,
+                                           const Value &b, keel::u8 trB,
+                                           keel::Allocator *mr) const
 {
     if (!mtimesTransposedFn_)
         throw numkit::Error("Matrix multiplication fast path unavailable: linalg module is not installed",
@@ -85,8 +171,10 @@ Value Engine::callMtimesTransposed(const Value &a, keel::u8 trA, const Value &b,
     return mtimesTransposedFn_(a, trA, b, trB, mr);
 }
 
-Value Engine::callMtimesAccumulate(Value &acc, bool isAdd, const Value &a, keel::u8 trA,
-                                   const Value &b, keel::u8 trB, keel::Allocator *mr) const
+Value SessionContext::callMtimesAccumulate(Value &acc, bool isAdd,
+                                           const Value &a, keel::u8 trA,
+                                           const Value &b, keel::u8 trB,
+                                           keel::Allocator *mr) const
 {
     if (!mtimesAccumulateFn_)
         throw numkit::Error("Matrix multiply-accumulate fast path unavailable: linalg module is not installed",
@@ -94,88 +182,55 @@ Value Engine::callMtimesAccumulate(Value &acc, bool isAdd, const Value &a, keel:
     return mtimesAccumulateFn_(acc, isAdd, a, trA, b, trB, mr);
 }
 
-void Engine::registerPausableLoop(keel::StringRef name, sys::PausableLoopPlanner planner)
+void SessionContext::registerPausableLoop(keel::StringRef name, sys::PausableLoopPlanner planner)
 {
     if (!planner)
         return;
-    registerCallbackBuiltin(name, keel::make_arc<PlannedLoopCallbackBuiltin>(keel::move(planner)));
+    eng_.funcs->registerCallbackBuiltin(name, keel::make_arc<PlannedLoopCallbackBuiltin>(keel::move(planner)));
 }
 
-void Engine::registerMatFileInspector(sys::MatFileInspectFn fn)
+void SessionContext::registerMatFileInspector(sys::MatFileInspectFn fn)
 {
-    session_->matFileInspector = fn;
+    state_.matFileInspector = fn;
 }
 
-sys::MatFileInspectFn Engine::matFileInspector() const noexcept
+sys::MatFileInspectFn SessionContext::matFileInspector() const noexcept
 {
-    return session_->matFileInspector;
+    return state_.matFileInspector;
 }
 
-bool Engine::registerFunctionImpl_(keel::StringRef fullName,
-                                   keel::StringRef leafName,
-                                   ExternalFunc func,
-                                   bool ignoreDuplicate)
+void SessionContext::registerVarDeclCommand(keel::StringRef cmdName, PluginContext::VarDeclExtractor fn)
 {
-    if (funcReg_->externalFuncs.contains(fullName)) {
-        if (ignoreDuplicate)
-            return false;
-        auto msg = keel::format("duplicate function registration: {}", fullName);
-        throw numkit::Error(msg.c_str());
+    state_.varDeclCommands.put(keel::String::from(cmdName), keel::move(fn));
+}
+
+bool SessionContext::isVarDeclCommand(keel::StringRef cmdName) const
+{
+    if (state_.varDeclCommands.contains(cmdName))
+        return true;
+    return pluginLoader_->isVarDeclCommand(cmdName);
+}
+
+void SessionContext::extractVarDeclCommandNames(keel::StringRef cmdName,
+                                                keel::ArrayRef<keel::StringRef> args,
+                                                keel::Array<keel::String> &outNames) const
+{
+    const auto *fn = state_.varDeclCommands.get(cmdName);
+    if (!fn) {
+        if (pluginLoader_->isVarDeclCommand(cmdName))
+            keel::discard(pluginLoader_->tryAutoLoadForFunction(cmdName));
+        fn = state_.varDeclCommands.get(cmdName);
     }
-    funcReg_->externalFuncs.put(keel::String::from(fullName),
-                                keel::make_arc<ExternalFunc>(keel::move(func)));
-    funcReg_->shortNameIndex.get_or_insert(keel::String::from(leafName),
-                                           keel::SmallArray<keel::String, 2>{})
-        .push_back(keel::String::from(fullName));
-    bumpCallCacheEpoch();
-
-    const keel::usize dot = fullName.find('.');
-    if (dot != keel::kInvalidIndex) {
-        keel::StringRef topNs = fullName.substr(0, dot);
-        if (funcReg_->namespaceSet.insert(keel::String::from(topNs)))
-            funcReg_->namespaceOrder.push_back(keel::String::from(topNs));
-    }
-    return true;
+    if (fn && *fn)
+        (*fn)(args, outNames);
 }
 
-void Engine::registerFunction(keel::StringRef name, BuiltinFn fn)
-{
-    registerFunctionImpl_(name, name, ExternalFunc(fn), false);
-}
-
-bool Engine::registerFunctionIfAbsent(keel::StringRef name, BuiltinFn fn)
-{
-    return registerFunctionImpl_(name, name, ExternalFunc(fn), true);
-}
-
-void Engine::registerDynamicFunction(keel::StringRef name, ExternalFunc func)
-{
-    registerFunctionImpl_(name, name, keel::move(func), false);
-}
-
-bool Engine::registerDynamicFunctionIfAbsent(keel::StringRef name, ExternalFunc func)
-{
-    return registerFunctionImpl_(name, name, keel::move(func), true);
-}
-
-void Engine::registerCallbackBuiltin(keel::StringRef name, keel::Arc<CallbackBuiltin> cb)
-{
-    funcReg_->callbackBuiltins.put(keel::String::from(name), keel::move(cb));
-    bumpCallCacheEpoch();
-}
-
-CallbackBuiltin *Engine::callbackBuiltin(keel::StringRef name) const
-{
-    const auto *p = funcReg_->callbackBuiltins.get(name);
-    return p ? p->get() : nullptr;
-}
-
-void Engine::registerHelpTopic(keel::StringRef category, keel::StringRef title,
-                               bool isToolbox, keel::ArrayRef<HelpItem> items)
+void SessionContext::registerHelpTopic(keel::StringRef category, keel::StringRef title,
+                                       bool isToolbox, keel::ArrayRef<PluginContext::HelpItem> items)
 {
     keel::String lowerCat = keel::String::from(category);
     lowerCat.to_ascii_lower_in_place();
-    for (auto &existing : session_->dynamicHelpTopics) {
+    for (auto &existing : state_.dynamicHelpTopics) {
         keel::String el = existing.category.clone();
         el.to_ascii_lower_in_place();
         if (el == lowerCat) {
@@ -204,122 +259,220 @@ void Engine::registerHelpTopic(keel::StringRef category, keel::StringRef title,
             keel::String::from(it.summary ? it.summary : ""),
         });
     }
-    session_->dynamicHelpTopics.push_back(keel::move(topic));
+    state_.dynamicHelpTopics.push_back(keel::move(topic));
 }
 
-void Engine::clearPersistentForFunc(keel::StringRef funcName)
+void SessionContext::setEnvVar(keel::StringRef name, keel::StringRef val)
 {
-    if (auto *bp = funcReg_->persistentStore.get(funcName); bp && *bp)
-        (*bp)->clear();
-    const keel::String prefix = keel::format("{}>", funcName);
-    for (auto [key, bucket] : funcReg_->persistentStore) {
-        if (bucket && key.starts_with(prefix))
-            bucket->clear();
-    }
+    state_.envOverlay.put(keel::String::from(name), keel::String::from(val));
 }
 
-keel::String Engine::getEnvVar(keel::StringRef name) const
+keel::String SessionContext::getEnvVar(keel::StringRef name) const
 {
-    if (const auto *v = session_->envOverlay.get(name))
+    if (const auto *v = state_.envOverlay.get(name))
         return v->clone();
     return numkit::envGet(name);
 }
 
-void Engine::clearUserFunctions()
+void SessionContext::setLastWarn(keel::StringRef msg, keel::StringRef id)
 {
-    funcReg_->userFuncs.clear();
-    clearAllPersistent();
-    if (codeReg_)
-        codeReg_->clearWorkspace();
-    bumpCallCacheEpoch();
+    state_.lastWarnMsg.assign(msg);
+    state_.lastWarnId.assign(id);
 }
 
-DisplayFormat Engine::displayFormat() const noexcept
+void SessionContext::setTicTimer(TimePoint tp)
 {
-    return session_->displayFormat;
+    state_.ticBase = tp;
+    state_.ticCalled = true;
 }
 
-void Engine::setDisplayFormat(DisplayFormat fmt) noexcept
+void SessionContext::setLastErrorStack(keel::Array<CallStackFrame> stack)
 {
-    session_->displayFormat = fmt;
+    state_.lastErrorStack = keel::move(stack);
 }
 
-void Engine::setClearScreenFunc(ClearScreenFunc f)
+keel::Array<CallStackFrame> SessionContext::takeLastErrorStack()
 {
-    session_->clearScreenFunc = keel::move(f);
+    return keel::exchange(state_.lastErrorStack, {});
 }
 
-Engine::ClearScreenFunc Engine::swapClearScreenFunc(ClearScreenFunc f)
+void SessionContext::setLastError(const Value &errStruct)
 {
-    ClearScreenFunc prev = keel::move(session_->clearScreenFunc);
-    session_->clearScreenFunc = keel::move(f);
+    state_.lastErrorStruct = errStruct;
+}
+
+Value SessionContext::lastError() const
+{
+    if (state_.lastErrorStruct.isStruct())
+        return state_.lastErrorStruct;
+    return makeExceptionStruct("", "", {}, keel::default_allocator());
+}
+
+void SessionContext::recordLastError(keel::StringRef msg, keel::StringRef id,
+                                     keel::ArrayRef<CallStackFrame> stack)
+{
+    keel::String formatted;
+    keel::StringRef useMsg = msg;
+    if (!stack.empty()) {
+        const CallStackFrame &top = stack[0];
+        if (!top.name.empty() && top.name != "<script>" && top.name != "<eval>"
+            && top.line > 0 && !msg.starts_with("Error ")) {
+            keel::StringRef stem;
+            if (!top.file.empty()) {
+                keel::usize slash = keel::kInvalidIndex;
+                for (keel::usize i = top.file.size(); i > 0u; --i) {
+                    if (top.file[i - 1u] == '/' || top.file[i - 1u] == '\\') { slash = i - 1u; break; }
+                }
+                stem = (slash == keel::kInvalidIndex) ? top.file.as_ref() : top.file.as_ref().substr(slash + 1u);
+                const keel::usize dot = stem.rfind('.');
+                if (dot != keel::kInvalidIndex && dot > 0u) stem = stem.substr(0, dot);
+            }
+            const bool addStem = !stem.empty() && stem != top.name.as_ref()
+                                 && top.name.find('>') == keel::kInvalidIndex;
+            formatted = addStem
+                ? keel::format("Error using {}>{} (line {})\n{}", stem, top.name, top.line, msg)
+                : keel::format("Error using {} (line {})\n{}", top.name, top.line, msg);
+            useMsg = formatted.as_ref();
+        }
+    }
+    state_.lastErrorStruct = makeExceptionStruct(useMsg, id, stack, keel::default_allocator());
+}
+
+void SessionContext::addFusionRule(FusionRule rule)
+{
+    state_.fusionRules.push_back(keel::move(rule));
+}
+
+bool SessionContext::fusionEnabled() const noexcept
+{
+    return state_.fusionEnabled
+        && (!state_.fusionRules.empty() || static_cast<bool>(treeFusionMatchFn_));
+}
+
+void SessionContext::setTreeFusion(TreeFusionMatchFn matchFn, TreeFusionExecFn execFn)
+{
+    treeFusionMatchFn_ = keel::move(matchFn);
+    treeFusionExecFn_ = keel::move(execFn);
+}
+
+keel::Optional<TreeFusionMatch> SessionContext::tryMatchTreeFusion(const ASTNode *node) const
+{
+    return treeFusionMatchFn_ ? treeFusionMatchFn_(node) : keel::kNullOpt;
+}
+
+bool SessionContext::execTreeFusion(keel::usize planId, const Value *operands, keel::usize nOperands,
+                                    Value &out, keel::Allocator *mr) const
+{
+    return treeFusionExecFn_ ? treeFusionExecFn_(planId, operands, nOperands, out, mr) : false;
+}
+
+void SessionContext::setTieredJitHook(TieredJitHook hook)
+{
+    tieredJitHook_ = keel::move(hook);
+    tieredJitFastHook_ = {};
+}
+
+void SessionContext::setTieredJitFastHook(TieredJitFastHook hook)
+{
+    tieredJitFastHook_ = keel::move(hook);
+    tieredJitHook_ = {};
+}
+
+bool SessionContext::hasTieredJitHook() const noexcept
+{
+    return static_cast<bool>(tieredJitFastHook_) || static_cast<bool>(tieredJitHook_);
+}
+
+void SessionContext::setClearScreenFunc(ClearScreenFunc f) { state_.clearScreenFunc = keel::move(f); }
+
+SessionContext::ClearScreenFunc SessionContext::swapClearScreenFunc(ClearScreenFunc f)
+{
+    ClearScreenFunc prev = keel::move(state_.clearScreenFunc);
+    state_.clearScreenFunc = keel::move(f);
     return prev;
 }
 
-void Engine::clearScreen()
+void SessionContext::clearScreen()
 {
-    if (session_->clearScreenFunc)
-        session_->clearScreenFunc();
+    if (state_.clearScreenFunc)
+        state_.clearScreenFunc();
 }
 
-keel::Array<keel::String> Engine::workspaceVarNames(bool includeGlobals) const
+void SessionContext::setOutputFunc(OutputFunc f) { outputFunc_ = keel::move(f); }
+
+SessionContext::OutputFunc SessionContext::swapOutputFunc(OutputFunc f)
 {
-    auto names = workspaceEnv_->localNames();
-    if (includeGlobals && globalsEnv_) {
-        keel::HashSet<keel::String> seen;
-        for (const auto &n : names)
-            seen.insert(n.clone());
-        for (const auto &g : workspaceEnv_->globalNames()) {
-            const Value *gv = globalsEnv_->getLocal(g.as_ref());
-            if (!gv || gv->isDeleted() || gv->isUnset())
-                continue;
-            if (!seen.contains(g)) {
-                seen.insert(g.clone());
-                names.push_back(g.clone());
-            }
+    OutputFunc old = keel::move(outputFunc_);
+    outputFunc_ = keel::move(f);
+    return old;
+}
+
+void SessionContext::outputText(keel::StringRef s)
+{
+    if (outputFunc_) {
+        outputFunc_(s);
+    } else {
+        keel::stdout_write(s);
+        keel::stdout_flush();
+    }
+}
+
+void SessionContext::setMaxRecursionDepth(keel::i32 d) { maxRecursionDepth_ = (d > 0) ? d : 1; }
+
+bool SessionContext::isCancelRequested() const noexcept
+{
+    if (cancelRequested_.load(keel::MemoryOrder::Acquire))
+        return true;
+    if (deadlineNs_ != 0 && ((++timeoutCheckTick_ & 63u) == 0u))
+        return keel::monotonic_ns() >= deadlineNs_;
+    return false;
+}
+
+void SessionContext::checkCancelled() const
+{
+    if (cancelRequested_.load(keel::MemoryOrder::Acquire)) [[unlikely]]
+        throw Error("Execution interrupted", 0, 0, "", "", "numkit:interrupted");
+    if (deadlineNs_ != 0 && ((++timeoutCheckTick_ & 63u) == 0u)) [[unlikely]] {
+        if (keel::monotonic_ns() >= deadlineNs_) {
+            throw Error("Execution timed out.", 0, 0, "", "",
+                        "numkit:ExecutionTimeout", keel::ErrorCode::TimedOut);
         }
     }
-    keel::sort(names.begin(), names.end());
-    return names;
 }
 
-bool Engine::removeVariable(keel::StringRef name)
+void SessionContext::checkCancelledNow() const
 {
-    const bool hadLocal = workspaceEnv_->getLocal(name) != nullptr;
-    const bool isGlob = workspaceEnv_->isGlobal(name);
-    const bool hadGlob = isGlob && globalsEnv_ && globalsEnv_->getLocal(name) != nullptr;
-    if (!hadLocal && !hadGlob)
-        return false;
-    workspaceEnv_->remove(name);
-    if (isGlob && globalsEnv_)
-        globalsEnv_->remove(name);
-    syncEnvRemovalsToFrame(workspaceEnv_.get());
-    return true;
+    if (cancelRequested_.load(keel::MemoryOrder::Acquire)) [[unlikely]]
+        throw Error("Execution interrupted", 0, 0, "", "", "numkit:interrupted");
+    if (deadlineNs_ != 0 && keel::monotonic_ns() >= deadlineNs_) [[unlikely]] {
+        throw Error("Execution timed out.", 0, 0, "", "",
+                    "numkit:ExecutionTimeout", keel::ErrorCode::TimedOut);
+    }
 }
 
-void Engine::registerVirtualFS(keel::UniquePtr<VirtualFS> fs)
+void SessionContext::registerVirtualFS(keel::UniquePtr<VirtualFS> fs)
 {
     fsCtx_.registerVirtualFS(keel::move(fs));
-    bumpCallCacheEpoch();
+    eng_.bumpCallCacheEpoch();
 }
 
-VirtualFS *Engine::findVirtualFS(keel::StringRef name) const
+VirtualFS *SessionContext::findVirtualFS(keel::StringRef name) const
 {
     return fsCtx_.findVirtualFS(name);
 }
 
-void Engine::pushScriptOrigin(keel::StringRef fsName) { fsCtx_.pushScriptOrigin(fsName); }
-void Engine::pushScriptOrigin(keel::StringRef fsName, keel::StringRef scriptDir) { fsCtx_.pushScriptOrigin(fsName, scriptDir); }
-void Engine::pushScriptOrigin(keel::StringRef fsName, keel::StringRef scriptDir, keel::StringRef scriptFile)
+void SessionContext::pushScriptOrigin(keel::StringRef fsName) { fsCtx_.pushScriptOrigin(fsName); }
+void SessionContext::pushScriptOrigin(keel::StringRef fsName, keel::StringRef scriptDir) { fsCtx_.pushScriptOrigin(fsName, scriptDir); }
+void SessionContext::pushScriptOrigin(keel::StringRef fsName, keel::StringRef scriptDir, keel::StringRef scriptFile)
 {
     fsCtx_.pushScriptOrigin(fsName, scriptDir, scriptFile);
 }
-void Engine::popScriptOrigin() { fsCtx_.popScriptOrigin(); }
-const keel::String *Engine::currentScriptOrigin() const { return fsCtx_.currentScriptOrigin(); }
-const keel::String *Engine::currentScriptDir() const { return fsCtx_.currentScriptDir(); }
-const keel::String *Engine::currentScriptFile() const { return fsCtx_.currentScriptFile(); }
+void SessionContext::popScriptOrigin() { fsCtx_.popScriptOrigin(); }
+const keel::String *SessionContext::currentScriptOrigin() const { return fsCtx_.currentScriptOrigin(); }
+const keel::String *SessionContext::currentScriptDir() const { return fsCtx_.currentScriptDir(); }
+const keel::String *SessionContext::currentScriptFile() const { return fsCtx_.currentScriptFile(); }
 
-void Engine::captureScriptOrigin(UserFunction &uf) const
+void SessionContext::captureScriptOrigin(UserFunction &uf) const
 {
     uf.originKnown = true;
     if (const keel::String *f = fsCtx_.currentScriptFile())
@@ -330,10 +483,22 @@ void Engine::captureScriptOrigin(UserFunction &uf) const
         uf.sourceFs.assign(o->as_ref());
 }
 
-Engine::ResolvedPath Engine::resolvePath(keel::StringRef userPath) const
+void SessionContext::setCwd(keel::StringRef p)
+{
+    const bool changed = (fsCtx_.cwd() != p);
+    fsCtx_.setCwd(p);
+    if (changed) {
+        eng_.mfiles->rehashMFiles();
+    } else {
+        eng_.mfiles->state().mFileMissCache.clear();
+        eng_.bumpCallCacheEpoch();
+    }
+}
+
+FsContext::ResolvedPath SessionContext::resolvePath(keel::StringRef userPath) const
 {
     try {
-        ResolvedPath rp = fsCtx_.resolvePath(userPath);
+        FsContext::ResolvedPath rp = fsCtx_.resolvePath(userPath);
         if ((!rp.fs || !rp.fs->exists(rp.path))
             && !userPath.empty()
             && !hasPathSepOrColon(userPath)) {
@@ -341,14 +506,14 @@ Engine::ResolvedPath Engine::resolvePath(keel::StringRef userPath) const
                 rp.path = keel::String::from(userPath);
                 return rp;
             }
-            for (const auto &dir : mFileReg_->mPath) {
+            for (const auto &dir : eng_.mfiles->path()) {
                 if (dir.empty())
                     continue;
                 keel::String candPath = dir.clone();
                 if (candPath.back() != '/' && candPath.back() != '\\')
                     candPath.push_back('/');
                 candPath.append(userPath);
-                ResolvedPath cand = fsCtx_.resolvePath(candPath);
+                FsContext::ResolvedPath cand = fsCtx_.resolvePath(candPath);
                 if (cand.fs && cand.fs->exists(cand.path))
                     return cand;
                 if (rp.fs && rp.fs->exists(candPath)) {
@@ -363,77 +528,154 @@ Engine::ResolvedPath Engine::resolvePath(keel::StringRef userPath) const
     }
 }
 
-BreakpointManager &EngineAccess::breakpoints(Engine &e) { return e.debug_->breakpoints; }
-DebugController *EngineAccess::debugController(Engine &e) noexcept { return e.debug_->controller.get(); }
+bool SessionContext::closeFile(keel::i32 fid)
+{
+    eng_.mfiles->state().mFileMissCache.clear();
+    eng_.bumpCallCacheEpoch();
+    return fsCtx_.closeFile(fid);
+}
+
+void SessionContext::closeAllFiles()
+{
+    if (eng_.mfiles)
+        eng_.mfiles->state().mFileMissCache.clear();
+    eng_.bumpCallCacheEpoch();
+    fsCtx_.closeAllFiles();
+}
+
+EngineAttachment *SessionContext::findAttachment(keel::StringRef key) noexcept
+{
+    if (auto *p = attachments_.get(key))
+        return p->get();
+    return nullptr;
+}
+
+const EngineAttachment *SessionContext::findAttachment(keel::StringRef key) const noexcept
+{
+    if (const auto *p = attachments_.get(key))
+        return p->get();
+    return nullptr;
+}
+
+EngineAttachment &SessionContext::setAttachment(keel::StringRef key, keel::UniquePtr<EngineAttachment> att)
+{
+    EngineAttachment *raw = att.get();
+    attachments_.get_or_insert(keel::String::from(key)) = keel::move(att);
+    return *raw;
+}
+
+void SessionContext::notifyAttachmentsClearAll()
+{
+    for (auto kv : attachments_) {
+        if (kv.value) kv.value->onClearAll();
+    }
+}
+
+bool SessionContext::queryAttachmentHasProperty(const Value &obj, keel::StringRef propName, bool &handledOut) const
+{
+    handledOut = false;
+    for (auto kv : attachments_) {
+        if (!kv.value) continue;
+        bool h = false;
+        bool res = kv.value->hasObjectProperty(obj, propName, h);
+        if (h) {
+            handledOut = true;
+            return res;
+        }
+    }
+    return false;
+}
+
+bool SessionContext::notifyAttachmentsDeleteObject(const Value &obj)
+{
+    for (auto kv : attachments_) {
+        if (kv.value && kv.value->deleteObjectHandles(obj))
+            return true;
+    }
+    return false;
+}
+
+BreakpointManager &SessionContext::breakpoints() noexcept { return debug_->breakpoints; }
+DebugController *SessionContext::debugController() const noexcept { return debug_->controller.get(); }
+void SessionContext::setDebugObserver(keel::Arc<DebugObserver> obs)
+{
+    debug_->observer = keel::move(obs);
+    if (debug_->observer)
+        debug_->controller = keel::make_unique<DebugController>(debug_->observer.get(), &debug_->breakpoints);
+    else
+        debug_->controller.reset();
+}
+
+// Temporary Wave-E3 EngineAccess bridge (deleted in Wave E4).
+BreakpointManager &EngineAccess::breakpoints(Engine &e) { return engineImpl(e).session->breakpoints(); }
+DebugController *EngineAccess::debugController(Engine &e) noexcept { return engineImpl(e).session->debugController(); }
 void EngineAccess::setDebugObserver(Engine &e, keel::Arc<DebugObserver> obs)
 {
-    e.debug_->observer = keel::move(obs);
-    if (e.debug_->observer)
-        e.debug_->controller = keel::make_unique<DebugController>(e.debug_->observer.get(), &e.debug_->breakpoints);
-    else
-        e.debug_->controller.reset();
+    engineImpl(e).session->setDebugObserver(keel::move(obs));
 }
-ExecStatus EngineAccess::debugResume(Engine &e, DebugAction action) { return e.debugResume(action); }
+ExecStatus EngineAccess::debugResume(Engine &e, DebugAction action) { return engineImpl(e).eval->debugResume(action); }
 void EngineAccess::abortPausedExecution(Engine &e) noexcept
 {
-    if (e.vm_)
-        e.vm_->abortPausedExecution();
+    if (engineImpl(e).vm)
+        engineImpl(e).vm->abortPausedExecution();
 }
-bool EngineAccess::stopOnError(const Engine &e) noexcept { return e.debug_->stopOnError; }
-void EngineAccess::setStopOnError(Engine &e, bool enabled) noexcept { e.debug_->stopOnError = enabled; }
+bool EngineAccess::stopOnError(const Engine &e) noexcept { return engineImpl(e).session->debugState().stopOnError; }
+void EngineAccess::setStopOnError(Engine &e, bool enabled) noexcept { engineImpl(e).session->debugState().stopOnError = enabled; }
 const keel::Array<DynamicHelpTopic> &EngineAccess::dynamicHelpTopics(const Engine &e) noexcept
 {
-    return e.session_->dynamicHelpTopics;
+    return engineImpl(e).session->state().dynamicHelpTopics;
 }
 keel::Array<keel::String> EngineAccess::externalFunctionNames(const Engine &e, keel::Allocator *alloc)
 {
-    keel::Array<keel::String> names(alloc);
-    names.reserve(e.funcReg_->externalFuncs.size());
-    for (const auto &[k, _] : e.funcReg_->externalFuncs)
-        names.push_back(k.clone(alloc));
-    return names;
+    return engineImpl(e).funcs->externalFunctionNames(alloc);
 }
 keel::Array<keel::String> EngineAccess::userFunctionNames(const Engine &e, keel::Allocator *alloc)
 {
-    keel::Array<keel::String> names(alloc);
-    names.reserve(e.funcReg_->userFuncs.size());
-    for (const auto &[k, _] : e.funcReg_->userFuncs)
-        names.push_back(k.clone(alloc));
-    return names;
+    return engineImpl(e).funcs->userFunctionNames(alloc);
 }
 bool EngineAccess::hasExternalFunction(const Engine &e, keel::StringRef name) noexcept
 {
-    return e.hasExternalFunction(name);
+    return engineImpl(e).funcs->hasExternalFunction(name);
 }
 bool EngineAccess::hasUserFunction(const Engine &e, keel::StringRef name) noexcept
 {
-    return e.hasUserFunction(name);
+    return engineImpl(e).funcs->hasUserFunction(name);
 }
-void EngineAccess::syncFrameToEnv(Engine &e, Environment *env) { e.syncFrameToEnv(env); }
-void EngineAccess::syncEnvRemovalsToFrame(Engine &e, Environment *env) { e.syncEnvRemovalsToFrame(env); }
-void EngineAccess::markClearAll(Engine &e) { e.markClearAll(); }
-void EngineAccess::clearClassDefs(Engine &e) { e.clearClassDefs(); }
-void EngineAccess::clearUserFunctions(Engine &e) { e.clearUserFunctions(); }
-void EngineAccess::clearAllPersistent(Engine &e) { e.clearAllPersistent(); }
-void EngineAccess::clearPersistentForFunc(Engine &e, keel::StringRef funcName) { e.clearPersistentForFunc(funcName); }
-void EngineAccess::reinstallBuiltinSources(Engine &e) { e.reinstallBuiltinSources(); }
-void EngineAccess::setLastErrorStack(Engine &e, keel::Array<CallStackFrame> stack) { e.setLastErrorStack(keel::move(stack)); }
-void EngineAccess::setPendingThrowCause(Engine &e, const Value &cause) { e.session_->pendingThrowCause = cause; }
+void EngineAccess::syncFrameToEnv(Engine &e, Environment *env) { engineImpl(e).eval->syncFrameToEnv(env); }
+void EngineAccess::syncEnvRemovalsToFrame(Engine &e, Environment *env) { engineImpl(e).eval->syncEnvRemovalsToFrame(env); }
+void EngineAccess::markClearAll(Engine &e) { engineImpl(e).session->markClearAll(); }
+void EngineAccess::clearClassDefs(Engine &e) { engineImpl(e).classes->clearClassDefs(); }
+void EngineAccess::clearUserFunctions(Engine &e) { engineImpl(e).funcs->clearUserFunctions(); }
+void EngineAccess::clearAllPersistent(Engine &e) { engineImpl(e).funcs->clearAllPersistent(); }
+void EngineAccess::clearPersistentForFunc(Engine &e, keel::StringRef funcName)
+{
+    engineImpl(e).funcs->clearPersistentForFunc(funcName);
+}
+void EngineAccess::reinstallBuiltinSources(Engine &e) { engineImpl(e).reinstallBuiltinSources(); }
+void EngineAccess::setLastErrorStack(Engine &e, keel::Array<CallStackFrame> stack)
+{
+    engineImpl(e).session->setLastErrorStack(keel::move(stack));
+}
+void EngineAccess::setPendingThrowCause(Engine &e, const Value &cause)
+{
+    engineImpl(e).session->state().pendingThrowCause = cause;
+}
 Value EngineAccess::takePendingThrowCause(Engine &e)
 {
-    Value out = keel::move(e.session_->pendingThrowCause);
-    e.session_->pendingThrowCause = Value();
+    auto &ses = engineImpl(e).session->state();
+    Value out = keel::move(ses.pendingThrowCause);
+    ses.pendingThrowCause = Value();
     return out;
 }
 const UserFunction *EngineAccess::lookupUserFunction(Engine &e, keel::StringRef name, const Environment *env)
 {
-    return e.lookupUserFunction(name, env);
+    return engineImpl(e).mfiles->lookupUserFunction(name, env);
 }
 void EngineAccess::registerCallbackBuiltin(Engine &e, keel::StringRef name, keel::Arc<CallbackBuiltin> cb)
 {
-    e.registerCallbackBuiltin(name, keel::move(cb));
+    engineImpl(e).funcs->registerCallbackBuiltin(name, keel::move(cb));
 }
-Compiler *EngineAccess::compilerPtr(Engine &e) noexcept { return e.compiler_.get(); }
-const CodeRegistry *EngineAccess::codeRegistryPtr(const Engine &e) noexcept { return e.codeReg_.get(); }
+Compiler *EngineAccess::compilerPtr(Engine &e) noexcept { return engineImpl(e).compiler.get(); }
+const CodeRegistry *EngineAccess::codeRegistryPtr(const Engine &e) noexcept { return engineImpl(e).codeReg.get(); }
 
 } // namespace numkit

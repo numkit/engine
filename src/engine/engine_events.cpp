@@ -12,7 +12,12 @@
 #include <numkit/value/argcheck.hpp>
 #include <numkit/value/error.hpp>
 #include <numkit/value/object.hpp>
-#include "engine/engine_internal.hpp"
+#include "common/user_function.hpp"
+#include "engine/class_system.hpp"
+#include "engine/engine_impl.hpp"
+#include "engine/func_registry.hpp"
+#include "engine/runtime_utils.hpp"
+#include "engine/session_context.hpp"
 
 namespace numkit {
 
@@ -304,9 +309,9 @@ void installHandleBaseOps(BuiltinClass &cls, ObjectMethod delMethod)
 
 } // namespace
 
-void Engine::registerEventAndLegacyBuiltins()
+void SessionContext::registerEventAndLegacyBuiltins()
 {
-    ensureEventRegistry(*this);
+    ensureEventRegistry(eng_.facade);
 
     BuiltinClass ed;
     ed.name = keel::String::from("event.EventData");
@@ -317,7 +322,7 @@ void Engine::registerEventAndLegacyBuiltins()
         return makeHandleInstance("event.EventData", ctx.engine->allocator());
     };
     installHandleBaseOps(ed, &eventDataDeleteMethod);
-    registerClassIfAbsent(keel::move(ed));
+    eng_.classes->registerClassIfAbsent(keel::move(ed));
 
     BuiltinClass el;
     el.name = keel::String::from("event.listener");
@@ -326,13 +331,14 @@ void Engine::registerEventAndLegacyBuiltins()
     el.propNames.push_back(keel::String::from("Callback"));
     el.propNames.push_back(keel::String::from("Enabled"));
     installHandleBaseOps(el, &listenerDeleteMethod);
-    registerClassIfAbsent(keel::move(el));
+    eng_.classes->registerClassIfAbsent(keel::move(el));
 
-    registerFunctionIfAbsent("addlistener", &builtinAddListener);
-    registerFunctionIfAbsent("notify", &builtinNotify);
+    eng_.funcs->registerFunctionIfAbsent("addlistener", &builtinAddListener);
+    eng_.funcs->registerFunctionIfAbsent("notify", &builtinNotify);
 
     // Preserve 1-arg `class(x)` while enabling 2-arg `class(s, 'ClassName')`.
-    const auto *origPtr = funcReg_->externalFuncs.get("class");
+    auto &fstate = eng_.funcs->state();
+    const auto *origPtr = fstate.externalFuncs.get("class");
     keel::Arc<ExternalFunc> origClassArc = origPtr ? *origPtr : nullptr;
     auto wrappedClass = [origClassArc](keel::ArrayRef<Value> args, keel::usize nargout,
                                        keel::MutArrayRef<Value> outs, CallContext &ctx) {
@@ -352,11 +358,11 @@ void Engine::registerEventAndLegacyBuiltins()
             throw Error("class: second argument must be a class name.",
                         0, 0, "class", "", "numkit:class:InvalidClassName");
         if (!outs.empty())
-            outs[0] = coreEngine(ctx).constructLegacyObject_(args[0], args[1].asStringRef());
+            outs[0] = engineImpl(coreEngine(ctx)).classes->constructLegacyObject(args[0], args[1].asStringRef());
     };
-    funcReg_->externalFuncs.put(keel::String::from("class"),
-                                keel::make_arc<ExternalFunc>(keel::move(wrappedClass)));
-    bumpCallCacheEpoch();
+    fstate.externalFuncs.put(keel::String::from("class"),
+                             keel::make_arc<ExternalFunc>(keel::move(wrappedClass)));
+    eng_.bumpCallCacheEpoch();
 }
 
 } // namespace numkit

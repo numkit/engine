@@ -14,9 +14,15 @@
 #include <numkit/engine/engine.hpp>
 #include <numkit/engine/plugin_loader.hpp>
 #include "compiler/compiler.hpp"
+#include "engine/class_system.hpp"
 #include "engine/code_registry.hpp"
+#include "engine/engine_impl.hpp"
 #include "engine/engine_internal.hpp"
 #include "engine/environment.hpp"
+#include "engine/eval_driver.hpp"
+#include "engine/func_registry.hpp"
+#include "engine/mfile_resolver.hpp"
+#include "engine/session_context.hpp"
 
 namespace numkit {
 
@@ -180,11 +186,12 @@ static bool walkImportCandidates_(keel::StringRef name,
     return false;
 }
 
-const ExternalFunc *Engine::findExternal(keel::StringRef name,
-                                         const Environment *env) const
+const ExternalFunc *MFileResolver::findExternal(keel::StringRef name,
+                                                const Environment *env) const
 {
-    auto getExt = [this](keel::StringRef key) -> const ExternalFunc * {
-        if (const auto *e = funcReg_->externalFuncs.get(key))
+    auto &fstate = eng_.funcs->state();
+    auto getExt = [&](keel::StringRef key) -> const ExternalFunc * {
+        if (const auto *e = fstate.externalFuncs.get(key))
             return e->get();
         return nullptr;
     };
@@ -198,13 +205,13 @@ const ExternalFunc *Engine::findExternal(keel::StringRef name,
     //    test code with imports at the top can flatten
     //    those names inside nested function bodies too.
     const ExternalFunc *hit = nullptr;
-    walkImportCandidates_(name, env, workspaceEnv_.get(), funcReg_->shortNameIndex,
+    walkImportCandidates_(name, env, &eng_.session->workspaceEnv(), fstate.shortNameIndex,
         [&](keel::StringRef qualified) {
             if (const ExternalFunc *q = getExt(qualified)) {
                 hit = q;
                 return true;
             }
-            if (pluginLoader_->tryAutoLoadForFunction(qualified)) {
+            if (eng_.session->pluginLoader().tryAutoLoadForFunction(qualified)) {
                 if (const ExternalFunc *q2 = getExt(qualified)) {
                     hit = q2;
                     return true;
@@ -214,25 +221,25 @@ const ExternalFunc *Engine::findExternal(keel::StringRef name,
         });
     if (hit) return hit;
 
-    auto allowBareFromFull = [this](keel::StringRef full) -> bool {
+    auto allowBareFromFull = [&](keel::StringRef full) -> bool {
         const keel::usize dot = full.find('.');
         if (dot == keel::kInvalidIndex) return true;
         keel::StringRef topNs = full.substr(0, dot);
-        if (funcReg_->isolatedPluginNamespaces.contains(topNs))
+        if (fstate.isolatedPluginNamespaces.contains(topNs))
             return false;
-        if (funcReg_->namespaceMode == NamespaceMode::Isolated
-            && funcReg_->pluginNamespaces.contains(topNs))
+        if (fstate.namespaceMode == NamespaceMode::Isolated
+            && fstate.pluginNamespaces.contains(topNs))
             return false;
         return true;
     };
 
     // 3. Bare-name fallback (Standard mode; core-only in Isolated mode):
-    //    funcReg_->shortNameIndex maps leaf names to full qualified names.
+    //    shortNameIndex maps leaf names to full qualified names.
     //    For the rare leaf-name collision across namespaces, pick by namespace
-    //    registration order (funcReg_->namespaceOrder), which is deterministic.
+    //    registration order (namespaceOrder), which is deterministic.
     const bool isQualified = (name.find('.') != keel::kInvalidIndex);
     if (!isQualified) {
-        if (const auto *vec = funcReg_->shortNameIndex.get(name); vec && !vec->empty()) {
+        if (const auto *vec = fstate.shortNameIndex.get(name); vec && !vec->empty()) {
             // Fast path: unique leaf name (99%+ of cases) — one lookup.
             if (vec->size() == 1) {
                 if (allowBareFromFull((*vec)[0])) {
@@ -242,15 +249,15 @@ const ExternalFunc *Engine::findExternal(keel::StringRef name,
             } else {
                 // Collision: multiple namespaces have this leaf name.
                 // Pick the one whose top-level namespace registered first.
-                auto rankOf = [this](keel::StringRef full) {
+                auto rankOf = [&](keel::StringRef full) {
                     const keel::usize dot = full.find('.');
                     keel::StringRef topNs = (dot != keel::kInvalidIndex)
                                                 ? full.substr(0, dot)
                                                 : full;
-                    for (keel::usize i = 0; i < funcReg_->namespaceOrder.size(); ++i)
-                        if (funcReg_->namespaceOrder[i] == topNs)
+                    for (keel::usize i = 0; i < fstate.namespaceOrder.size(); ++i)
+                        if (fstate.namespaceOrder[i] == topNs)
                             return keel::as<keel::i32>(i);
-                    return keel::as<keel::i32>(funcReg_->namespaceOrder.size());
+                    return keel::as<keel::i32>(fstate.namespaceOrder.size());
                 };
                 const keel::String *best = nullptr;
                 keel::i32 bestRank = keel::Limits<keel::i32>::kMax;
@@ -276,12 +283,12 @@ const ExternalFunc *Engine::findExternal(keel::StringRef name,
     //    that has not been loaded yet, try to load it now on-demand.
     //    In Isolated mode, only qualified names (with '.') auto-load here;
     //    imported names were already handled in Step 2.
-    if (isQualified || funcReg_->namespaceMode == NamespaceMode::Standard) {
-        if (pluginLoader_->tryAutoLoadForFunction(name)) {
+    if (isQualified || fstate.namespaceMode == NamespaceMode::Standard) {
+        if (eng_.session->pluginLoader().tryAutoLoadForFunction(name)) {
             if (const ExternalFunc *f = getExt(name))
                 return f;
             if (!isQualified) {
-                if (const auto *vec2 = funcReg_->shortNameIndex.get(name)) {
+                if (const auto *vec2 = fstate.shortNameIndex.get(name)) {
                     for (const auto &full : *vec2) {
                         if (!allowBareFromFull(full))
                             continue;
@@ -296,22 +303,23 @@ const ExternalFunc *Engine::findExternal(keel::StringRef name,
     return nullptr;
 }
 
-keel::String Engine::bareNameSource(keel::StringRef name) const
+keel::String MFileResolver::bareNameSource(keel::StringRef name) const
 {
     if (name.find('.') != keel::kInvalidIndex)
         return {};
-    const auto *vec = funcReg_->shortNameIndex.get(name);
+    const auto &fstate = eng_.funcs->state();
+    const auto *vec = fstate.shortNameIndex.get(name);
     if (!vec || vec->empty())
         return {};
 
-    auto allowBareFromFull = [this](keel::StringRef full) -> bool {
+    auto allowBareFromFull = [&](keel::StringRef full) -> bool {
         const keel::usize dot = full.find('.');
         if (dot == keel::kInvalidIndex) return true;
         keel::StringRef topNs = full.substr(0, dot);
-        if (funcReg_->isolatedPluginNamespaces.contains(topNs))
+        if (fstate.isolatedPluginNamespaces.contains(topNs))
             return false;
-        if (funcReg_->namespaceMode == NamespaceMode::Isolated
-            && funcReg_->pluginNamespaces.contains(topNs))
+        if (fstate.namespaceMode == NamespaceMode::Isolated
+            && fstate.pluginNamespaces.contains(topNs))
             return false;
         return true;
     };
@@ -321,15 +329,15 @@ keel::String Engine::bareNameSource(keel::StringRef name) const
         return allowBareFromFull((*vec)[0]) ? (*vec)[0].clone() : keel::String{};
     }
     // Collision: same ranking as findExternal step 3.
-    auto rankOf = [this](keel::StringRef full) {
+    auto rankOf = [&](keel::StringRef full) {
         const keel::usize dot = full.find('.');
         keel::StringRef topNs = (dot != keel::kInvalidIndex)
                                     ? full.substr(0, dot)
                                     : full;
-        for (keel::usize i = 0; i < funcReg_->namespaceOrder.size(); ++i)
-            if (funcReg_->namespaceOrder[i] == topNs)
+        for (keel::usize i = 0; i < fstate.namespaceOrder.size(); ++i)
+            if (fstate.namespaceOrder[i] == topNs)
                 return keel::as<keel::i32>(i);
-        return keel::as<keel::i32>(funcReg_->namespaceOrder.size());
+        return keel::as<keel::i32>(fstate.namespaceOrder.size());
     };
     const keel::String *best = nullptr;
     keel::i32 bestRank = keel::Limits<keel::i32>::kMax;
@@ -345,12 +353,17 @@ keel::String Engine::bareNameSource(keel::StringRef name) const
     return best ? best->clone() : keel::String{};
 }
 
-bool Engine::isKnownLeafName(keel::StringRef name) const
+bool MFileResolver::isKnownLeafName(keel::StringRef name) const
 {
-    return findExternal(name, workspaceEnv_.get()) != nullptr;
+    return findExternal(name, &eng_.session->workspaceEnv()) != nullptr;
 }
 
 bool EngineAccess::importTargetExists(Engine &e, const Import &imp)
+{
+    return engineImpl(e).mfiles->importTargetExists(imp);
+}
+
+bool MFileResolver::importTargetExists(const Import &imp) const
 {
     if (imp.path.empty()) return false;
     keel::String full;
@@ -358,26 +371,28 @@ bool EngineAccess::importTargetExists(Engine &e, const Import &imp)
         if (i > 0) full.push_back('.');
         full.append(imp.path[i]);
     }
-    e.pluginLoader().tryAutoLoadForFunction(keel::format("{}.", imp.path[0]));
+    eng_.session->pluginLoader().tryAutoLoadForFunction(keel::format("{}.", imp.path[0]));
     if (!imp.wildcard)
-        e.pluginLoader().tryAutoLoadForFunction(full.as_ref());
+        eng_.session->pluginLoader().tryAutoLoadForFunction(full.as_ref());
 
+    const auto &fstate = eng_.funcs->state();
+    const auto &cstate = eng_.classes->state();
     const keel::String subPrefix = keel::format("{}.", full);
     auto hasNsPrefix = [&]() -> bool {
-        if (e.isPluginNamespace(full.as_ref())) return true;
-        for (const auto &ns : e.namespaces()) {
+        if (eng_.funcs->isPluginNamespace(full.as_ref())) return true;
+        for (const auto &ns : eng_.funcs->namespaces()) {
             if (ns == full || ns.starts_with(subPrefix)) return true;
         }
-        for (const auto &[k, _] : e.funcReg_->externalFuncs) {
+        for (const auto &[k, _] : fstate.externalFuncs) {
             if (k == full || k.starts_with(subPrefix)) return true;
         }
-        for (const auto &[k, _] : e.classReg_->classes) {
+        for (const auto &[k, _] : cstate.classes) {
             if (k == full || k.starts_with(subPrefix)) return true;
         }
-        for (const auto &[k, _] : e.classReg_->classDefs) {
+        for (const auto &[k, _] : cstate.classDefs) {
             if (k == full || k.starts_with(subPrefix)) return true;
         }
-        for (const auto &[k, _] : e.funcReg_->userFuncs) {
+        for (const auto &[k, _] : fstate.userFuncs) {
             if (k == full || k.starts_with(subPrefix)) return true;
         }
         return false;
@@ -385,10 +400,11 @@ bool EngineAccess::importTargetExists(Engine &e, const Import &imp)
     if (hasNsPrefix()) return true;
 
     if (!imp.wildcard) {
-        if (e.findExternal(full.as_ref(), nullptr) != nullptr) return true;
-        if (e.findClass(full.as_ref()) != nullptr) return true;
-        if (e.lookupUserFunctionLocal(full.as_ref()) != nullptr) return true;
-        if (e.resolveMFile_(full.as_ref()) != nullptr) return true;
+        if (findExternal(full.as_ref(), nullptr) != nullptr) return true;
+        if (eng_.classes->findClass(full.as_ref()) != nullptr) return true;
+        if (eng_.funcs->lookupUserFunctionLocal(full.as_ref()) != nullptr) return true;
+        // importTargetExists may be called via const introspection; resolveMFile needs mutable.
+        if (const_cast<MFileResolver *>(this)->resolveMFile(full.as_ref()) != nullptr) return true;
     }
 
     keel::String pkgRel;
@@ -415,60 +431,60 @@ bool EngineAccess::importTargetExists(Engine &e, const Import &imp)
         }
         return false;
     };
-    if (checkRootForPkg(e.cwd().as_ref())) return true;
-    for (const auto &p : e.path()) {
+    if (checkRootForPkg(eng_.session->fsContext().cwd().as_ref())) return true;
+    for (const auto &p : state_.mPath) {
         if (checkRootForPkg(p.as_ref())) return true;
     }
     return false;
 }
 
-keel::Arc<UserFunction> Engine::lookupUserFunctionLocalArc(keel::StringRef name) const
+keel::Arc<UserFunction> FunctionRegistry::lookupUserFunctionLocalArc(keel::StringRef name) const
 {
-    if (const auto *f = funcReg_->scriptLocalUserFuncs.get(name))
+    if (const auto *f = state_.scriptLocalUserFuncs.get(name))
         return *f;
-    if (const auto *f = funcReg_->userFuncs.get(name))
+    if (const auto *f = state_.userFuncs.get(name))
         return *f;
     return nullptr;
 }
 
-const UserFunction *Engine::lookupUserFunctionLocal(keel::StringRef name) const
+const UserFunction *FunctionRegistry::lookupUserFunctionLocal(keel::StringRef name) const
 {
-    if (const auto *f = funcReg_->scriptLocalUserFuncs.get(name))
+    if (const auto *f = state_.scriptLocalUserFuncs.get(name))
         return f->get();
-    if (const auto *f = funcReg_->userFuncs.get(name))
+    if (const auto *f = state_.userFuncs.get(name))
         return f->get();
     return nullptr;
 }
 
-keel::Arc<UserFunction> Engine::lookupUserFunctionArc(keel::StringRef name,
-                                                      const Environment *env)
+keel::Arc<UserFunction> MFileResolver::lookupUserFunctionArc(keel::StringRef name,
+                                                             const Environment *env)
 {
     if (const UserFunction *uf = lookupUserFunction(name, env))
-        return lookupUserFunctionLocalArc(uf->name);
+        return eng_.funcs->lookupUserFunctionLocalArc(uf->name);
     return nullptr;
 }
 
-Engine::ResolvedCallable Engine::resolveCallable(
+ResolvedCallable EvalDriver::resolveCallable(
     keel::StringRef name,
     const Environment *env,
     const keel::HashMap<keel::String, keel::String> *fileSubfuncs)
 {
     if (fileSubfuncs) {
         if (const keel::String *q = fileSubfuncs->get(name)) {
-            if (const UserFunction *sf = lookupUserFunctionLocal(*q))
+            if (const UserFunction *sf = eng_.funcs->lookupUserFunctionLocal(*q))
                 return {ResolvedCallable::Kind::UserFunc, sf, nullptr, nullptr};
         }
     }
-    if (const UserFunction *uf = lookupUserFunction(name, env))
+    if (const UserFunction *uf = eng_.mfiles->lookupUserFunction(name, env))
         return {ResolvedCallable::Kind::UserFunc, uf, nullptr, nullptr};
-    if (const ExternalFunc *ext = findExternal(name, env))
+    if (const ExternalFunc *ext = eng_.mfiles->findExternal(name, env))
         return {ResolvedCallable::Kind::External, nullptr, ext, nullptr};
-    if (const BuiltinClass *cls = findClass(name); cls && cls->construct)
+    if (const BuiltinClass *cls = eng_.classes->findClass(name); cls && cls->construct)
         return {ResolvedCallable::Kind::ClassCtor, nullptr, nullptr, cls};
     return {};
 }
 
-Engine::ResolvedHandle Engine::resolveFuncHandle(
+ResolvedHandle EvalDriver::resolveFuncHandle(
     keel::StringRef name,
     const Environment *env,
     const keel::HashMap<keel::String, keel::String> *fileSubfuncs,
@@ -476,54 +492,54 @@ Engine::ResolvedHandle Engine::resolveFuncHandle(
 {
     if (fileSubfuncs) {
         if (const keel::String *q = fileSubfuncs->get(name)) {
-            if (const UserFunction *sf = lookupUserFunctionLocal(*q))
+            if (const UserFunction *sf = eng_.funcs->lookupUserFunctionLocal(*q))
                 return {ResolvedHandle::Kind::UserFunc, nullptr, sf, nullptr, nullptr};
         }
     }
     if (env) {
         if (const keel::StringRef sub = env->findFileSubfunc(name); !sub.empty()) {
-            if (const UserFunction *sf = lookupUserFunctionLocal(sub))
+            if (const UserFunction *sf = eng_.funcs->lookupUserFunctionLocal(sub))
                 return {ResolvedHandle::Kind::UserFunc, nullptr, sf, nullptr, nullptr};
         }
     }
-    if (includeCompiled && codeReg_) {
-        if (const BytecodeChunk *fc = codeReg_->find(name))
+    if (includeCompiled && eng_.codeReg) {
+        if (const BytecodeChunk *fc = eng_.codeReg->find(name))
             return {ResolvedHandle::Kind::CompiledChunk, fc, nullptr, nullptr, nullptr};
     }
-    if (const UserFunction *uf = lookupUserFunctionLocal(name))
+    if (const UserFunction *uf = eng_.funcs->lookupUserFunctionLocal(name))
         return {ResolvedHandle::Kind::UserFunc, nullptr, uf, nullptr, nullptr};
-    if (const ExternalFunc *ext = findExternal(name, env))
+    if (const ExternalFunc *ext = eng_.mfiles->findExternal(name, env))
         return {ResolvedHandle::Kind::External, nullptr, nullptr, ext, nullptr};
-    if (const UserFunction *uf = lookupUserFunction(name, env))
+    if (const UserFunction *uf = eng_.mfiles->lookupUserFunction(name, env))
         return {ResolvedHandle::Kind::UserFunc, nullptr, uf, nullptr, nullptr};
     // Re-check externals in case lookupUserFunction lazy-loaded a classdef or script .m file.
-    if (const ExternalFunc *ext = findExternal(name, env))
+    if (const ExternalFunc *ext = eng_.mfiles->findExternal(name, env))
         return {ResolvedHandle::Kind::External, nullptr, nullptr, ext, nullptr};
-    if (const BuiltinClass *cls = findClass(name); cls && cls->construct)
+    if (const BuiltinClass *cls = eng_.classes->findClass(name); cls && cls->construct)
         return {ResolvedHandle::Kind::ClassCtor, nullptr, nullptr, nullptr, cls};
     return {};
 }
 
-const UserFunction *Engine::lookupUserFunction(keel::StringRef name,
-                                                const Environment *env)
+const UserFunction *MFileResolver::lookupUserFunction(keel::StringRef name,
+                                                      const Environment *env)
 {
     if (env) {
         if (const keel::StringRef sub = env->findFileSubfunc(name); !sub.empty()) {
-            if (auto *f = lookupUserFunctionLocal(sub))
+            if (auto *f = eng_.funcs->lookupUserFunctionLocal(sub))
                 return f;
         }
     }
     if (name.find('.') == keel::kInvalidIndex) {
-        if (auto *pf = resolvePrivateMFile_(name))
+        if (auto *pf = resolvePrivateMFile(name))
             return pf;
     }
-    if (auto *f = lookupUserFunctionLocal(name))
+    if (auto *f = eng_.funcs->lookupUserFunctionLocal(name))
         return f;
     // Direct path: parse-and-load <name>.m (or +pkg/.../<leaf>.m for a
     // dotted name) from the search path.
-    if (auto *f = resolveMFile_(name))
+    if (auto *f = resolveMFile(name))
         return f;
-    if (auto *af = resolveAtFolderClass_(name))
+    if (auto *af = resolveAtFolderClass(name))
         return af;
 
     // Dotted `ClassName.staticMember` / `pkg.ClassName.staticMember`: loading
@@ -531,8 +547,8 @@ const UserFunction *Engine::lookupUserFunction(keel::StringRef name,
     // qualified externals, which findExternal() picks up on the next check.
     if (const keel::usize lastDot = name.rfind('.'); lastDot != keel::kInvalidIndex && lastDot > 0) {
         keel::StringRef clsPrefix = name.substr(0, lastDot);
-        if (!findClass(clsPrefix))
-            resolveMFile_(clsPrefix);
+        if (!eng_.classes->findClass(clsPrefix))
+            resolveMFile(clsPrefix);
     }
 
     // No scope to walk imports from — nothing more to try.
@@ -544,16 +560,16 @@ const UserFunction *Engine::lookupUserFunction(keel::StringRef name,
     // branches in walkImportCandidates_ no-op for dotted names.
 
     // Walk imports across env->parent -> workspaceEnv fallback. Each
-    // successful resolveMFile_ caches the entry under its full
-    // qualified key, so subsequent calls hit funcReg_->userFuncs directly.
+    // successful resolveMFile caches the entry under its full
+    // qualified key, so subsequent calls hit userFuncs directly.
     const UserFunction *hit = nullptr;
-    walkImportCandidates_(name, env, workspaceEnv_.get(), funcReg_->shortNameIndex,
+    walkImportCandidates_(name, env, &eng_.session->workspaceEnv(), eng_.funcs->state().shortNameIndex,
         [&](keel::StringRef qualified) {
-            if (auto *f = lookupUserFunctionLocal(qualified)) {
+            if (auto *f = eng_.funcs->lookupUserFunctionLocal(qualified)) {
                 hit = f;
                 return true;
             }
-            if (auto *f = resolveMFile_(qualified)) {
+            if (auto *f = resolveMFile(qualified)) {
                 hit = f;
                 return true;
             }

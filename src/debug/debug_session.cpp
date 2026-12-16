@@ -70,11 +70,11 @@ struct DebugSession::Impl
         if (auto *ctl = EngineAccess::debugController(engine))
             ctl->setPaused(false);
         EngineAccess::setDebugObserver(engine, nullptr);
-        if (engine.vm_) {
-            engine.vm_->abortPausedExecution();
-            engine.vm_->setStopOnError(false);
+        if (auto *vm = engineImpl(engine).vm.get()) {
+            vm->abortPausedExecution();
+            vm->setStopOnError(false);
         }
-        engine.endScript();
+        engineImpl(engine).eval->endScript();
         engine.setOutputFunc(keel::move(savedOutputFunc));
         savedOutputFunc = nullptr;
         engine.setClearScreenFunc(keel::move(savedClearScreenFunc));
@@ -130,7 +130,7 @@ struct DebugSession::Impl
             if (cond.empty())
                 break;
 
-            ws.bindVMFrame(*engine.vm_, engine, 0);
+            ws.bindVMFrame(*engineImpl(engine).vm, engine, 0);
             bool hold = true;
             try {
                 runInDebugScope(cond, /*applyChanges=*/false);
@@ -142,7 +142,7 @@ struct DebugSession::Impl
             if (hold)
                 break;
 
-            engine.vm_->setFrameDynVars(ws.overlay().empty() ? nullptr : &ws.overlay());
+            engineImpl(engine).vm->setFrameDynVars(ws.overlay().empty() ? nullptr : &ws.overlay());
             status = EngineAccess::debugResume(engine, DebugAction::Continue);
         }
         return status;
@@ -158,7 +158,7 @@ struct DebugSession::Impl
             if (ctl->currentFrame())
                 savedLine = ctl->currentFrame()->line;
         }
-        auto savedVMState = engine.vm_->savePausedState();
+        auto savedVMState = engineImpl(engine).vm->savePausedState();
 
         auto &genv = engine.workspaceEnv();
         keel::HashMap<keel::String, Value> preEvalEnv;
@@ -205,7 +205,7 @@ struct DebugSession::Impl
             }
         }
 
-        engine.vm_->restorePausedState(keel::move(savedVMState));
+        engineImpl(engine).vm->restorePausedState(keel::move(savedVMState));
 
         auto doRestore = [&]() {
             genv.clearAll();
@@ -215,7 +215,7 @@ struct DebugSession::Impl
                 genv.declareGlobal(g);
             for (const auto &imp : preEvalImports)
                 genv.pushImport(imp.clone());
-            engine.resetClearAllFlag();
+            engineImpl(engine).session->resetClearAllFlag();
 
             if (prevEvalOut)
                 engine.setOutputFunc(keel::move(prevEvalOut));
@@ -238,7 +238,7 @@ struct DebugSession::Impl
         };
 
         if (applyChanges) try {
-            ws.bindVMFrame(*engine.vm_, engine, selectedDepth);
+            ws.bindVMFrame(*engineImpl(engine).vm, engine, selectedDepth);
 
             auto wsNames = genv.localNames();
             keel::HashSet<keel::String> nowNames;
@@ -333,7 +333,7 @@ ExecStatus DebugSession::start(keel::StringRef code)
     impl_->active = true;
 
     try {
-        if (!engine_.vm_)
+        if (!engineImpl(engine_).vm)
             throw Error("debugger requires the VM backend", 0, 0, "", "", "numkit:debug:requiresVM");
 
         Lexer lexer(code);
@@ -356,39 +356,39 @@ ExecStatus DebugSession::start(keel::StringRef code)
         }
 
         auto src = keel::make_arc<const keel::String>(keel::String::from(code));
-        engine_.beginScript(impl_->ast.get(), src);
-        engine_.vm_->clearLastVarMap();
+        engineImpl(engine_).eval->beginScript(impl_->ast.get(), src);
+        engineImpl(engine_).vm->clearLastVarMap();
 
         auto *compiler = EngineAccess::compilerPtr(engine_);
         *impl_->chunk = compiler->compile(impl_->ast.get(), src);
 
         const bool stopErr = impl_->stopOnError || EngineAccess::stopOnError(engine_);
-        engine_.vm_->setStopOnError(stopErr);
+        engineImpl(engine_).vm->setStopOnError(stopErr);
 
         const bool runToStop = stopErr || !EngineAccess::breakpoints(engine_).breakpoints().empty();
         const DebugAction initial = runToStop ? DebugAction::Continue : DebugAction::StepInto;
 
-        ExecStatus status = engine_.vm_->startExecution(*impl_->chunk, nullptr, 0, initial);
+        ExecStatus status = engineImpl(engine_).vm->startExecution(*impl_->chunk, nullptr, 0, initial);
         status = impl_->skipFalseConditionalBreakpoints(status, initial == DebugAction::Continue);
 
         if (status == ExecStatus::Paused) {
             impl_->selectedDepth = 0;
             if (auto *ctl = EngineAccess::debugController(engine_))
                 ctl->setPaused(true);
-            impl_->ws.bindVMFrame(*engine_.vm_, engine_, impl_->selectedDepth);
+            impl_->ws.bindVMFrame(*engineImpl(engine_).vm, engine_, impl_->selectedDepth);
         } else {
-            engine_.syncVMToWorkspace();
+            engineImpl(engine_).eval->syncVMToWorkspace();
             impl_->deactivate();
         }
         return status;
     } catch (const Error &e) {
-        engine_.syncVMToWorkspace();
+        engineImpl(engine_).eval->syncVMToWorkspace();
         impl_->errorMsg.assign(e.what());
         impl_->errorLine = e.line();
         impl_->deactivate();
         return ExecStatus::Completed;
     } catch (const keel::Exception &e) {
-        engine_.syncVMToWorkspace();
+        engineImpl(engine_).eval->syncVMToWorkspace();
         impl_->errorMsg.assign(e.what());
         impl_->deactivate();
         return ExecStatus::Completed;
@@ -407,7 +407,7 @@ ExecStatus DebugSession::resume(DebugAction action)
         keel::discard(ctl->takeRequestedAction());
     }
 
-    engine_.vm_->setFrameDynVars(impl_->ws.overlay().empty() ? nullptr : &impl_->ws.overlay());
+    engineImpl(engine_).vm->setFrameDynVars(impl_->ws.overlay().empty() ? nullptr : &impl_->ws.overlay());
     impl_->ws.unbindFrame();
 
     try {
@@ -418,20 +418,20 @@ ExecStatus DebugSession::resume(DebugAction action)
             impl_->selectedDepth = 0;
             if (auto *ctl = EngineAccess::debugController(engine_))
                 ctl->setPaused(true);
-            impl_->ws.bindVMFrame(*engine_.vm_, engine_, impl_->selectedDepth);
+            impl_->ws.bindVMFrame(*engineImpl(engine_).vm, engine_, impl_->selectedDepth);
         } else {
-            engine_.syncVMToWorkspace();
+            engineImpl(engine_).eval->syncVMToWorkspace();
             impl_->deactivate();
         }
         return status;
     } catch (const Error &e) {
-        engine_.syncVMToWorkspace();
+        engineImpl(engine_).eval->syncVMToWorkspace();
         impl_->errorMsg.assign(e.what());
         impl_->errorLine = e.line();
         impl_->deactivate();
         return ExecStatus::Completed;
     } catch (const keel::Exception &e) {
-        engine_.syncVMToWorkspace();
+        engineImpl(engine_).eval->syncVMToWorkspace();
         impl_->errorMsg.assign(e.what());
         impl_->deactivate();
         return ExecStatus::Completed;
@@ -444,7 +444,7 @@ void DebugSession::stop()
         return;
 
     EngineAccess::abortPausedExecution(engine_);
-    engine_.syncVMToWorkspace();
+    engineImpl(engine_).eval->syncVMToWorkspace();
     impl_->deactivate();
     impl_->clearScreenPending = false;
     impl_->ws.reset();
@@ -454,28 +454,28 @@ void DebugSession::setStopOnError(bool enabled)
 {
     impl_->stopOnError = enabled;
     EngineAccess::setStopOnError(engine_, enabled);
-    if (engine_.vm_)
-        engine_.vm_->setStopOnError(enabled);
+    if (engineImpl(engine_).vm)
+        engineImpl(engine_).vm->setStopOnError(enabled);
 }
 
 bool DebugSession::atErrorPause() const
 {
-    return impl_->active && engine_.vm_ && engine_.vm_->atErrorPause();
+    return impl_->active && engineImpl(engine_).vm && engineImpl(engine_).vm->atErrorPause();
 }
 
 keel::String DebugSession::errorPauseMessage() const
 {
-    return engine_.vm_ ? engine_.vm_->errorPauseMessage().clone() : keel::String{};
+    return engineImpl(engine_).vm ? engineImpl(engine_).vm->errorPauseMessage().clone() : keel::String{};
 }
 
 bool DebugSession::frameUp()
 {
-    if (!impl_->active || !engine_.vm_)
+    if (!impl_->active || !engineImpl(engine_).vm)
         return false;
-    if (impl_->selectedDepth + 1 >= engine_.vm_->frameCount())
+    if (impl_->selectedDepth + 1 >= engineImpl(engine_).vm->frameCount())
         return false;
     ++impl_->selectedDepth;
-    impl_->ws.bindVMFrame(*engine_.vm_, engine_, impl_->selectedDepth);
+    impl_->ws.bindVMFrame(*engineImpl(engine_).vm, engine_, impl_->selectedDepth);
     return true;
 }
 
@@ -484,7 +484,7 @@ bool DebugSession::frameDown()
     if (!impl_->active || impl_->selectedDepth == 0)
         return false;
     --impl_->selectedDepth;
-    impl_->ws.bindVMFrame(*engine_.vm_, engine_, impl_->selectedDepth);
+    impl_->ws.bindVMFrame(*engineImpl(engine_).vm, engine_, impl_->selectedDepth);
     return true;
 }
 
@@ -495,7 +495,7 @@ keel::usize DebugSession::selectedFrame() const
 
 keel::usize DebugSession::frameCount() const
 {
-    return (impl_->active && engine_.vm_) ? engine_.vm_->frameCount() : 0;
+    return (impl_->active && engineImpl(engine_).vm) ? engineImpl(engine_).vm->frameCount() : 0;
 }
 
 void DebugSession::addWatch(keel::StringRef expr)
