@@ -459,6 +459,15 @@ bool PluginLoader::loadModule(keel::StringRef pathInput, keel::StringRef targetN
             }
 
             keel::DynLib lib = keel::move(*libRes);
+            auto abiFn = lib.symbol<NumkitPluginAbiVersionFn>("numkit_plugin_abi_version");
+            const keel::u32 pluginAbi = abiFn ? abiFn() : 0u;
+            if (pluginAbi != NUMKIT_PLUGIN_ABI_VERSION) {
+                keel::String msg = keel::format(
+                    "loadmodule: library '{}' has incompatible ABI (found v{}, expected v{}; rebuild with 'numkit pkg install')",
+                    pathInput, pluginAbi, keel::u32{NUMKIT_PLUGIN_ABI_VERSION});
+                throw numkit::Error(msg.c_str());
+            }
+
             initFn = lib.symbol<NumkitPluginInitFn>("numkit_plugin_init");
             if (!initFn) {
                 keel::String msg = keel::format(
