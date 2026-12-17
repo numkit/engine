@@ -349,6 +349,10 @@ struct PluginLoader::Impl
             if (!envMod->empty()) addUnique(*envMod);
         }
 
+        if (auto envPrefix = keel::env_get("NUMKIT_PREFIX")) {
+            if (!envPrefix->empty()) addUnique(keel::path_join(*envPrefix, "modules"));
+        }
+
         addUnique(".");
         addUnique("modules");
         addUnique("../modules");
