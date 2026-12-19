@@ -120,6 +120,19 @@ void error(keel::ArrayRef<Value> args)
     throw Error(msg);
 }
 
+void emitWarning(Engine &engine, keel::StringRef id, keel::StringRef msg)
+{
+    engineImpl(engine).session->setLastWarn(msg, id);
+    const auto *ss = &engineImpl(engine).session->state();
+    bool suppressed = ss ? ss->warnAllOff : false;
+    if (ss && !id.empty()) {
+        if (const bool *st = ss->warnStates.get(id))
+            suppressed = !(*st);
+    }
+    if (!suppressed)
+        engine.outputText(keel::format("Warning: {}\n", msg));
+}
+
 void warning(Engine &engine, keel::ArrayRef<Value> args)
 {
     if (args.empty())
@@ -141,15 +154,7 @@ void warning(Engine &engine, keel::ArrayRef<Value> args)
     } else {
         msg = keel::move(first);
     }
-    engineImpl(engine).session->setLastWarn(msg, id);
-    const auto *ss = &engineImpl(engine).session->state();
-    bool suppressed = ss ? ss->warnAllOff : false;
-    if (ss && !id.empty()) {
-        if (const bool *st = ss->warnStates.get(id))
-            suppressed = !(*st);
-    }
-    if (!suppressed)
-        engine.outputText(keel::format("Warning: {}\n", msg));
+    emitWarning(engine, id.as_ref(), msg.as_ref());
 }
 
 Value mexception(keel::ArrayRef<Value> args, keel::Allocator *mr)

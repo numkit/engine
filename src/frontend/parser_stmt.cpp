@@ -103,112 +103,159 @@ ASTNodePtr ParserRunner::parseStatement()
 //   children[] = аргументы (STRING_LITERAL)
 // ============================================================
 
+namespace {
+
+[[nodiscard]] bool isCommandTerminator(TokenType t) noexcept
+{
+    return t == TokenType::NEWLINE
+        || t == TokenType::SEMICOLON
+        || t == TokenType::COMMA
+        || t == TokenType::END_OF_INPUT;
+}
+
+[[nodiscard]] bool isClosingDelimiter(TokenType t) noexcept
+{
+    return t == TokenType::RPAREN
+        || t == TokenType::RBRACKET
+        || t == TokenType::RBRACE;
+}
+
+[[nodiscard]] bool isGluedWordOrKeyword(TokenType t) noexcept
+{
+    switch (t) {
+    case TokenType::IDENTIFIER:
+    case TokenType::KW_END:
+    case TokenType::KW_FOR:
+    case TokenType::KW_IF:
+    case TokenType::KW_ELSE:
+    case TokenType::KW_ELSEIF:
+    case TokenType::KW_WHILE:
+    case TokenType::KW_SWITCH:
+    case TokenType::KW_CASE:
+    case TokenType::KW_OTHERWISE:
+    case TokenType::KW_TRY:
+    case TokenType::KW_CATCH:
+    case TokenType::KW_BREAK:
+    case TokenType::KW_CONTINUE:
+    case TokenType::KW_RETURN:
+    case TokenType::KW_FUNCTION:
+    case TokenType::KW_CLASSDEF:
+    case TokenType::KW_GLOBAL:
+    case TokenType::KW_PERSISTENT:
+    case TokenType::KW_TRUE:
+    case TokenType::KW_FALSE:
+        return true;
+    default:
+        return false;
+    }
+}
+
+[[nodiscard]] keel::i32 tokenEndColExclusive(const Token &t) noexcept
+{
+    return t.endCol > 0
+        ? t.endCol
+        : t.col + keel::as<keel::i32>(t.value.size());
+}
+
+} // namespace
+
 bool ParserRunner::isCommandStyleCall() const
 {
     if (current().type != TokenType::IDENTIFIER)
         return false;
 
     const Token &next = peekToken(1);
-    if (next.type == TokenType::STAR && next.line == current().line
-        && (current().value == "clear" || current().value == "clearvars"
-            || current().value == "who" || current().value == "whos"))
-        return true;
-
-    // Command args may START with a glued '-' or '/': `which -all sin`,
-    // `cd /path`, `web -broswer http://…` (the fieldtest corpus idiom).
-    // Distinguished from binary expressions (`x - 1`, `a / b`, `C1-sqrt(C2)`,
-    // `N/2`) by requiring whitespace between the command head and the
-    // operator AND the operand being glued to the operator.
-    if (next.type == TokenType::MINUS || next.type == TokenType::SLASH) {
-        const keel::i32 headEnd = current().endCol > 0 ? current().endCol
-                                                 : current().col + keel::as<keel::i32>(current().value.size());
-        const Token &operand = peekToken(2);
-        const keel::i32 nextEnd = next.endCol > 0 ? next.endCol
-                                            : next.col + keel::as<keel::i32>(next.value.size());
-        return next.line == current().line
-            && next.col > headEnd
-            && operand.line == next.line
-            && operand.col == nextEnd
-            && (operand.type == TokenType::IDENTIFIER
-                || operand.type == TokenType::NUMBER
-                || operand.type == TokenType::STRING
-                || operand.type == TokenType::DQSTRING
-                || operand.type == TokenType::RAW_CHAR);
-    }
-
-    // Relative path in command form: e.g. `load ../sampleEEGdata` or `load ./foo`
-    if (next.type == TokenType::DOT || next.type == TokenType::DOT_SLASH
-        || next.type == TokenType::DOT_BACKSLASH) {
-        const keel::i32 headEnd = current().endCol > 0 ? current().endCol
-                                                 : current().col + keel::as<keel::i32>(current().value.size());
-        const Token &operand = peekToken(2);
-        const keel::i32 nextEnd = next.endCol > 0 ? next.endCol
-                                            : next.col + keel::as<keel::i32>(next.value.size());
-        return next.line == current().line
-            && next.col > headEnd
-            && operand.line == next.line
-            && operand.col == nextEnd
-            && (operand.type == TokenType::DOT
-                || operand.type == TokenType::DOT_SLASH
-                || operand.type == TokenType::DOT_BACKSLASH
-                || operand.type == TokenType::SLASH
-                || operand.type == TokenType::BACKSLASH
-                || operand.type == TokenType::IDENTIFIER);
-    }
-
-    // Если следующий токен — оператор, скобка, присваивание, терминатор
-    // или конец файла — это НЕ command-style.
-    switch (next.type) {
-    // Присваивание и скобочный доступ
-    case TokenType::ASSIGN:
-    case TokenType::LPAREN:
-    case TokenType::LBRACE:
-    // Доступ к полю / транспонирование
-    case TokenType::DOT:
-    case TokenType::APOSTROPHE:
-    case TokenType::DOT_APOSTROPHE:
-    // Арифметические и логические операторы
-    case TokenType::PLUS:
-    case TokenType::STAR:
-    case TokenType::BACKSLASH:
-    case TokenType::CARET:
-    case TokenType::DOT_STAR:
-    case TokenType::DOT_SLASH:
-    case TokenType::DOT_BACKSLASH:
-    case TokenType::DOT_CARET:
-    // Сравнения
-    case TokenType::EQ:
-    case TokenType::NEQ:
-    case TokenType::LT:
-    case TokenType::GT:
-    case TokenType::LEQ:
-    case TokenType::GEQ:
-    // Логические
-    case TokenType::AND:
-    case TokenType::OR:
-    case TokenType::AND_SHORT:
-    case TokenType::OR_SHORT:
-    // Colon (x:y — range)
-    case TokenType::COLON:
-    // Терминаторы
-    case TokenType::SEMICOLON:
-    case TokenType::NEWLINE:
-    case TokenType::COMMA:
-    case TokenType::RPAREN:
-    case TokenType::RBRACKET:
-    case TokenType::RBRACE:
-    case TokenType::END_OF_INPUT:
-        return false;
-    default:
-        break;
-    }
-
-    // Аргумент должен быть на той же строке
     if (next.line != current().line)
         return false;
 
-    // Допустимые типы первого аргумента
+    // Require whitespace between the command head and its first argument token
+    // (immediately excludes `a*b`, `a.*b`, `a./b`, `s.a`, `x'`, `f(x)`, `c{1}`).
+    const keel::i32 headEnd = tokenEndColExclusive(current());
+    if (next.col <= headEnd)
+        return false;
+
+    const Token &operand = peekToken(2);
+    const keel::i32 nextEnd = tokenEndColExclusive(next);
+    const bool nextAtArgEnd = isCommandTerminator(operand.type);
+    const bool operandGlued =
+        !nextAtArgEnd
+        && !isClosingDelimiter(operand.type)
+        && operand.line == next.line
+        && operand.col == nextEnd;
+
     switch (next.type) {
+    // Wildcard tokens (`*`, `.*`): command-style when terminating the command
+    // (`addpath *`, `dir *`, `dir .*`) or glued to the following segment
+    // (`dir *.m`, `delete *.tmp`, `addpath */sub`, `dir .*.bak`).
+    // Spaced infix (`pi * 2`, `A * B`, `A .* B`, `x * -y`) remains multiplication.
+    case TokenType::STAR:
+    case TokenType::DOT_STAR:
+        return nextAtArgEnd || operandGlued;
+
+    // Dot token (`.`): `s .a` and `s .(dyn)` with glued ident/lparen are struct
+    // field access (matching MATLAB R2025b); standalone `.` (`cd .`, `dir .`,
+    // `addpath .`) or path/wildcard continuations (`..`, `../data`, `../*.m`)
+    // are command arguments.
+    case TokenType::DOT:
+        if (operandGlued && (operand.type == TokenType::IDENTIFIER || operand.type == TokenType::LPAREN))
+            return false;
+        return nextAtArgEnd
+            || !operandGlued
+            || operand.type == TokenType::DOT
+            || operand.type == TokenType::DOT_STAR
+            || operand.type == TokenType::DOT_SLASH
+            || operand.type == TokenType::DOT_BACKSLASH
+            || operand.type == TokenType::SLASH
+            || operand.type == TokenType::BACKSLASH
+            || operand.type == TokenType::STAR
+            || operand.type == TokenType::QUESTION;
+
+    // Relative path prefixes (`./`, `.\`): command-style when terminating
+    // (`cd ./`) or glued to a path/wildcard segment (`dir ./*`, `addpath .\*`,
+    // `cd ./1`, `load ./foo`), while spaced `A ./ B` stays element-wise division.
+    case TokenType::DOT_SLASH:
+    case TokenType::DOT_BACKSLASH:
+        if (nextAtArgEnd)
+            return true;
+        return operandGlued && (
+            isGluedWordOrKeyword(operand.type)
+            || operand.type == TokenType::NUMBER
+            || operand.type == TokenType::STAR
+            || operand.type == TokenType::QUESTION
+            || operand.type == TokenType::DOT
+            || operand.type == TokenType::DOT_STAR
+            || operand.type == TokenType::DOT_SLASH
+            || operand.type == TokenType::DOT_BACKSLASH
+            || operand.type == TokenType::SLASH
+            || operand.type == TokenType::BACKSLASH
+            || operand.type == TokenType::MINUS
+            || operand.type == TokenType::RAW_CHAR
+            || operand.type == TokenType::TILDE
+        );
+
+    // Flag/root prefixes (`-`, `/`, `\`): `addpath -end dir`, `which -all sin`,
+    // `cd /`, `cd /path`, `cd \path`, `dir /*.m`. Spaced `x - 1`, `a / b`, `A \ b`
+    // remain binary operators; variable-headed `x -1` / `N /2` are rewritten
+    // in `rewriteVarHeadedCommands` / `compileCommandCall`.
+    case TokenType::MINUS:
+    case TokenType::SLASH:
+    case TokenType::BACKSLASH:
+        if ((next.type == TokenType::SLASH || next.type == TokenType::BACKSLASH) && nextAtArgEnd)
+            return true;
+        return operandGlued && (
+            isGluedWordOrKeyword(operand.type)
+            || operand.type == TokenType::NUMBER
+            || operand.type == TokenType::STRING
+            || operand.type == TokenType::DQSTRING
+            || operand.type == TokenType::RAW_CHAR
+            || operand.type == TokenType::STAR
+            || operand.type == TokenType::QUESTION
+            || operand.type == TokenType::DOT
+            || operand.type == TokenType::DOT_STAR
+            || operand.type == TokenType::TILDE
+        );
+
+    // Direct command argument tokens
     case TokenType::IDENTIFIER:
     case TokenType::STRING:
     case TokenType::DQSTRING:
@@ -217,9 +264,13 @@ bool ParserRunner::isCommandStyleCall() const
     case TokenType::KW_FALSE:
     case TokenType::KW_GLOBAL:
     case TokenType::RAW_CHAR:
+    case TokenType::QUESTION:
+    case TokenType::TILDE:
         return true;
+
     case TokenType::KW_IF:
         return current().value == "dbstop" || current().value == "dbclear";
+
     default:
         return false;
     }
@@ -243,10 +294,10 @@ ASTNodePtr ParserRunner::parseCommandStyleCall()
     // Tokens don't carry whitespace, but they carry (line, col, value),
     // so a gap between the previous token's end column and the next
     // token's start column reconstructs the space that splits arguments.
-    keel::i32 cmdLine = ln;
     bool haveArg = false;
     keel::String argStr;
     keel::i32 argLine = 0, argCol = 0;
+    keel::i32 prevLine = ln;
     keel::i32 prevEnd = -1; // col just past the source text of the previous token
 
     auto tokenEndCol = [](const Token &t) {
@@ -269,10 +320,10 @@ ASTNodePtr ParserRunner::parseCommandStyleCall()
     };
 
     while (!isAtEnd() && !check(TokenType::NEWLINE) && !check(TokenType::SEMICOLON)
-           && !check(TokenType::COMMA) && current().line == cmdLine) {
+           && !check(TokenType::COMMA)) {
         const Token &tok = current();
-        // A whitespace gap before this token starts a new argument.
-        if (haveArg && tok.col > prevEnd)
+        // A whitespace gap or line continuation (`...`) before this token starts a new argument.
+        if (haveArg && (tok.line != prevLine || tok.col > prevEnd))
             flushArg();
         if (!haveArg) {
             argLine = tok.line;
@@ -280,6 +331,7 @@ ASTNodePtr ParserRunner::parseCommandStyleCall()
             haveArg = true;
         }
         argStr.append(tok.value);
+        prevLine = tok.line;
         prevEnd = tokenEndCol(tok) + 1;
         advance();
     }

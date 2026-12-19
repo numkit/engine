@@ -38,6 +38,8 @@ struct MFileResolverState
     keel::HashSet<keel::String> mFileMissCache;
 };
 
+enum class SearchPathPos : keel::u8 { Begin, End };
+
 class MFileResolver
 {
 public:
@@ -48,6 +50,8 @@ public:
 
     void addPath(keel::StringRef dir);
     void rmPath(keel::StringRef dir);
+    bool addValidatedDirectory(keel::StringRef dir, SearchPathPos pos, keel::usize *ioFrontIdx = nullptr);
+    bool rmValidatedDirectory(keel::StringRef dir);
     const keel::Array<keel::String> &path() const noexcept { return state_.mPath; }
     void rehashMFiles();
     void refreshStaleMFiles();

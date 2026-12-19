@@ -30,6 +30,9 @@ void registerHelpBuiltins(Engine &engine);           // help_builtins.cpp
 void registerArgumentsRuntime(Engine &engine);       // arguments_runtime.cpp
 void registerOopBuiltins(Engine &engine);            // oop_builtins.cpp
 
+// ── Diagnostics internal helpers ───────────────────────────────────────────
+void emitWarning(Engine &engine, keel::StringRef id, keel::StringRef msg);
+
 // ── Process ops internal helpers ───────────────────────────────────────────
 bool isvarname(keel::StringRef s);
 void systemCmd(const Value &cmd, const Value &echoOpt, keel::MutArrayRef<Value> outs,

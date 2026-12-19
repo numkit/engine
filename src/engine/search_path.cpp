@@ -6,6 +6,7 @@
 #include <keel/core.h>
 #include <keel/exception.h>
 #include <keel/format.h>
+#include <keel/fs.h>
 #include <keel/hash_map.h>
 #include <keel/hash_set.h>
 #include <keel/io.h>
@@ -27,6 +28,46 @@
 #include "engine/session_context.hpp"
 
 namespace numkit {
+
+namespace {
+
+[[nodiscard]] bool sameSearchPathEntry(keel::StringRef a, keel::StringRef b) noexcept
+{
+    if (a == b)
+        return true;
+    if (keel::fs_native_sep() == '\\') {
+        // Native Windows paths (no custom VFS `scheme:` prefix with len >= 2) compare case-insensitively.
+        auto hasVfsScheme = [](keel::StringRef s) noexcept {
+            const keel::usize c = s.find(':');
+            return c != keel::kInvalidIndex && c >= 2u;
+        };
+        if (!hasVfsScheme(a) && !hasVfsScheme(b))
+            return a.equals_ignore_ascii_case(b);
+    }
+    return false;
+}
+
+[[nodiscard]] keel::String canonicalizeResolvedSearchDir(const FsContext::ResolvedPath &rp)
+{
+    const keel::String fsName = rp.fs->name();
+    if (fsName != "native")
+        return keel::format("{}:{}", fsName, rp.path);
+
+    keel::String candidate = rp.path.clone();
+    if (!keel::path_is_absolute(candidate.as_ref())) {
+        const keel::String vfsCwd = rp.fs->cwd();
+        if (!vfsCwd.empty()) {
+            candidate = keel::path_join(vfsCwd.as_ref(), candidate.as_ref());
+        } else if (auto osCwd = keel::fs_current_dir(); osCwd.is_ok()) {
+            candidate = keel::path_join(osCwd.value().as_ref(), candidate.as_ref());
+        }
+    }
+    if (auto realRes = keel::fs_realpath(candidate.as_ref()); realRes.is_ok())
+        return keel::path_normalize(realRes.value().as_ref());
+    return keel::path_normalize(candidate.as_ref());
+}
+
+} // namespace
 
 void MFileResolver::addPath(keel::StringRef dir)
 {
@@ -101,6 +142,89 @@ void MFileResolver::rmPath(keel::StringRef dir)
             break;
         }
     }
+}
+
+bool MFileResolver::addValidatedDirectory(keel::StringRef dir, SearchPathPos pos, keel::usize *ioFrontIdx)
+{
+    if (dir.empty())
+        return false;
+    if (dir.find('*') != keel::kInvalidIndex || dir.find('?') != keel::kInvalidIndex)
+        return false;
+
+    FsContext::ResolvedPath rp;
+    try {
+        rp = eng_.session->resolvePath(dir);
+    } catch (const keel::Exception &) {
+        return false;
+    }
+    if (!rp.fs)
+        return false;
+
+    keel::Optional<FileStat> st;
+    try {
+        st = rp.fs->stat(rp.path);
+    } catch (const keel::Exception &) {
+        return false;
+    }
+    if (!st || st->kind != FileStat::Kind::Directory)
+        return false;
+
+    keel::String effectiveDir = canonicalizeResolvedSearchDir(rp);
+
+    for (keel::usize i = 0u; i < state_.mPath.size(); ++i) {
+        if (sameSearchPathEntry(state_.mPath[i].as_ref(), effectiveDir.as_ref())
+            || sameSearchPathEntry(state_.mPath[i].as_ref(), dir)) {
+            state_.mPath.remove_at(i);
+            if (ioFrontIdx != nullptr && i < *ioFrontIdx)
+                --(*ioFrontIdx);
+            break;
+        }
+    }
+
+    if (pos == SearchPathPos::Begin) {
+        const keel::usize insPos = (ioFrontIdx != nullptr)
+            ? keel::min(*ioFrontIdx, state_.mPath.size())
+            : 0u;
+        state_.mPath.push_back(keel::String{});
+        for (keel::usize k = state_.mPath.size() - 1u; k > insPos; --k)
+            state_.mPath[k] = keel::move(state_.mPath[k - 1u]);
+        state_.mPath[insPos] = keel::move(effectiveDir);
+        if (ioFrontIdx != nullptr)
+            *ioFrontIdx = insPos + 1u;
+    } else {
+        state_.mPath.push_back(keel::move(effectiveDir));
+    }
+
+    state_.mFileMissCache.clear();
+    eng_.bumpCallCacheEpoch();
+    return true;
+}
+
+bool MFileResolver::rmValidatedDirectory(keel::StringRef dir)
+{
+    if (dir.empty())
+        return false;
+
+    keel::String effectiveDir = keel::String::from(dir);
+    try {
+        FsContext::ResolvedPath rp = eng_.session->resolvePath(dir);
+        if (rp.fs) {
+            effectiveDir = canonicalizeResolvedSearchDir(rp);
+        }
+    } catch (const keel::Exception &) {
+        // Unregistered VFS prefix or invalid path — fall back to literal `dir`.
+    }
+
+    for (keel::usize i = 0u; i < state_.mPath.size(); ++i) {
+        if (sameSearchPathEntry(state_.mPath[i].as_ref(), effectiveDir.as_ref())
+            || sameSearchPathEntry(state_.mPath[i].as_ref(), dir)) {
+            state_.mFileMissCache.clear();
+            state_.mPath.remove_at(i);
+            eng_.bumpCallCacheEpoch();
+            return true;
+        }
+    }
+    return false;
 }
 
 void FunctionRegistry::adoptUserFunction(keel::StringRef name,
