@@ -11,6 +11,7 @@
 #include <keel/memory.h>
 #include <keel/process.h>
 #include <keel/ref.h>
+#include <keel/small_array.h>
 #include <keel/string.h>
 #include <keel/utf8.h>
 
@@ -133,54 +134,140 @@ Value isvarname(keel::ArrayRef<Value> args, keel::Allocator *mr)
     return isvarname(args[0], mr);
 }
 
-// ── Internal OS process helpers ────────────────────────────────────────────
+// ── Engine Builtin Adapters ────────────────────────────────────────────────
 
-void systemCmd(const Value &cmd, const Value &echoOpt, keel::MutArrayRef<Value> outs, keel::Allocator *mr)
+namespace {
+
+bool isScalarText(const Value &v) noexcept
 {
-    keel::unused(echoOpt);
+    if (v.isChar())
+        return !v.dims().is3D() && (v.isEmpty() || v.dims().rows() <= 1u);
+    return v.isString() && v.isScalar();
+}
+
+keel::String resolveNativeSessionCwd(CallContext &ctx, keel::Allocator *mr)
+{
+    if (!ctx.engine)
+        return keel::String(mr);
+    try {
+        auto rp = ctx.engine->resolvePath(".");
+        if (rp.fs && rp.fs->name() == "native" && !rp.path.empty())
+            return rp.path.clone(mr);
+    } catch (...) {
+    }
+    return keel::String(mr);
+}
+
+void collectSessionEnv(CallContext &ctx, keel::SmallArray<keel::ProcessEnvVar, 8> &out)
+{
+    out.clear();
+    const auto &overlay = engineImpl(coreEngine(ctx)).session->state().envOverlay;
+    for (const auto &[k, v] : overlay)
+        out.push_back(keel::ProcessEnvVar{k.as_ref(), v.as_ref()});
+}
+
+void runSystemBuiltin(keel::StringRef fnName,
+                      keel::ArrayRef<Value> args,
+                      keel::usize nargout,
+                      keel::MutArrayRef<Value> outs,
+                      CallContext &ctx)
+{
+    argcheck::checkNargin(args.size(), 1u, 2u, fnName);
+    argcheck::checkNargout(nargout, 2u, fnName);
+    if (!isScalarText(args[0]))
+        throw Error(keel::format("{}: command must be a character vector or string scalar", fnName).c_str(),
+                    0, 0, fnName, "", "numkit:system:nargin");
+
+    bool echoOut = false;
+    if (args.size() >= 2u) {
+        if (!isScalarText(args[1]))
+            throw Error(keel::format("{}: option must be a character vector or string scalar", fnName).c_str(),
+                        0, 0, fnName, "", "numkit:system:unrecognizedOption");
+        const keel::String opt = args[1].toString();
+        if (!opt.equals_ignore_ascii_case("-echo"))
+            throw Error(keel::format("{}: unrecognized option '{}' (expected '-echo')", fnName, opt).c_str(),
+                        0, 0, fnName, "", "numkit:system:unrecognizedOption");
+        echoOut = true;
+    }
+
+    auto *mr = ctx.engine->allocator();
 #ifdef __EMSCRIPTEN__
-    keel::unused(cmd);
+    const keel::String msg(
+        "system: not available in a WASM build — a native "
+        "process cannot be spawned from the browser.",
+        mr);
+    if ((nargout < 2u || echoOut) && !msg.empty())
+        coreEngine(ctx).outputText(msg.as_ref());
     if (!outs.empty())
         outs[0] = Value::scalar(-1.0, mr);
-    if (outs.size() >= 2u)
-        outs[1] = Value::fromString("system: not available in a WASM build — a native "
-                                    "process cannot be spawned from the browser.", mr);
+    if (outs.size() >= 2u && nargout >= 2u)
+        outs[1] = Value::fromString(msg.as_ref(), mr);
     return;
 #else
-    if (!cmd.isText())
-        throw Error("system: argument must be a char command string",
-                    0, 0, "system", "", "numkit:system:nargin");
-    const auto r = numkit::sys::runProcess(cmd.toString(), mr);
+    const keel::String cmd = args[0].toString();
+    const keel::String cwd = resolveNativeSessionCwd(ctx, mr);
+    keel::SmallArray<keel::ProcessEnvVar, 8> envVars;
+    collectSessionEnv(ctx, envVars);
+    const auto r = numkit::sys::runProcess(
+        cmd.as_ref(),
+        cwd.as_ref(),
+        keel::ArrayRef<keel::ProcessEnvVar>(envVars.data(), envVars.size()),
+        mr);
+    if ((nargout < 2u || echoOut) && !r.output.empty())
+        coreEngine(ctx).outputText(r.output.as_ref());
     if (!outs.empty())
         outs[0] = Value::scalar(keel::as<keel::f64>(r.exitCode), mr);
-    if (outs.size() >= 2u)
-        outs[1] = Value::fromString(r.output, mr);
+    if (outs.size() >= 2u && nargout >= 2u)
+        outs[1] = Value::fromString(r.output.as_ref(), mr);
 #endif
 }
 
-void runNative(const Value &script, keel::MutArrayRef<Value> outs, keel::Allocator *mr)
+void builtin_system(keel::ArrayRef<Value> args, keel::usize nargout, keel::MutArrayRef<Value> outs, CallContext &ctx)
 {
+    runSystemBuiltin("system", args, nargout, outs, ctx);
+}
+
+void builtin_dos(keel::ArrayRef<Value> args, keel::usize nargout, keel::MutArrayRef<Value> outs, CallContext &ctx)
+{
+    runSystemBuiltin("dos", args, nargout, outs, ctx);
+}
+
+void builtin_unix(keel::ArrayRef<Value> args, keel::usize nargout, keel::MutArrayRef<Value> outs, CallContext &ctx)
+{
+    runSystemBuiltin("unix", args, nargout, outs, ctx);
+}
+
+void builtin_runNative(keel::ArrayRef<Value> args, keel::usize nargout, keel::MutArrayRef<Value> outs, CallContext &ctx)
+{
+    argcheck::checkNargin(args.size(), 1u, 1u, "runNative");
+    argcheck::checkNargout(nargout, 2u, "runNative");
+    auto *mr = ctx.engine->allocator();
 #ifdef __EMSCRIPTEN__
-    keel::unused(script);
+    keel::unused(args);
     if (!outs.empty())
         outs[0] = Value::scalar(-1.0, mr);
-    if (outs.size() >= 2u)
+    if (outs.size() >= 2u && nargout >= 2u)
         outs[1] = Value::fromString("runNative: not available in a WASM build — a native "
                                     "process cannot be spawned from the browser.", mr);
     return;
 #else
-    if (!script.isText())
+    if (!isScalarText(args[0]))
         throw Error("runNative: argument must be a char script path",
                     0, 0, "runNative", "", "numkit:runNative:nargin");
-    const auto interpOpt = keel::env_get("NUMKIT_INTERP");
-    if (!interpOpt.has_value() || interpOpt->empty())
+    const keel::String interp = coreEngine(ctx).getEnvVar("NUMKIT_INTERP");
+    if (interp.empty())
         throw Error("runNative: NUMKIT_INTERP is not set — set it to the path "
                     "of the native numkit interpreter (e.g. "
                     "setenv('NUMKIT_INTERP','numkit')).",
                     0, 0, "runNative", "", "numkit:runNative:nointerp");
-    const keel::String scriptPath = script.toString();
-    const keel::StringRef argv[] = {interpOpt->as_ref(), scriptPath.as_ref()};
+    const keel::String scriptPath = args[0].toString();
+    const keel::String cwd = resolveNativeSessionCwd(ctx, mr);
+    keel::SmallArray<keel::ProcessEnvVar, 8> envVars;
+    collectSessionEnv(ctx, envVars);
+    const keel::StringRef argv[] = {interp.as_ref(), scriptPath.as_ref()};
     keel::ProcessOptions opts;
+    opts.cwd = cwd.as_ref();
+    opts.env = keel::ArrayRef<keel::ProcessEnvVar>(envVars.data(), envVars.size());
     opts.capture_stdout = true;
     opts.capture_stderr = true;
     opts.merge_stderr = true;
@@ -188,23 +275,19 @@ void runNative(const Value &script, keel::MutArrayRef<Value> outs, keel::Allocat
     if (res.is_ok()) {
         if (!outs.empty())
             outs[0] = Value::scalar(keel::as<keel::f64>(res->exit_code), mr);
-        if (outs.size() >= 2u)
+        if (outs.size() >= 2u && nargout >= 2u)
             outs[1] = Value::fromString(res->stdout_text, mr);
     } else {
         if (!outs.empty())
             outs[0] = Value::scalar(-1.0, mr);
-        if (outs.size() >= 2u) {
+        if (outs.size() >= 2u && nargout >= 2u) {
             const keel::String errMsg = keel::format(
-                "runNative: failed to spawn '{}' ({})", *interpOpt, keel::error_message(res.error()));
+                "runNative: failed to spawn '{}' ({})", interp, keel::error_message(res.error()));
             outs[1] = Value::fromString(errMsg, mr);
         }
     }
 #endif
 }
-
-// ── Engine Builtin Adapters ────────────────────────────────────────────────
-
-namespace {
 
 void rt_setenv(keel::ArrayRef<Value> args, keel::usize nargout, keel::MutArrayRef<Value> outs, CallContext &ctx)
 {
@@ -367,305 +450,6 @@ void builtin_clc(keel::ArrayRef<Value>, keel::usize, keel::MutArrayRef<Value> ou
     outs[0] = Value();
 }
 
-void builtin_which(keel::ArrayRef<Value> args, keel::usize nargout, keel::MutArrayRef<Value> outs,
-                   CallContext &ctx)
-{
-    if (args.empty())
-        throw numkit::Error("which requires a name argument");
-    auto *mr = ctx.engine->allocator();
-    keel::String qname = args[0].isText() ? args[0].toString() : keel::String(mr);
-    keel::StringRef baseName = qname.as_ref();
-    if (baseName.size() > 2 && baseName.ends_with(".m"))
-        baseName = baseName.substr(0, baseName.size() - 2);
-    auto *env = ctx.env;
-
-    keel::String res(mr);
-    bool isFound = true;
-    if (env->getLocal(baseName)
-        || (env->isGlobal(baseName) && env->globalsEnv()
-            && env->globalsEnv()->get(baseName)))
-        res.assign("variable");
-    else if (engineImpl(coreEngine(ctx)).funcs->hasUserFunction(baseName))
-        res = keel::format("{} is a user-defined function.", baseName);
-    else if (engineImpl(coreEngine(ctx)).funcs->hasExternalFunction(baseName))
-        res = keel::format("built-in ({})", baseName);
-    else {
-        auto *ext = ctx.engine->findExternal(baseName, env);
-        if (ext) {
-            auto qualified = engineImpl(coreEngine(ctx)).mfiles->bareNameSource(baseName);
-            if (qualified.empty())
-                res = keel::format("built-in ({})", baseName);
-            else
-                res.assign(qualified);
-        } else {
-            bool found = false;
-            const bool hasNonMExt = (qname.find('.') != keel::kInvalidIndex && qname.as_ref() == baseName);
-            const keel::String candName = hasNonMExt ? qname.clone(mr) : keel::format("{}.m", baseName);
-            try {
-                auto rp = ctx.engine->resolvePath(candName);
-                if (rp.fs && rp.fs->exists(rp.path)) {
-                    res.assign(rp.path);
-                    found = true;
-                }
-            } catch (...) {}
-            if (!found) {
-                for (const auto &dir : coreEngine(ctx).path()) {
-                    keel::String p = dir.clone(mr);
-                    if (!p.empty() && p.back() != '/' && p.back() != '\\') p.push_back('/');
-                    p.append(candName);
-                    try {
-                        auto rp = ctx.engine->resolvePath(p);
-                        if (rp.fs && rp.fs->exists(rp.path)) {
-                            res.assign(rp.path);
-                            found = true;
-                            break;
-                        }
-                    } catch (...) {}
-                }
-            }
-            if (!found) {
-                isFound = false;
-                res = keel::format("'{}' not found.", qname);
-            }
-        }
-    }
-
-    if (nargout == 0) {
-        res.push_back('\n');
-        coreEngine(ctx).outputText(res);
-        outs[0] = Value();
-    } else {
-        outs[0] = Value::fromString(isFound ? res.as_ref() : keel::StringRef(""), mr);
-    }
-}
-
-bool isPathOptionFlag(keel::StringRef s) noexcept
-{
-    return s.equals_ignore_ascii_case("-begin")
-        || s.equals_ignore_ascii_case("-end")
-        || s.equals_ignore_ascii_case("-frozen");
-}
-
-keel::String formatSearchPathString(const Engine &eng, keel::Allocator *mr)
-{
-    const auto &paths = eng.path();
-    keel::String out(mr);
-    for (keel::usize i = 0u; i < paths.size(); ++i) {
-        if (i > 0u) out.push_back(';');
-        out.append(paths[i]);
-    }
-    return out;
-}
-
-void extractPathTextArgs(const Value &v, keel::Array<keel::String> &out,
-                         keel::StringRef fnName, keel::StringRef errId)
-{
-    if (v.isChar()) {
-        out.push_back(v.isEmpty() ? keel::String{} : v.toString());
-        return;
-    }
-    if (v.type() == ValueType::STRING) {
-        for (keel::usize i = 0u; i < v.numel(); ++i)
-            out.push_back(keel::String::from(strings::elemRef(v, i)));
-        return;
-    }
-    if (v.isCell()) {
-        for (keel::usize i = 0u; i < v.numel(); ++i) {
-            const Value &elem = cells::at(v, i);
-            if (!elem.isText()) {
-                throw Error(
-                    "Input arguments must be character vectors, string arrays, or cell arrays of character vectors.",
-                    0, 0, fnName, "", errId);
-            }
-            out.push_back(elem.toString());
-        }
-        return;
-    }
-    throw Error(
-        "Input arguments must be character vectors, string arrays, or cell arrays of character vectors.",
-        0, 0, fnName, "", errId);
-}
-
-void splitPathSegments(keel::StringRef raw, keel::Array<keel::StringRef> &out)
-{
-    if (raw.empty()) {
-        out.push_back(raw);
-        return;
-    }
-    keel::usize start = 0u;
-    while (start <= raw.size()) {
-        const keel::usize pos = raw.find(';', start);
-        const keel::StringRef part = (pos == keel::kInvalidIndex)
-            ? raw.substr(start)
-            : raw.substr(start, pos - start);
-        if (!part.empty())
-            out.push_back(part);
-        if (pos == keel::kInvalidIndex)
-            break;
-        start = pos + 1u;
-    }
-}
-
-void builtin_addpath(keel::ArrayRef<Value> args, keel::usize nargout, keel::MutArrayRef<Value> outs,
-                     CallContext &ctx)
-{
-    argcheck::checkNargin(args.size(), 1u, keel::Limits<keel::usize>::kMax, "addpath");
-    argcheck::checkNargout(nargout, 1u, "addpath");
-    Engine &eng = coreEngine(ctx);
-    auto *mr = ctx.engine->allocator();
-    const keel::String oldPath = (nargout > 0u) ? formatSearchPathString(eng, mr) : keel::String(mr);
-
-    SearchPathPos pos = SearchPathPos::Begin;
-    keel::usize endArgCount = args.size();
-    if (args.size() >= 2u && (args.back().isNumeric() || args.back().isLogical())) {
-        if (args.back().numel() != 1u) {
-            throw Error(
-                "Option argument must be '-begin', '-end', '-frozen', 0, or 1.",
-                0, 0, "addpath", "", "MATLAB:addpath:InvalidInput");
-        }
-        const keel::f64 flag = args.back().toScalar();
-        if (flag == 1.0) {
-            pos = SearchPathPos::End;
-        } else if (flag == 0.0) {
-            pos = SearchPathPos::Begin;
-        } else {
-            throw Error(
-                "Option argument must be '-begin', '-end', '-frozen', 0, or 1.",
-                0, 0, "addpath", "", "MATLAB:addpath:InvalidInput");
-        }
-        endArgCount = args.size() - 1u;
-    }
-
-    keel::Array<keel::String> dirItems;
-    for (keel::usize ai = 0u; ai < endArgCount; ++ai) {
-        const Value &a = args[ai];
-        if (a.isText() && a.numel() > 0u && a.isChar()) {
-            const keel::String s = a.toString();
-            if (isPathOptionFlag(s.as_ref())) {
-                if (s.equals_ignore_ascii_case("-end")) pos = SearchPathPos::End;
-                else if (s.equals_ignore_ascii_case("-begin")) pos = SearchPathPos::Begin;
-                continue;
-            }
-        } else if (a.type() == ValueType::STRING && a.numel() == 1u) {
-            const keel::StringRef sr = strings::elemRef(a, 0u);
-            if (isPathOptionFlag(sr)) {
-                if (sr.equals_ignore_ascii_case("-end")) pos = SearchPathPos::End;
-                else if (sr.equals_ignore_ascii_case("-begin")) pos = SearchPathPos::Begin;
-                continue;
-            }
-        }
-        extractPathTextArgs(a, dirItems, "addpath", "MATLAB:addpath:InvalidInput");
-    }
-
-    MFileResolver &mfiles = *engineImpl(eng).mfiles;
-    keel::usize frontIdx = 0u;
-    keel::Array<keel::StringRef> parts;
-    for (keel::usize i = 0u; i < dirItems.size(); ++i) {
-        parts.clear();
-        splitPathSegments(dirItems[i].as_ref(), parts);
-        for (const keel::StringRef part : parts) {
-            if (isPathOptionFlag(part))
-                continue;
-            if (!mfiles.addValidatedDirectory(part, pos, &frontIdx)) {
-                emitWarning(
-                    eng,
-                    "MATLAB:mpath:nameNonexistentOrNotADirectory",
-                    keel::format("Name is nonexistent or not a directory: {}", part));
-            }
-        }
-    }
-
-    outs[0] = (nargout > 0u) ? Value::fromString(oldPath.as_ref(), mr) : Value();
-}
-
-void builtin_rmpath(keel::ArrayRef<Value> args, keel::usize nargout, keel::MutArrayRef<Value> outs,
-                    CallContext &ctx)
-{
-    argcheck::checkNargin(args.size(), 1u, keel::Limits<keel::usize>::kMax, "rmpath");
-    argcheck::checkNargout(nargout, 1u, "rmpath");
-    Engine &eng = coreEngine(ctx);
-    auto *mr = ctx.engine->allocator();
-    const keel::String oldPath = (nargout > 0u) ? formatSearchPathString(eng, mr) : keel::String(mr);
-
-    keel::Array<keel::String> dirItems;
-    for (const auto &a : args)
-        extractPathTextArgs(a, dirItems, "rmpath", "MATLAB:rmpath:InvalidInput");
-
-    MFileResolver &mfiles = *engineImpl(eng).mfiles;
-    keel::Array<keel::StringRef> parts;
-    for (keel::usize i = 0u; i < dirItems.size(); ++i) {
-        parts.clear();
-        splitPathSegments(dirItems[i].as_ref(), parts);
-        for (const keel::StringRef part : parts) {
-            if (!mfiles.rmValidatedDirectory(part)) {
-                emitWarning(
-                    eng,
-                    "MATLAB:rmpath:DirNotFound",
-                    keel::format("\"{}\" not found in path.", part));
-            }
-        }
-    }
-
-    outs[0] = (nargout > 0u) ? Value::fromString(oldPath.as_ref(), mr) : Value();
-}
-
-void builtin_path(keel::ArrayRef<Value> args, keel::usize nargout, keel::MutArrayRef<Value> outs,
-                  CallContext &ctx)
-{
-    argcheck::checkNargout(nargout, 1u, "path");
-    Engine &eng = coreEngine(ctx);
-    auto *mr = ctx.engine->allocator();
-    if (args.empty()) {
-        const auto &paths = eng.path();
-        if (nargout == 0u) {
-            keel::String out(mr);
-            for (const auto &p : paths) {
-                out.append(p);
-                out.push_back('\n');
-            }
-            eng.outputText(out);
-            outs[0] = Value();
-        } else {
-            outs[0] = Value::fromString(formatSearchPathString(eng, mr).as_ref(), mr);
-        }
-        return;
-    }
-
-    const keel::String oldPath = (nargout > 0u) ? formatSearchPathString(eng, mr) : keel::String(mr);
-    keel::Array<keel::String> dirItems;
-    for (const auto &a : args)
-        extractPathTextArgs(a, dirItems, "path", "MATLAB:path:InvalidInput");
-
-    auto current = eng.path().clone(mr);
-    for (const auto &p : current) eng.rmPath(p);
-
-    MFileResolver &mfiles = *engineImpl(eng).mfiles;
-    keel::Array<keel::StringRef> parts;
-    for (keel::usize i = 0u; i < dirItems.size(); ++i) {
-        if (dirItems[i].empty())
-            continue;
-        parts.clear();
-        splitPathSegments(dirItems[i].as_ref(), parts);
-        for (const keel::StringRef part : parts) {
-            if (!mfiles.addValidatedDirectory(part, SearchPathPos::End)) {
-                emitWarning(
-                    eng,
-                    "MATLAB:mpath:nameNonexistentOrNotADirectory",
-                    keel::format("Name is nonexistent or not a directory: {}", part));
-            }
-        }
-    }
-
-    outs[0] = (nargout > 0u) ? Value::fromString(oldPath.as_ref(), mr) : Value();
-}
-
-void builtin_rehash(keel::ArrayRef<Value>, keel::usize, keel::MutArrayRef<Value> outs,
-                    CallContext &ctx)
-{
-    coreEngine(ctx).rehashMFiles();
-    outs[0] = Value();
-}
-
 void builtin_version(keel::ArrayRef<Value>, keel::usize, keel::MutArrayRef<Value> outs,
                      CallContext &ctx)
 {
@@ -799,8 +583,10 @@ void registerEnvAndProcessRuntime(Engine &engine)
     engine.registerFunction("loadmodule",           &rt_loadmodule);
     engine.registerFunction("loadedmodules",        &rt_loadedmodules);
 
-    engine.registerFunction("system",               &sys::bindMulti<"system", 1u, 2u, 2u, &systemCmd>);
-    engine.registerFunction("runNative",            &sys::bindMulti<"runNative", 1u, 1u, 2u, &runNative>);
+    engine.registerFunction("system",               &builtin_system);
+    engine.registerFunction("dos",                  &builtin_dos);
+    engine.registerFunction("unix",                 &builtin_unix);
+    engine.registerFunction("runNative",            &builtin_runNative);
 
     engine.registerFunction("iskeyword",            &builtin_iskeyword);
     engine.registerFunction("isvarname",            &builtin_isvarname);
@@ -810,11 +596,6 @@ void registerEnvAndProcessRuntime(Engine &engine)
 
     engine.registerFunction("clc",                  &builtin_clc);
     engine.registerFunction("home",                 &builtin_clc);
-    engine.registerFunction("which",                &builtin_which);
-    engine.registerFunction("addpath",              &builtin_addpath);
-    engine.registerFunction("rmpath",               &builtin_rmpath);
-    engine.registerFunction("path",                 &builtin_path);
-    engine.registerFunction("rehash",               &builtin_rehash);
     engine.registerFunction("version",              &builtin_version);
     engine.registerFunction("delete",               &builtin_delete);
     engine.registerFunction("formatteddisplaytext", &builtin_formatteddisplaytext);

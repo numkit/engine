@@ -99,6 +99,8 @@ struct VmFiber
     ChunkCallCache chunkCache;
     bool isReentrantEval = false;
     bool onCppStack = false;
+    bool explicitScriptReturn = false;
+    bool pendingInlineEvalReturn = false;
 
     void reset()
     {
@@ -112,6 +114,8 @@ struct VmFiber
         chunkCache.clear();
         isReentrantEval = false;
         onCppStack = false;
+        explicitScriptReturn = false;
+        pendingInlineEvalReturn = false;
     }
 
     Value *topRegs() noexcept

@@ -24,6 +24,7 @@ void registerHigherOrderBuiltins(Engine &engine);    // higher_order.cpp
 void registerReflectionRuntime(Engine &engine);      // reflection.cpp
 void registerDiagnosticsRuntime(Engine &engine);     // diagnostics.cpp
 void registerEnvAndProcessRuntime(Engine &engine);   // env_process.cpp
+void registerSearchPathBuiltins(Engine &engine);     // path_builtins.cpp
 void registerSessionTimerBuiltins(Engine &engine);   // session_timer.cpp
 void registerDebugBuiltins(Engine &engine);          // debug_builtins.cpp
 void registerHelpBuiltins(Engine &engine);           // help_builtins.cpp
@@ -35,9 +36,5 @@ void emitWarning(Engine &engine, keel::StringRef id, keel::StringRef msg);
 
 // ── Process ops internal helpers ───────────────────────────────────────────
 bool isvarname(keel::StringRef s);
-void systemCmd(const Value &cmd, const Value &echoOpt, keel::MutArrayRef<Value> outs,
-               keel::Allocator *mr = nullptr);
-void runNative(const Value &script, keel::MutArrayRef<Value> outs,
-               keel::Allocator *mr = nullptr);
 
 } // namespace numkit::lang

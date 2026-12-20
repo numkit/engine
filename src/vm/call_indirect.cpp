@@ -196,6 +196,8 @@ bool dispatchFuncHandle(VmImpl &vm, const Value &fh, const Value *userArgs,
         CallContext ctx = vm.host.makeCallContext(vm_env::currentCallEnv(vm));
         (*res.extFunc)(keel::ArrayRef<Value>(argsPtr, totalArgs), nout,
                        keel::MutArrayRef<Value>(outPtr, bufN), ctx);
+        if (vm.consumePendingInlineEvalReturn())
+            return true;
         if (isMulti) {
             for (keel::u16 i = 0; i < nout; ++i)
                 if (outPtr[i].isUnset())

@@ -200,14 +200,23 @@ bool scanBatchPurity(const ASTNode *node,
 Value executeBatchedTopLevelBlock(Engine &eng,
                                   ASTNode &block,
                                   const keel::Arc<const keel::String> &src,
-                                  bool allowBatching)
+                                  bool allowBatching,
+                                  bool *outReturnedEarly)
 {
+    if (outReturnedEarly)
+        *outReturnedEarly = false;
     Value result = Value();
     if (!allowBatching) {
         for (auto &c : block.children) {
             if (!c || c->type == NodeType::FUNCTION_DEF)
                 continue;
-            result = engineImpl(eng).eval->evalStatement(c.get(), src);
+            bool returnedEarly = false;
+            result = engineImpl(eng).eval->evalStatement(c.get(), src, &returnedEarly);
+            if (returnedEarly) {
+                if (outReturnedEarly)
+                    *outReturnedEarly = true;
+                break;
+            }
         }
         return result;
     }
@@ -228,15 +237,16 @@ Value executeBatchedTopLevelBlock(Engine &eng,
         });
     };
 
-    auto flushBatch = [&]() {
+    auto flushBatch = [&]() -> bool {
         if (batchIndices.empty())
-            return;
+            return false;
+        bool returnedEarly = false;
         if (batchIndices.size() == 1) {
             ASTNode *single = block.children[batchIndices[0]].get();
             batchIndices.clear();
-            result = engineImpl(eng).eval->evalStatement(single, src);
+            result = engineImpl(eng).eval->evalStatement(single, src, &returnedEarly);
             seedWorkspaceVars();
-            return;
+            return returnedEarly;
         }
 
         ASTNode batchBlock(NodeType::BLOCK);
@@ -257,9 +267,10 @@ Value executeBatchedTopLevelBlock(Engine &eng,
             }
         } _restore{block, batchBlock, batchIndices};
 
-        result = engineImpl(eng).eval->evalStatement(&batchBlock, src);
+        result = engineImpl(eng).eval->evalStatement(&batchBlock, src, &returnedEarly);
         batchIndices.clear();
         seedWorkspaceVars();
+        return returnedEarly;
     };
 
     seedWorkspaceVars();
@@ -274,9 +285,19 @@ Value executeBatchedTopLevelBlock(Engine &eng,
         const bool pure = scanBatchPurity(stmt, eng, batchVars,
                                           stmtWrites, stmtCallableReads, stmtNodes);
         if (!pure) {
-            flushBatch();
-            result = engineImpl(eng).eval->evalStatement(stmt, src);
+            if (flushBatch()) {
+                if (outReturnedEarly)
+                    *outReturnedEarly = true;
+                return result;
+            }
+            bool returnedEarly = false;
+            result = engineImpl(eng).eval->evalStatement(stmt, src, &returnedEarly);
             seedWorkspaceVars();
+            if (returnedEarly) {
+                if (outReturnedEarly)
+                    *outReturnedEarly = true;
+                return result;
+            }
             continue;
         }
 
@@ -290,7 +311,11 @@ Value executeBatchedTopLevelBlock(Engine &eng,
         if (shadowsPriorCall
             || batchIndices.size() >= kMaxBatchStmts
             || (batchVars.size() + stmtWrites.size()) > kMaxBatchVars) {
-            flushBatch();
+            if (flushBatch()) {
+                if (outReturnedEarly)
+                    *outReturnedEarly = true;
+                return result;
+            }
         }
 
         batchIndices.push_back(idx);
@@ -299,7 +324,9 @@ Value executeBatchedTopLevelBlock(Engine &eng,
         for (keel::StringRef w : stmtWrites)
             batchVars.insert(w);
     }
-    flushBatch();
+    const bool tailRet = flushBatch();
+    if (tailRet && outReturnedEarly)
+        *outReturnedEarly = true;
     return result;
 }
 

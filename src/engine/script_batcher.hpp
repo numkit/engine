@@ -22,6 +22,7 @@ class Engine;
 Value executeBatchedTopLevelBlock(Engine &eng,
                                   ASTNode &block,
                                   const keel::Arc<const keel::String> &src,
-                                  bool allowBatching);
+                                  bool allowBatching,
+                                  bool *outReturnedEarly = nullptr);
 
 } // namespace numkit

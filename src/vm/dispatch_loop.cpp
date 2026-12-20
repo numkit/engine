@@ -550,6 +550,8 @@ enter_frame:
                 goto enter_frame;
             case OpCode::RET_EMPTY:
             case OpCode::HALT:
+                if (frame.isScriptFrame)
+                    fib.explicitScriptReturn = true;
                 fib.returnBuf.clear();
                 popCallFrame(Value());
                 goto enter_frame;

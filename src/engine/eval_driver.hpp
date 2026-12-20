@@ -54,14 +54,21 @@ public:
     Engine::EvalResult evalSafe(keel::StringRef code);
     Engine::EvalResult evalFileSourceSafe(keel::StringRef code, bool suppressEntryDisplay = false);
 
-    Value evalBaseImpl(keel::StringRef code, bool suppressTopLevelDisplay, keel::String *outFileEntry);
+    Value evalBaseImpl(keel::StringRef code, bool suppressTopLevelDisplay, keel::String *outFileEntry,
+                       bool *outReturnedEarly = nullptr);
     Value evalScopeImpl(keel::StringRef code, Environment *scope, bool suppressTopLevelDisplay,
-                        keel::String *outFileEntry);
+                        keel::String *outFileEntry, bool *outReturnedEarly = nullptr);
+    Value evalInline(keel::StringRef code, Environment *scope, bool suppressTopLevelDisplay,
+                     bool &outReturnedEarly);
+    void requestCallerReturnFromEval();
     Engine::EvalResult evalSafeImpl(keel::StringRef code, bool asFile, bool suppressEntryDisplay);
 
-    Value evalStatement(ASTNode *stmt, keel::Arc<const keel::String> src);
-    Value runAstInScope(ASTNode *ast, const keel::Arc<const keel::String> &src, Environment *scope);
-    Value runOneChunk(const ASTNode *ast, keel::Arc<const keel::String> src);
+    Value evalStatement(ASTNode *stmt, keel::Arc<const keel::String> src,
+                        bool *outReturnedEarly = nullptr);
+    Value runAstInScope(ASTNode *ast, const keel::Arc<const keel::String> &src, Environment *scope,
+                        bool *outReturnedEarly = nullptr);
+    Value runOneChunk(const ASTNode *ast, keel::Arc<const keel::String> src,
+                      bool *outReturnedEarly = nullptr);
     void rewriteVarHeadedCommands(ASTNode *root);
     keel::UniquePtr<ASTNode> parseCode(keel::StringRef code);
 

@@ -41,8 +41,11 @@ namespace numkit {
 // Compile one AST subtree into a chunk and run it on the VM, syncing
 // modified registers to workspaceEnv before returning. Used by eval() when
 // executing a single statement (or a whole single-expression chunk).
-Value EvalDriver::runOneChunk(const ASTNode *ast, keel::Arc<const keel::String> src)
+Value EvalDriver::runOneChunk(const ASTNode *ast, keel::Arc<const keel::String> src,
+                              bool *outReturnedEarly)
 {
+    if (outReturnedEarly)
+        *outReturnedEarly = false;
     auto &sess = *eng_.session;
     sess.resetClearAllFlag();
     eng_.vm->clearLastVarMap();
@@ -67,8 +70,11 @@ Value EvalDriver::runOneChunk(const ASTNode *ast, keel::Arc<const keel::String> 
 
     try {
         Value result = eng_.vm->execute(chunk);
+        const bool returnedEarly = eng_.vm->lastChunkReturnedEarly();
         syncVMToWorkspace();
         updateTopLevelGlobals();
+        if (outReturnedEarly)
+            *outReturnedEarly = returnedEarly;
         return result;
     } catch (const DebugStopException &) {
         syncVMToWorkspace();
@@ -198,8 +204,10 @@ Value EvalDriver::eval(keel::StringRef code, bool suppressTopLevelDisplay)
 }
 
 Value EvalDriver::evalBaseImpl(keel::StringRef code, bool suppressTopLevelDisplay,
-                               keel::String *outFileEntry)
+                               keel::String *outFileEntry, bool *outReturnedEarly)
 {
+    if (outReturnedEarly)
+        *outReturnedEarly = false;
     struct EvalTimeoutGuard {
         EngineImpl &eng;
         bool topLevel;
@@ -282,20 +290,24 @@ Value EvalDriver::evalBaseImpl(keel::StringRef code, bool suppressTopLevelDispla
                     eng_.compiler->registerFunction(c.get(), src);
             }
         }
-        return executeBatchedTopLevelBlock(eng_.facade, *ast, src, callerDepth() == 0);
+        return executeBatchedTopLevelBlock(eng_.facade, *ast, src, callerDepth() == 0, outReturnedEarly);
     }
 
     rewriteVarHeadedCommands(ast.get());
-    return runOneChunk(ast.get(), src);
+    return runOneChunk(ast.get(), src, outReturnedEarly);
 }
 
 Value EvalDriver::evalStatement(ASTNode *stmt,
-                                keel::Arc<const keel::String> src)
+                                keel::Arc<const keel::String> src,
+                                bool *outReturnedEarly)
 {
-    if (!stmt)
+    if (!stmt) {
+        if (outReturnedEarly)
+            *outReturnedEarly = false;
         return Value();
+    }
     rewriteVarHeadedCommands(stmt);
-    return runOneChunk(stmt, keel::move(src));
+    return runOneChunk(stmt, keel::move(src), outReturnedEarly);
 }
 
 // ============================================================
@@ -472,8 +484,11 @@ void EvalDriver::syncVMToScope(Environment *scope)
     }
 }
 
-Value EvalDriver::runAstInScope(ASTNode *ast, const keel::Arc<const keel::String> &src, Environment *scope)
+Value EvalDriver::runAstInScope(ASTNode *ast, const keel::Arc<const keel::String> &src,
+                                Environment *scope, bool *outReturnedEarly)
 {
+    if (outReturnedEarly)
+        *outReturnedEarly = false;
     auto &sess = *eng_.session;
     auto callerSnapshot = eng_.vm->snapshotFrameVars(scope);
     scope->forEachLocal([&](const keel::String &n, const Value &v) {
@@ -522,7 +537,10 @@ Value EvalDriver::runAstInScope(ASTNode *ast, const keel::Arc<const keel::String
     Value result;
     try {
         result = eng_.vm->executeInScope(chunk, scope, callerDynPtr);
+        const bool returnedEarly = eng_.vm->lastChunkReturnedEarly();
         syncVMToScope(scope);
+        if (outReturnedEarly)
+            *outReturnedEarly = returnedEarly;
     } catch (...) {
         syncVMToScope(scope);
         throw;
@@ -538,11 +556,12 @@ Value EvalDriver::eval(keel::StringRef code, Environment *scope,
 
 Value EvalDriver::evalScopeImpl(keel::StringRef code, Environment *scope,
                                 bool suppressTopLevelDisplay,
-                                keel::String *outFileEntry)
+                                keel::String *outFileEntry,
+                                bool *outReturnedEarly)
 {
     eng_.session->checkCancelled();
     if (!scope || scope == &eng_.session->workspaceEnv())
-        return evalBaseImpl(code, suppressTopLevelDisplay, outFileEntry);
+        return evalBaseImpl(code, suppressTopLevelDisplay, outFileEntry, outReturnedEarly);
 
     auto ast = parseCode(code);
     if (outFileEntry)
@@ -551,7 +570,20 @@ Value EvalDriver::evalScopeImpl(keel::StringRef code, Environment *scope,
     if (suppressTopLevelDisplay)
         markTopLevelSuppressed(ast.get());
 
-    return runAstInScope(ast.get(), src, scope);
+    return runAstInScope(ast.get(), src, scope, outReturnedEarly);
+}
+
+Value EvalDriver::evalInline(keel::StringRef code, Environment *scope,
+                             bool suppressTopLevelDisplay, bool &outReturnedEarly)
+{
+    outReturnedEarly = false;
+    return evalScopeImpl(code, scope, suppressTopLevelDisplay, nullptr, &outReturnedEarly);
+}
+
+void EvalDriver::requestCallerReturnFromEval()
+{
+    if (eng_.vm)
+        eng_.vm->requestCallerFrameReturn();
 }
 
 Value EvalDriver::evalFileSource(keel::StringRef code, Environment *scope,

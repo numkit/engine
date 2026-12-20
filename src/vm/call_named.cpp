@@ -96,6 +96,8 @@ bool execCallNamedSingleSpan(VmImpl &vm, keel::u16 dstReg, keel::i32 funcIdx,
             keel::MutArrayRef<Value> os(ob, 1);
             CallContext ctx = vm.host.makeCallContext(vm_env::currentCallEnv(vm));
             (*ce.extFunc)(as, nargoutVal, os, ctx);
+            if (vm.consumePendingInlineEvalReturn())
+                return true;
             R = vm.activeFiber().frames.back().R;
             R[dstReg] = keel::move(ob[0]);
             return false;
@@ -213,6 +215,8 @@ bool execCallNamedSingleSpan(VmImpl &vm, keel::u16 dstReg, keel::i32 funcIdx,
         keel::MutArrayRef<Value> os(ob, 1);
         CallContext ctx = vm.host.makeCallContext(vm_env::currentCallEnv(vm));
         (*fnPtr)(as, nargoutVal, os, ctx);
+        if (vm.consumePendingInlineEvalReturn())
+            return true;
         R = vm.activeFiber().frames.back().R;
         R[dstReg] = keel::move(ob[0]);
         return false;

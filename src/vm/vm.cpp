@@ -50,6 +50,16 @@ Value VM::takeResult()
     return keel::move(impl_->lastCompletedResult);
 }
 
+bool VM::lastChunkReturnedEarly() const noexcept
+{
+    return impl_->lastScriptReturnedEarly;
+}
+
+void VM::requestCallerFrameReturn() noexcept
+{
+    impl_->requestCallerFrameReturn();
+}
+
 keel::Array<Value> VM::callReentrant(const BytecodeChunk &chunk,
                                      keel::ArrayRef<Value> args,
                                      keel::usize nargout,

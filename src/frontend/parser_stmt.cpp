@@ -193,7 +193,7 @@ bool ParserRunner::isCommandStyleCall() const
         return nextAtArgEnd || operandGlued;
 
     // Dot token (`.`): `s .a` and `s .(dyn)` with glued ident/lparen are struct
-    // field access (matching MATLAB R2025b); standalone `.` (`cd .`, `dir .`,
+    // field access (matching the reference engine); standalone `.` (`cd .`, `dir .`,
     // `addpath .`) or path/wildcard continuations (`..`, `../data`, `../*.m`)
     // are command arguments.
     case TokenType::DOT:

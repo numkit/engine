@@ -32,6 +32,7 @@ struct VmImpl
     keel::Array<keel::UniquePtr<Environment>> envPool;
     keel::Array<keel::Pair<keel::String, Value>> lastVarMap;
     Value lastCompletedResult;
+    bool lastScriptReturnedEarly = false;
 
     VmFiber &activeFiber() noexcept { return *fibers.current(); }
     const VmFiber &activeFiber() const noexcept { return *fibers.current(); }
@@ -72,6 +73,8 @@ struct VmImpl
                        bool allowTieredJit = true, bool packCsl = false,
                        const keel::Arc<BytecodeChunk> *knownOwner = nullptr);
     void popCallFrame(Value retVal);
+    void requestCallerFrameReturn() noexcept;
+    bool consumePendingInlineEvalReturn();
     bool startContinuation(keel::Arc<VmContinuation> cont);
     bool pushCallbackFrame(const Value &handle, keel::ArrayRef<Value> args,
                            keel::usize nargout, keel::Arc<VmContinuation> cont);

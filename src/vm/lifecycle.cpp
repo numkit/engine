@@ -103,6 +103,7 @@ Value VmImpl::executeImpl(const BytecodeChunk &chunk, const Value *args, keel::u
 
     Value result = keel::move(fib.lastResult);
     lastCompletedResult = result;
+    lastScriptReturnedEarly = fib.explicitScriptReturn;
     guard.finish(/*exportVars=*/true);
     return result;
 }
@@ -250,6 +251,7 @@ ExecStatus VmImpl::startExecution(const BytecodeChunk &chunk, const Value *args,
     }
     if (status == ExecStatus::Completed) {
         lastCompletedResult = keel::move(fib.lastResult);
+        lastScriptReturnedEarly = fib.explicitScriptReturn;
         fibers.popFiber(host);
         if (outer && fibers.current() == outer)
             vm_env::importFiberGlobals(host, *outer);
@@ -334,8 +336,10 @@ ExecStatus VmImpl::resumeExecution()
         throw;
     }
     if (status == ExecStatus::Completed) {
-        if (VmFiber *fib = fibers.current())
+        if (VmFiber *fib = fibers.current()) {
             lastCompletedResult = keel::move(fib->lastResult);
+            lastScriptReturnedEarly = fib->explicitScriptReturn;
+        }
         fibers.popFiber(host);
         if (VmFiber *below = fibers.current())
             vm_env::importFiberGlobals(host, *below);

@@ -342,11 +342,19 @@ void rt_eval(keel::ArrayRef<Value> args, keel::usize nargout,
         throw numkit::Error("eval requires a string");
     const bool suppress = (nargout >= 1);
     Environment *scope = resolveEvalScope(ctx);
+    const bool isInlineCallerScope = (scope == ctx.env);
     auto runCode = [&](keel::StringRef code) {
         if (nargout >= 2u) {
             engineImpl(coreEngine(ctx)).eval->evalMulti(code, scope, nargout, outs, suppress);
         } else {
-            outs[0] = coreEngine(ctx).eval(code, scope, suppress);
+            bool returnedEarly = false;
+            outs[0] = engineImpl(coreEngine(ctx)).eval->evalInline(code, scope, suppress, returnedEarly);
+            if (returnedEarly) {
+                if (nargout >= 1u)
+                    throw numkit::Error("Too many output arguments.");
+                if (isInlineCallerScope)
+                    engineImpl(coreEngine(ctx)).eval->requestCallerReturnFromEval();
+            }
         }
     };
     if (args.size() >= 2u) {
@@ -391,9 +399,17 @@ void rt_evalc(keel::ArrayRef<Value> args, keel::usize nargout,
     };
     const bool suppress = (nargout >= 2);
     Environment *scope = resolveEvalScope(ctx);
+    const bool isInlineCallerScope = (scope == ctx.env);
     auto runExpr = [&](keel::StringRef code) {
         if (nargout <= 2u) {
-            Value res = coreEngine(ctx).eval(code, scope, suppress);
+            bool returnedEarly = false;
+            Value res = engineImpl(coreEngine(ctx)).eval->evalInline(code, scope, suppress, returnedEarly);
+            if (returnedEarly) {
+                if (nargout >= 2u)
+                    throw numkit::Error("Too many output arguments.");
+                if (isInlineCallerScope)
+                    engineImpl(coreEngine(ctx)).eval->requestCallerReturnFromEval();
+            }
             if (nargout == 2u && outs.size() >= 2u)
                 outs[1] = keel::move(res);
         } else {

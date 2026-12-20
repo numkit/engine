@@ -42,6 +42,8 @@ public:
     void abortPausedExecution();
     bool isPaused() const;
     Value takeResult();
+    bool lastChunkReturnedEarly() const noexcept;
+    void requestCallerFrameReturn() noexcept;
 
     keel::Array<Value> callReentrant(const BytecodeChunk &chunk,
                                      keel::ArrayRef<Value> args,

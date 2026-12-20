@@ -390,6 +390,86 @@ void VmImpl::popCallFrame(Value retVal)
     }
 }
 
+void VmImpl::requestCallerFrameReturn() noexcept
+{
+    if (VmFiber *fib = fibers.current())
+        fib->pendingInlineEvalReturn = true;
+}
+
+bool VmImpl::consumePendingInlineEvalReturn()
+{
+    VmFiber *fibPtr = fibers.current();
+    if (!fibPtr || !fibPtr->pendingInlineEvalReturn)
+        return false;
+    VmFiber &fib = *fibPtr;
+    fib.pendingInlineEvalReturn = false;
+    if (fib.frames.empty())
+        return false;
+
+    CallFrame &frame = fib.frames.back();
+    if (frame.isScriptFrame || !frame.chunk) {
+        fib.explicitScriptReturn = true;
+        fib.returnBuf.clear();
+        popCallFrame(Value());
+        return true;
+    }
+
+    const BytecodeChunk &chunk = *frame.chunk;
+    const auto &rnames = chunk.returnNames;
+    if (rnames.empty()) {
+        fib.returnBuf.clear();
+        popCallFrame(Value());
+        return true;
+    }
+
+    auto readRetVar = [&](keel::StringRef rname) -> Value {
+        for (const auto &[vn, reg] : chunk.varMap) {
+            if (vn == rname && reg < frame.nregs) {
+                Value v = readChunkVar(chunk, frame.R, frame.nregs, vn, reg);
+                if (!v.isUnset() && !v.isDeleted())
+                    return v;
+                break;
+            }
+        }
+        if (frame.env) {
+            if (const Value *lv = frame.env->getLocal(rname);
+                lv && !lv->isUnset() && !lv->isDeleted()) {
+                return *lv;
+            }
+        }
+        return Value();
+    };
+
+    if (rnames.back() == "varargout") {
+        fib.returnBuf.clear();
+        const keel::usize numFixed = rnames.size() - 1u;
+        const Value va = readRetVar("varargout");
+        const keel::usize nVa = va.isCell() ? va.numel() : 0u;
+        fib.returnBuf.reserve(numFixed + nVa);
+        for (keel::usize i = 0u; i < numFixed; ++i)
+            fib.returnBuf.push_back(readRetVar(rnames[i].as_ref()));
+        if (va.isCell()) {
+            for (keel::usize i = 0u; i < nVa; ++i)
+                fib.returnBuf.push_back(cells::at(va, i));
+        }
+        popCallFrame(!fib.returnBuf.empty() ? Value(fib.returnBuf[0]) : Value());
+        return true;
+    }
+
+    if (rnames.size() == 1u) {
+        fib.returnBuf.clear();
+        popCallFrame(readRetVar(rnames[0].as_ref()));
+        return true;
+    }
+
+    fib.returnBuf.clear();
+    fib.returnBuf.reserve(rnames.size());
+    for (const auto &rn : rnames)
+        fib.returnBuf.push_back(readRetVar(rn.as_ref()));
+    popCallFrame(!fib.returnBuf.empty() ? Value(fib.returnBuf[0]) : Value());
+    return true;
+}
+
 bool VmImpl::startContinuation(keel::Arc<VmContinuation> cont)
 {
     return cont->step(facade, nullptr, cont);
