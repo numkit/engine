@@ -74,6 +74,15 @@ public:
     void rewriteVarHeadedCommands(ASTNode *root);
     keel::UniquePtr<ASTNode> parseCode(keel::StringRef code, keel::i32 initialLine = 1);
     void registerLocalFunctionsFromContext(keel::StringRef fullFileContext);
+    keel::Arc<BytecodeChunk> ensureUnfusedChunkForDebug(const BytecodeChunk &chunk) const;
+    keel::Arc<BytecodeChunk> compileNestedScriptMFile(
+        keel::StringRef name, Environment *callerScope,
+        const keel::HashMap<keel::String, Value> *callerVars,
+        keel::String &outLeafName, bool &outOpenedScriptScope) const;
+    keel::Arc<BytecodeChunk> compileRunScriptFile(
+        keel::StringRef userPath, Environment *callerScope,
+        const keel::HashMap<keel::String, Value> *callerVars,
+        bool &outNotScript, bool &outOpenedScriptScope) const;
 
     ExecStatus debugResume(DebugAction action);
     keel::Array<CallStackFrame> captureCallStack() const;

@@ -62,6 +62,7 @@ void indirectIndexTarget(VmHost &host, CallEnvRef callEnv, const Value &mv,
                          keel::u16 dstReg, keel::u16 argBase, keel::u16 na, Value *R);
 void indirectIndexSpan(VmHost &host, CallEnvRef callEnv, const Value &mv,
                        keel::u16 dstReg, const Value *AB, keel::usize na, Value *R);
+void displayNamedValue(VmHost &host, const Value &val, keel::StringRef name);
 void displayValue(VmHost &host, const Instruction &I, Value *R,
                   const BytecodeChunk &chunk);
 

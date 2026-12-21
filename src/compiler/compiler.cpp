@@ -231,6 +231,14 @@ void ChunkCompiler::collectAssignedNames(const ASTNode *node, keel::Array<keel::
     }
     if (node->type == NodeType::FOR_STMT && !node->strValue.empty())
         out.push_back(node->strValue.clone());
+    if (node->type == NodeType::TRY_STMT && !node->strValue.empty())
+        out.push_back(node->strValue.clone());
+    if (node->type == NodeType::GLOBAL_STMT || node->type == NodeType::PERSISTENT_STMT) {
+        for (const auto &name : node->paramNames) {
+            if (!name.empty())
+                out.push_back(name.clone());
+        }
+    }
     if (node->type == NodeType::ARG_DECL && !node->strValue.empty()) {
         const keel::usize dot = node->strValue.find('.');
         keel::StringRef root = (dot == keel::kInvalidIndex)

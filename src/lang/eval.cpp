@@ -349,13 +349,15 @@ void rt_eval(keel::ArrayRef<Value> args, keel::usize nargout,
             engineImpl(coreEngine(ctx)).eval->evalMulti(code, scope, nargout, outs, suppress);
         } else {
             bool returnedEarly = false;
-            outs[0] = engineImpl(coreEngine(ctx)).eval->evalInline(code, scope, suppress, returnedEarly);
+            Value res = engineImpl(coreEngine(ctx)).eval->evalInline(code, scope, suppress, returnedEarly);
             if (returnedEarly) {
                 if (nargout >= 1u)
                     throw numkit::Error("Too many output arguments.");
                 if (isInlineCallerScope)
                     engineImpl(coreEngine(ctx)).eval->requestCallerReturnFromEval();
             }
+            if (nargout >= 1u && !outs.empty())
+                outs[0] = keel::move(res);
         }
     };
     if (args.size() >= 2u) {
@@ -506,7 +508,9 @@ void rt_evalin(keel::ArrayRef<Value> args, keel::usize nargout,
     if (nargout >= 2u) {
         engineImpl(coreEngine(ctx)).eval->evalMulti(code.as_ref(), target, nargout, outs, suppress);
     } else {
-        outs[0] = coreEngine(ctx).eval(code.as_ref(), target, suppress);
+        Value res = coreEngine(ctx).eval(code.as_ref(), target, suppress);
+        if (nargout >= 1u && !outs.empty())
+            outs[0] = keel::move(res);
     }
 }
 

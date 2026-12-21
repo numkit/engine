@@ -45,22 +45,13 @@ struct RegDestContinuation : VmContinuation
 
 } // namespace
 
-bool execCallNamedSingleSpan(VmImpl &vm, keel::u16 dstReg, keel::i32 funcIdx,
-                             keel::u16 nargoutVal, const Value *AB, keel::usize NF,
-                             Value *&R, CallFrame &frame, const Instruction *ip,
-                             keel::Array<CallCacheEntry> &resolvedFuncs)
+bool execCallNamedResolvedSingle(VmImpl &vm, keel::u16 dstReg, keel::i32 funcIdx,
+                                 keel::u16 nargoutVal, const Value *AB, keel::usize NF,
+                                 Value *&R, CallFrame &frame, const Instruction *ip,
+                                 keel::Array<CallCacheEntry> *resolvedFuncs)
 {
     const BytecodeChunk &chunk = *frame.chunk;
     const keel::String &funcName = chunk.strings[funcIdx];
-
-    if (const Value *dynLocal = vm_env::findDynLocalVar(vm, chunk, frame, R, funcName)) {
-        Value target = *dynLocal;
-        if (NF == 0 && !target.isFuncHandle()) {
-            R[dstReg] = keel::move(target);
-            return false;
-        }
-        return execCallIndirectSpan(vm, target, dstReg, AB, NF, R, frame, ip);
-    }
 
     const keel::u64 curEpoch = vm.host.callCacheEpoch();
     const Environment *scopeForImports = frame.isScriptFrame
@@ -72,10 +63,11 @@ bool execCallNamedSingleSpan(VmImpl &vm, keel::u16 dstReg, keel::i32 funcIdx,
         || vm.host.currentScriptDir()->empty();
 
     const bool firstArgIsObj = (NF >= 1 && AB[0].isObject());
-    if (!firstArgIsObj
-        && funcIdx < keel::as<keel::i32>(resolvedFuncs.size())
-        && resolvedFuncs[funcIdx].epoch == curEpoch) {
-        const auto &ce = resolvedFuncs[funcIdx];
+    if (resolvedFuncs != nullptr
+        && !firstArgIsObj
+        && funcIdx < keel::as<keel::i32>(resolvedFuncs->size())
+        && (*resolvedFuncs)[funcIdx].epoch == curEpoch) {
+        const auto &ce = (*resolvedFuncs)[funcIdx];
         if (ce.userChunk) {
             frame.ip = ip + 1;
             vm.pushCallFrame(*ce.userChunk, AB, NF, dstReg, nargoutVal,
@@ -129,11 +121,37 @@ bool execCallNamedSingleSpan(VmImpl &vm, keel::u16 dstReg, keel::i32 funcIdx,
         }
     }
 
+    if (!firstArgIsObj && chunk.fileSubfuncs) {
+        if (const keel::String *subQ = chunk.fileSubfuncs->get(funcName)) {
+            if (keel::Arc<BytecodeChunk> subArc = vm.host.code().findArc(*subQ)) {
+                frame.ip = ip + 1;
+                vm.pushCallFrame(*subArc, AB, NF, dstReg, nargoutVal,
+                                 false, 0, 0, {}, false, nullptr, true, false, &subArc);
+                return true;
+            }
+            if (const UserFunction *sf = vm.host.lookupUserFunctionLocal(*subQ)) {
+                keel::Arc<BytecodeChunk> foundArc = vm.host.code().findArc(sf->name);
+                const BytecodeChunk *found = foundArc.get();
+                if (!found)
+                    found = vm.host.ensureClassMethodChunk(*sf);
+                if (found) {
+                    frame.ip = ip + 1;
+                    vm.pushCallFrame(*found, AB, NF, dstReg, nargoutVal,
+                                     false, 0, 0, {}, false, nullptr, true, false,
+                                     foundArc ? &foundArc : nullptr);
+                    return true;
+                }
+            }
+        }
+    }
+
     if (keel::Arc<BytecodeChunk> foundArc = vm.host.code().findArc(funcName)) {
         const BytecodeChunk *found = foundArc.get();
-        if (funcIdx >= keel::as<keel::i32>(resolvedFuncs.size()))
-            resolvedFuncs.resize(funcIdx + 1);
-        resolvedFuncs[funcIdx] = {found, nullptr, curEpoch, foundArc};
+        if (resolvedFuncs != nullptr) {
+            if (funcIdx >= keel::as<keel::i32>(resolvedFuncs->size()))
+                resolvedFuncs->resize(funcIdx + 1);
+            (*resolvedFuncs)[funcIdx] = {found, nullptr, curEpoch, foundArc};
+        }
         frame.ip = ip + 1;
         vm.pushCallFrame(*found, AB, NF, dstReg, nargoutVal,
                          false, 0, 0, {}, false, nullptr, true, false, &foundArc);
@@ -162,10 +180,10 @@ bool execCallNamedSingleSpan(VmImpl &vm, keel::u16 dstReg, keel::i32 funcIdx,
         const BytecodeChunk *found = foundArc.get();
         if (!found)
             found = vm.host.ensureClassMethodChunk(*uf);
-        if (!hasImports && originStable && uf->name == funcName) {
-            if (funcIdx >= keel::as<keel::i32>(resolvedFuncs.size()))
-                resolvedFuncs.resize(funcIdx + 1);
-            resolvedFuncs[funcIdx] = {found, nullptr, curEpoch, foundArc};
+        if (resolvedFuncs != nullptr && !hasImports && originStable && uf->name == funcName) {
+            if (funcIdx >= keel::as<keel::i32>(resolvedFuncs->size()))
+                resolvedFuncs->resize(funcIdx + 1);
+            (*resolvedFuncs)[funcIdx] = {found, nullptr, curEpoch, foundArc};
         }
         frame.ip = ip + 1;
         vm.pushCallFrame(*found, AB, NF, dstReg, nargoutVal,
@@ -174,21 +192,21 @@ bool execCallNamedSingleSpan(VmImpl &vm, keel::u16 dstReg, keel::i32 funcIdx,
         return true;
     }
 
-    if (!firstArgIsObj && vm.tryInvokeNestedScript(funcName, NF, nargoutVal, false, dstReg, ip + 1, R))
+    if (!firstArgIsObj && vm.pushNestedScriptFrame(funcName, NF, nargoutVal, false, dstReg, ip + 1, R))
         return true;
 
     if (!firstArgIsObj && !hasImports && funcName == "run" && NF == 1u && AB[0].isText()
-        && vm.tryInvokeRunScript(AB[0].toString(), nargoutVal, false, dstReg, ip + 1, R)) {
+        && vm.pushRunScriptFrame(AB[0].toString(), nargoutVal, false, dstReg, ip + 1, R)) {
         return true;
     }
 
     CallbackBuiltin *cb = vm.host.callbackBuiltin(funcName);
     if (cb) {
         if (NF >= 1u && !hasImports && funcName == "feval" && AB[0].isFuncHandle()) {
-            if (originStable && !firstArgIsObj && !vm.host.findClass(funcName)) {
-                if (funcIdx >= keel::as<keel::i32>(resolvedFuncs.size()))
-                    resolvedFuncs.resize(funcIdx + 1);
-                resolvedFuncs[funcIdx] = {nullptr, nullptr, curEpoch, {}, true};
+            if (resolvedFuncs != nullptr && originStable && !firstArgIsObj && !vm.host.findClass(funcName)) {
+                if (funcIdx >= keel::as<keel::i32>(resolvedFuncs->size()))
+                    resolvedFuncs->resize(funcIdx + 1);
+                (*resolvedFuncs)[funcIdx] = {nullptr, nullptr, curEpoch, {}, true};
             }
             return dispatchFuncHandle(vm, AB[0], (NF > 1u) ? (AB + 1u) : nullptr, NF - 1u,
                                       dstReg, nargoutVal, /*isMulti=*/false, R, frame, ip);
@@ -207,11 +225,11 @@ bool execCallNamedSingleSpan(VmImpl &vm, keel::u16 dstReg, keel::i32 funcIdx,
     }
 
     if (const ExternalFunc *fnPtr = vm.host.findExternal(funcName, vm_env::currentCallEnv(vm))) {
-        if (!cb && !hasImports && originStable && !firstArgIsObj && !vm.host.findClass(funcName)
-            && funcName != "run") {
-            if (funcIdx >= keel::as<keel::i32>(resolvedFuncs.size()))
-                resolvedFuncs.resize(funcIdx + 1);
-            resolvedFuncs[funcIdx] = {nullptr, fnPtr, curEpoch};
+        if (resolvedFuncs != nullptr && !cb && !hasImports && originStable && !firstArgIsObj
+            && !vm.host.findClass(funcName) && funcName != "run") {
+            if (funcIdx >= keel::as<keel::i32>(resolvedFuncs->size()))
+                resolvedFuncs->resize(funcIdx + 1);
+            (*resolvedFuncs)[funcIdx] = {nullptr, fnPtr, curEpoch};
         }
         keel::ArrayRef<Value> as(AB, NF);
         Value ob[1];
@@ -271,6 +289,35 @@ bool execCallNamedSingleSpan(VmImpl &vm, keel::u16 dstReg, keel::i32 funcIdx,
         vm.host.formatUndefinedFunctionError(
             funcName, keel::format("Undefined function or variable '{}'.", funcName)),
         0, 0, "", "", "numkit:UndefinedFunction");
+}
+
+bool execCallNamedSingleSpan(VmImpl &vm, keel::u16 dstReg, keel::i32 funcIdx,
+                             keel::u16 nargoutVal, const Value *AB, keel::usize NF,
+                             Value *&R, CallFrame &frame, const Instruction *ip,
+                             keel::Array<CallCacheEntry> &resolvedFuncs)
+{
+    const BytecodeChunk &chunk = *frame.chunk;
+    const keel::String &funcName = chunk.strings[funcIdx];
+
+    if (const Value *dynLocal = vm_env::findDynLocalVar(vm, chunk, frame, R, funcName)) {
+        Value target = *dynLocal;
+        if (NF == 0 && !target.isFuncHandle()) {
+            R[dstReg] = keel::move(target);
+            return false;
+        }
+        return execCallIndirectSpan(vm, target, dstReg, AB, NF, R, frame, ip);
+    }
+
+    return execCallNamedResolvedSingle(vm, dstReg, funcIdx, nargoutVal, AB, NF,
+                                       R, frame, ip, &resolvedFuncs);
+}
+
+bool execCallNamedZeroArg(VmImpl &vm, keel::u16 dstReg, keel::i32 funcIdx,
+                          keel::u16 nargoutVal, Value *&R, CallFrame &frame,
+                          const Instruction *ip)
+{
+    return execCallNamedResolvedSingle(vm, dstReg, funcIdx, nargoutVal, nullptr, 0u,
+                                       R, frame, ip, nullptr);
 }
 
 bool execCallNamedMultiSpan(VmImpl &vm, keel::u16 outBase, keel::i32 funcIdx,
@@ -421,7 +468,7 @@ bool execCallNamedMultiSpan(VmImpl &vm, keel::u16 outBase, keel::i32 funcIdx,
         return true;
     }
 
-    if (!firstArgIsObj && vm.tryInvokeNestedScript(funcName, NF, nout, true, outBase, ip + 1, R))
+    if (!firstArgIsObj && vm.pushNestedScriptFrame(funcName, NF, nout, true, outBase, ip + 1, R))
         return true;
 
     if (!packCsl && !hasImports && NF >= 1u && funcName == "feval" && AB[0].isFuncHandle()) {

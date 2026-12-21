@@ -127,14 +127,13 @@ void indirectIndexSpan(VmHost &host, CallEnvRef callEnv, const Value &mv,
     }
 }
 
-void displayValue(VmHost &host, const Instruction &I, Value *R, const BytecodeChunk &chunk)
+void displayNamedValue(VmHost &host, const Value &val, keel::StringRef name)
 {
-    if (R[I.a].isUnset())
+    if (val.isUnset())
         return;
-    const keel::String &name = chunk.strings[I.d];
-    if (R[I.a].isCsl()) {
-        for (keel::usize k = 0; k < cells::cslCount(R[I.a]); ++k) {
-            const Value &elem = cells::cslAt(R[I.a], k);
+    if (val.isCsl()) {
+        for (keel::usize k = 0; k < cells::cslCount(val); ++k) {
+            const Value &elem = cells::cslAt(val, k);
             if (elem.isUnset())
                 continue;
             if (elem.isObject())
@@ -144,11 +143,16 @@ void displayValue(VmHost &host, const Instruction &I, Value *R, const BytecodeCh
         }
         return;
     }
-    if (R[I.a].isObject()) {
-        host.displayObject(name, R[I.a]);
+    if (val.isObject()) {
+        host.displayObject(name, val);
         return;
     }
-    host.outputText(formatDisplay(R[I.a], name, host.displayFormat()));
+    host.outputText(formatDisplay(val, name, host.displayFormat()));
+}
+
+void displayValue(VmHost &host, const Instruction &I, Value *R, const BytecodeChunk &chunk)
+{
+    displayNamedValue(host, R[I.a], chunk.strings[I.d]);
 }
 
 } // namespace numkit::vm_kernels

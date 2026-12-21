@@ -91,6 +91,9 @@ bool execCallNamedSingleSpan(VmImpl &vm, keel::u16 dstReg, keel::i32 funcIdx,
                              keel::u16 nargoutVal, const Value *AB, keel::usize NF,
                              Value *&R, CallFrame &frame, const Instruction *ip,
                              keel::Array<CallCacheEntry> &resolvedFuncs);
+bool execCallNamedZeroArg(VmImpl &vm, keel::u16 dstReg, keel::i32 funcIdx,
+                          keel::u16 nargoutVal, Value *&R, CallFrame &frame,
+                          const Instruction *ip);
 bool execCallNamedMultiSpan(VmImpl &vm, keel::u16 outBase, keel::i32 funcIdx,
                             keel::u16 nout, const Value *AB, keel::usize NF,
                             Value *R, CallFrame &frame, const Instruction *ip,

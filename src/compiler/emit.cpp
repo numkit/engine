@@ -211,10 +211,10 @@ keel::u16 ChunkCompiler::varRegRead(keel::StringRef name)
     case ResolvedSymbol::Kind::Reserved:
         return varRegLookup(name);
     case ResolvedSymbol::Kind::Dynamic: {
-        keel::u16 reg = varRegLookup(name);
+        keel::u16 dst = tempReg();
         keel::i32 nameIdx = addStringConstant(name);
-        emit(Instruction::make_abcde(OpCode::ASSERT_DEF, reg, reg, 0, nameIdx, nargoutContext_));
-        return reg;
+        emit(Instruction::make_abcde(OpCode::ASSERT_DEF, dst, 0, 1, nameIdx, nargoutContext_));
+        return dst;
     }
     }
     return kInvalidReg;

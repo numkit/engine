@@ -173,7 +173,7 @@ bool analyzeTiledSliceLoop(const BytecodeChunk &chunk,
                 break;
 
             case OpCode::ASSERT_DEF: {
-                if (ins.a >= chunk.numRegisters)
+                if (ins.c != 0 || ins.a >= chunk.numRegisters)
                     return false;
                 if (!plan.writtenInBody[ins.a] && (R[ins.a].isUnset() || R[ins.a].isDeleted()))
                     return false;

@@ -74,11 +74,11 @@ struct VmImpl
                        bool allowTieredJit = true, bool packCsl = false,
                        const keel::Arc<BytecodeChunk> *knownOwner = nullptr);
     void popCallFrame(Value retVal);
-    bool tryInvokeNestedScript(keel::StringRef funcName, keel::usize nargs,
+    bool pushNestedScriptFrame(keel::StringRef funcName, keel::usize nargs,
                                keel::usize nargout, bool isMulti,
                                keel::u16 dstReg, const Instruction *nextIp,
                                Value *&R);
-    bool tryInvokeRunScript(keel::StringRef userPath, keel::usize nargout,
+    bool pushRunScriptFrame(keel::StringRef userPath, keel::usize nargout,
                             bool isMulti, keel::u16 dstReg,
                             const Instruction *nextIp, Value *&R);
     void requestCallerFrameReturn() noexcept;

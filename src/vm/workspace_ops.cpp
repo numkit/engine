@@ -10,7 +10,9 @@
 #include <keel/string.h>
 #include "common/runtime_utils.hpp"
 #include "vm/env_bridge.hpp"
+#include "vm/exec_ops.hpp"
 #include "vm/internal.hpp"
+#include "vm/kernels.hpp"
 #include "vm/vm_impl.hpp"
 #include <numkit/engine/types.hpp>
 #include <numkit/value/cell_ops.hpp>
@@ -308,39 +310,21 @@ bool execAssertDef(VmImpl &vm, const Instruction &I, Value *&R,
     const bool isFormalParamSlot = (I.c == 0 && I.a < chunk.numParams);
     if (auto dynVal = lookupDynamicVar(vm, chunk, frame, /*R=*/nullptr, nn, /*checkParentFunc=*/!isFormalParamSlot)) {
         R[I.a] = keel::move(*dynVal);
+        if (I.c == 2u) {
+            R[I.a + 1u] = Value();
+            if (I.b != 0u)
+                vm_kernels::displayNamedValue(vm.host, R[I.a], nn);
+        }
         return false;
     }
     if (isFormalParamSlot && R[I.a].isUnset()) {
         throw numkit::Error("Not enough input arguments.", 0, 0, "", "", "numkit:minrhs");
     }
-    const keel::usize nout = I.e;
-    auto resolved = vm.host.resolveCallable(nn, currentCallEnv(vm), chunk.fileSubfuncs.get());
-    if (resolved.kind == VmResolvedCallable::Kind::UserFunc) {
-        const BytecodeChunk *found = vm.host.code().find(resolved.userFunc->name);
-        if (!found)
-            found = vm.host.ensureClassMethodChunk(*resolved.userFunc);
-        frame.ip = ip + 1;
-        vm.pushCallFrame(*found, nullptr, 0, I.a, nout);
-        return true;
+    if (I.c == 2u) {
+        R[I.a] = Value();
+        return vm_exec::execCallNamedZeroArg(vm, keel::as<keel::u16>(I.a + 1u), I.d, 0u, R, frame, ip);
     }
-    if (resolved.kind == VmResolvedCallable::Kind::External) {
-        Value ob[1];
-        keel::MutArrayRef<Value> os(ob, 1);
-        CallContext ctx = vm.host.makeCallContext(currentCallEnv(vm));
-        (*resolved.extFunc)(keel::ArrayRef<Value>(nullptr, 0), nout, os, ctx);
-        R = vm.activeFiber().frames.back().R;
-        R[I.a] = keel::move(ob[0]);
-        return false;
-    }
-    if (resolved.kind == VmResolvedCallable::Kind::ClassCtor) {
-        CallContext ctx = vm.host.makeCallContext(currentCallEnv(vm));
-        R[I.a] = vm.host.constructChecked(resolved.builtinClass,
-                                          keel::ArrayRef<Value>(nullptr, 0), ctx);
-        R = vm.activeFiber().frames.back().R;
-        return false;
-    }
-    throw numkit::Error(
-        keel::format("Undefined function or variable '{}'", nn).c_str());
+    return vm_exec::execCallNamedZeroArg(vm, I.a, I.d, I.e, R, frame, ip);
 }
 
 void execClearDyn(VmImpl &vm, const Instruction &I, Value *R,

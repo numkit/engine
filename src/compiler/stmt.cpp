@@ -55,7 +55,11 @@ keel::u16 ChunkCompiler::compileExprStmt(const ASTNode *node)
     const keel::u16 stmtNargout =
         node->captureResult
             ? 1
-            : ((child->type == NodeType::CALL || child->type == NodeType::COMMAND_CALL) ? 0 : 1);
+            : ((child->type == NodeType::CALL
+                || child->type == NodeType::COMMAND_CALL
+                || child->type == NodeType::IDENTIFIER)
+                   ? 0
+                   : 1);
     struct NargoutGuard
     {
         keel::u16 &ref;
@@ -226,6 +230,29 @@ keel::u16 ChunkCompiler::compileExprStmt(const ASTNode *node)
             emitABC(OpCode::COLLAPSE, ansReg, dst, 1);
             emitUpvalStoreIfShared("ans", ansReg);
             return ansReg;
+        }
+    }
+
+    if (!bareUserVar && !node->captureResult && child->type == NodeType::IDENTIFIER) {
+        const ResolvedSymbol sym = resolveSymbol(child->strValue);
+        if (sym.kind == ResolvedSymbol::Kind::Dynamic
+            || (mayInjectVars_
+                && (sym.kind == ResolvedSymbol::Kind::KnownFunc
+                    || sym.kind == ResolvedSymbol::Kind::FileSubfunc))) {
+            keel::u16 valReg = reserveRegs(2u);
+            keel::u16 callReg = keel::as<keel::u16>(valReg + 1u);
+            keel::i32 nameIdx = addStringConstant(child->strValue);
+            emit(Instruction::make_abcde(OpCode::ASSERT_DEF, valReg,
+                                         node->suppressOutput ? 0u : 1u, 2u, nameIdx, 0u));
+            if (!node->suppressOutput) {
+                keel::i32 ansIdx = addStringConstant("ans");
+                emitAD(OpCode::DISPLAY, callReg, ansIdx);
+            }
+            keel::u16 ansReg = varRegWrite("ans");
+            emitABC(OpCode::COLLAPSE, ansReg, callReg, 1u);
+            emitUpvalStoreIfShared("ans", ansReg);
+            emitABC(OpCode::COLLAPSE, valReg, callReg, 1u);
+            return valReg;
         }
     }
 

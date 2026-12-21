@@ -798,3 +798,164 @@ TEST_F(EngineRuntimeTest, DebuggerHardeningFusionNestedScriptsAndVfsPaths)
 
     keel::discard(keel::fs_remove_all(dir.as_ref()));
 }
+
+TEST_F(EngineRuntimeTest, DynamicNestedScriptAndZeroArgCallInMayInjectVarsScope)
+{
+    auto tmpRes = keel::fs_create_temp_dir("nk_dyn_script_");
+    ASSERT_TRUE(tmpRes.is_ok());
+    const keel::String dir = keel::path_normalize(tmpRes.value().as_ref());
+    const keel::String innerCatch = keel::path_join(dir.as_ref(), "inner_s.m");
+    const keel::String innerTop = keel::path_join(dir.as_ref(), "inner_run.m");
+    const keel::String outer = keel::path_join(dir.as_ref(), "outer_mix.m");
+    const keel::String dynScript = keel::path_join(dir.as_ref(), "dyn_script.m");
+    const keel::String dynFn = keel::path_join(dir.as_ref(), "dyn_fn.m");
+
+    ASSERT_TRUE(keel::fs_write_text(
+        innerCatch.as_ref(),
+        "inner_c = 1;\n"
+        "try\n"
+        "    error('stop_inner');\n"
+        "catch ME\n"
+        "    inner_c = seed_val + 2;\n"
+        "    return;\n"
+        "end\n"
+        "inner_c = 99;\n").is_ok());
+    ASSERT_TRUE(keel::fs_write_text(
+        innerTop.as_ref(),
+        "inner_t = 10;\n"
+        "return;\n"
+        "inner_t = 99;\n").is_ok());
+    ASSERT_TRUE(keel::fs_write_text(
+        outer.as_ref(),
+        "seed_val = 40;\n"
+        "outer_step = 1;\n"
+        "inner_s;\n"
+        "outer_step = 2;\n"
+        "run('inner_run.m');\n"
+        "eval('ev_flag = 7;');\n"
+        "outer_step = 3;\n").is_ok());
+    ASSERT_TRUE(keel::fs_write_text(
+        dynScript.as_ref(),
+        "dyn_ran = 123;\n").is_ok());
+    ASSERT_TRUE(keel::fs_write_text(
+        dynFn.as_ref(),
+        "function y = dyn_fn(x)\n"
+        "if nargin == 0\n"
+        "    y = 5;\n"
+        "else\n"
+        "    y = x + 5;\n"
+        "end\n"
+        "end\n").is_ok());
+
+    // (a) Single-fiber nested script inside a mayInjectVars_ outer script (run + eval)
+    //     plus breakpoint hit inside inner_s.m.
+    {
+        engine.eval(keel::format("addpath('{}');", dir));
+        DebugSession dbg(engine);
+        const keel::String canonInner = keel::path_normalize(innerCatch.as_ref());
+        DebugSession::FileBreakpoint bp{canonInner.clone(), 5u, {}};
+        dbg.setFileBreakpoints(keel::ArrayRef<DebugSession::FileBreakpoint>(&bp, 1u));
+
+        ExecStatus st = dbg.start(keel::format("run('{}');\n", outer), /*forceStepFirstLine=*/false);
+        ASSERT_EQ(st, ExecStatus::Paused);
+        auto snap = dbg.snapshot();
+        EXPECT_EQ(snap.line, 5u);
+        ASSERT_FALSE(snap.callStack.empty());
+        EXPECT_TRUE(keel::fs_same_file(snap.callStack.back().file.as_ref(), canonInner.as_ref()));
+
+        st = dbg.resume(DebugAction::Continue);
+        EXPECT_EQ(st, ExecStatus::Completed);
+        ASSERT_NE(engine.getVariable("inner_c"), nullptr);
+        ASSERT_NE(engine.getVariable("inner_t"), nullptr);
+        ASSERT_NE(engine.getVariable("ev_flag"), nullptr);
+        ASSERT_NE(engine.getVariable("outer_step"), nullptr);
+        EXPECT_DOUBLE_EQ(engine.getVariable("inner_c")->toScalar(), 42.0);
+        EXPECT_DOUBLE_EQ(engine.getVariable("inner_t")->toScalar(), 10.0);
+        EXPECT_DOUBLE_EQ(engine.getVariable("ev_flag")->toScalar(), 7.0);
+        EXPECT_DOUBLE_EQ(engine.getVariable("outer_step")->toScalar(), 3.0);
+    }
+
+    // (b) Single-chunk addpath + bare dynamic script + 0-arg and 1-arg function call
+    //     must not pollute workspace with script/function names, and calling script
+    //     in value context must still throw numkit:script:CalledAsFunction.
+    {
+        Engine fresh;
+        installLanguageRuntime(fresh);
+        fresh.eval(keel::format(
+            "addpath('{}');\n"
+            "dyn_script;\n"
+            "a = dyn_fn;\n"
+            "b = dyn_fn(10);\n",
+            dir));
+        ASSERT_NE(fresh.getVariable("dyn_ran"), nullptr);
+        ASSERT_NE(fresh.getVariable("a"), nullptr);
+        ASSERT_NE(fresh.getVariable("b"), nullptr);
+        EXPECT_DOUBLE_EQ(fresh.getVariable("dyn_ran")->toScalar(), 123.0);
+        EXPECT_DOUBLE_EQ(fresh.getVariable("a")->toScalar(), 5.0);
+        EXPECT_DOUBLE_EQ(fresh.getVariable("b")->toScalar(), 15.0);
+        EXPECT_EQ(fresh.getVariable("dyn_script"), nullptr);
+        EXPECT_EQ(fresh.getVariable("dyn_fn"), nullptr);
+
+        bool caughtScriptAsFn = false;
+        try {
+            fresh.eval("bad = dyn_script;");
+        } catch (const Error &e) {
+            caughtScriptAsFn = (e.identifier() == "numkit:script:CalledAsFunction");
+        }
+        EXPECT_TRUE(caughtScriptAsFn);
+    }
+
+    // (c) Dynamic variable statement display preserves `ans` and labels with variable name;
+    //     0-arg function statement updates `ans`; file-private subfunction and 0-arg classdef
+    //     ctor execute cleanly under mayInjectVars_ == true.
+    {
+        Engine fresh;
+        installLanguageRuntime(fresh);
+        keel::String captured;
+        fresh.setOutputFunc([&captured](keel::StringRef s) { captured.append(s); });
+
+        Value resVar = fresh.eval("ans = 999; eval('dyn_v = 42;'); dyn_v");
+        EXPECT_DOUBLE_EQ(resVar.toScalar(), 42.0);
+        ASSERT_NE(fresh.getVariable("ans"), nullptr);
+        EXPECT_DOUBLE_EQ(fresh.getVariable("ans")->toScalar(), 999.0);
+        EXPECT_NE(captured.find("dyn_v ="), keel::kInvalidIndex);
+        EXPECT_EQ(captured.find("ans ="), keel::kInvalidIndex);
+
+        captured.clear();
+        fresh.eval(keel::format("ans = 999; addpath('{}'); dyn_fn", dir));
+        ASSERT_NE(fresh.getVariable("ans"), nullptr);
+        EXPECT_DOUBLE_EQ(fresh.getVariable("ans")->toScalar(), 5.0);
+        EXPECT_NE(captured.find("ans ="), keel::kInvalidIndex);
+
+        const keel::String subScript = keel::path_join(dir.as_ref(), "sub_caller.m");
+        const keel::String zeroCls = keel::path_join(dir.as_ref(), "ZeroCtorCls.m");
+        ASSERT_TRUE(keel::fs_write_text(
+            zeroCls.as_ref(),
+            "classdef ZeroCtorCls\n"
+            "properties\n"
+            "    Tag = 77\n"
+            "end\n"
+            "methods\n"
+            "    function obj = ZeroCtorCls()\n"
+            "        obj.Tag = 88;\n"
+            "    end\n"
+            "end\n"
+            "end\n").is_ok());
+        ASSERT_TRUE(keel::fs_write_text(
+            subScript.as_ref(),
+            "eval('ev_ok = 1;');\n"
+            "sub_res = local_zero;\n"
+            "cls_obj = ZeroCtorCls;\n"
+            "cls_tag = cls_obj.Tag;\n"
+            "function y = local_zero()\n"
+            "    y = 321;\n"
+            "end\n").is_ok());
+        fresh.eval(keel::format("run('{}');", subScript));
+        ASSERT_NE(fresh.getVariable("sub_res"), nullptr);
+        ASSERT_NE(fresh.getVariable("cls_tag"), nullptr);
+        EXPECT_DOUBLE_EQ(fresh.getVariable("sub_res")->toScalar(), 321.0);
+        EXPECT_DOUBLE_EQ(fresh.getVariable("cls_tag")->toScalar(), 88.0);
+    }
+
+    keel::discard(keel::fs_remove_all(dir.as_ref()));
+}
