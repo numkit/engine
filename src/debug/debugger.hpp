@@ -42,9 +42,11 @@ public:
 class DebugController final : public DebugHook
 {
 public:
-    explicit DebugController(DebugObserver *observer, BreakpointManager *bpm)
+    explicit DebugController(DebugObserver *observer, BreakpointManager *bpm,
+                             const DebugPathResolver *pathResolver = nullptr)
         : observer_(observer)
         , bpm_(bpm)
+        , pathResolver_(pathResolver)
     {}
 
     void reset(DebugAction initialAction = DebugAction::StepInto) override;
@@ -62,6 +64,7 @@ public:
 
     void setResumeAction(DebugAction action, keel::i32 callDepth) override;
     void setLastLine(keel::u16 line) noexcept override { lastLine_ = line; }
+    keel::i32 lastTriggeredBreakpointId() const noexcept { return lastTriggeredBpId_; }
 
     bool isPaused() const noexcept override { return paused_; }
     void setPaused(bool paused) noexcept override { paused_ = paused; }
@@ -78,17 +81,37 @@ public:
     }
 
 private:
+    struct SavedLineState
+    {
+        keel::u16 line = 0;
+        keel::i32 callDepth = -1;
+        const BytecodeChunk *chunk = nullptr;
+    };
+
     DebugObserver *observer_;
     BreakpointManager *bpm_;
+    const DebugPathResolver *pathResolver_ = nullptr;
     keel::Array<DebugCallFrame> callStack_;
+    keel::Array<SavedLineState> savedLineStack_;
     DebugAction stepAction_ = DebugAction::Continue;
     keel::i32 stepDepth_ = 0;
     keel::u16 lastLine_ = 0;
+    keel::i32 lastCallDepth_ = -1;
+    const BytecodeChunk *lastChunk_ = nullptr;
+    keel::i32 lastTriggeredBpId_ = 0;
+    const BytecodeChunk *cachedBpChunk_ = nullptr;
+    keel::String cachedBpFile_;
+    keel::String cachedBpRootFile_;
+    bool cachedBpIsRoot_ = false;
+    keel::u64 cachedBpRev_ = 0u;
+    keel::u64 cachedBpResolverEpoch_ = 0u;
+    keel::Array<BreakpointManager::ResolvedLine> cachedChunkBps_;
     bool paused_ = false;
     bool hasRequestedAction_ = false;
     DebugAction requestedAction_ = DebugAction::Continue;
 
     void applyAction(DebugAction action, keel::i32 callDepth);
+    keel::i32 matchingBreakpointId(const DebugCallFrame *frame, keel::u16 line, bool isRootFrame);
 };
 
 } // namespace numkit

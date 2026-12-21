@@ -45,7 +45,8 @@ void LexerScanner::error(keel::StringRef msg, keel::i32 line, keel::i32 col)
 
 // ─── constructor / basic methods ────────────────────────────────────────
 
-Lexer::Lexer(keel::StringRef source)
+Lexer::Lexer(keel::StringRef source, keel::i32 initialLine)
+    : initialLine_(initialLine >= 1 ? initialLine : 1)
 {
     if (source.size() >= 3
         && keel::as<keel::u8>(source[0]) == 0xEF
@@ -407,7 +408,7 @@ keel::Array<Token> LexerScanner::tokenize()
     tokens_.clear();
     bracketStack_.clear();
     pos_ = 0;
-    line_ = 1;
+    line_ = initialLine_;
     col_ = 1;
 
     while (pos_ < src_.size()) {
@@ -491,7 +492,7 @@ keel::Array<Token> LexerScanner::tokenize()
 
 keel::Array<Token> Lexer::tokenize()
 {
-    LexerScanner scanner(src_.as_ref());
+    LexerScanner scanner(src_.as_ref(), initialLine_);
     return scanner.tokenize();
 }
 

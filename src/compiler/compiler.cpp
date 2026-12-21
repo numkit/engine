@@ -19,7 +19,15 @@ BytecodeChunk Compiler::compile(const ASTNode *ast,
                                 keel::Arc<const keel::String> sourceCode,
                                 const CompileContext &ctx) const
 {
+    UserFunction stamp;
+    host_.captureCurrentOrigin(stamp);
     CompileOrigin origin;
+    origin.fsName = keel::move(stamp.sourceFs);
+    origin.scriptDir = keel::move(stamp.sourceDir);
+    origin.scriptFile = keel::move(stamp.sourceFile);
+    origin.fileSubfuncs = keel::move(stamp.fileSubfuncs);
+    origin.known = !origin.scriptFile.empty() || !origin.scriptDir.empty()
+                   || !origin.fsName.empty();
     ChunkCompiler cc(host_, origin, &ctx, nullptr);
     return cc.compileScript(ast, keel::move(sourceCode));
 }
@@ -40,12 +48,20 @@ BytecodeChunk ChunkCompiler::compileScript(const ASTNode *ast,
     chunk_.sourceCode = keel::move(sourceCode);
     isTopLevel_ = true;
     inFunctionBody_ = false;
+    chunk_.originKnown = origin_.known;
+    chunk_.originFs = origin_.fsName.clone();
+    chunk_.originDir = origin_.scriptDir.clone();
+    chunk_.originFile = origin_.scriptFile.clone();
     chunk_.fileSubfuncs = origin_.fileSubfuncs;
 
-    host_.copyWorkspaceGlobalNames(chunk_.globalNames);
+    if (!(activeCtx_ && activeCtx_->inheritedScope
+          && activeCtx_->inheritedScope->copyScopeGlobalNames(chunk_.globalNames))) {
+        host_.copyWorkspaceGlobalNames(chunk_.globalNames);
+    }
     preImportGlobals(ast);
 
     keel::u16 lastReg = compileNode(ast);
+    currentLoc_ = {0, 0};
     emitA(OpCode::RET, lastReg);
 
     peepholeOptimize();

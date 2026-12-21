@@ -232,9 +232,10 @@ void rt_run(keel::ArrayRef<Value> args, keel::usize,
         throw numkit::Error(keel::format("run: file not found: {}", p).c_str());
     keel::String content = rp.fs->readFile(rp.path.as_ref());
 
+    const keel::String canonPath = rp.fs->canonicalPath(rp.path.as_ref());
     keel::String scriptDir;
     {
-        keel::StringRef rpPath = rp.path.as_ref();
+        keel::StringRef rpPath = canonPath.as_ref();
         keel::usize slash = keel::kInvalidIndex;
         for (keel::usize i = rpPath.size(); i > 0; --i) {
             if (rpPath[i - 1] == '/' || rpPath[i - 1] == '\\') {
@@ -247,7 +248,7 @@ void rt_run(keel::ArrayRef<Value> args, keel::usize,
         else if (slash != keel::kInvalidIndex)
             scriptDir.assign(rpPath.substr(0, slash));
     }
-    coreEngine(ctx).pushScriptOrigin(rp.fs->name().as_ref(), scriptDir.as_ref(), rp.path.as_ref());
+    coreEngine(ctx).pushScriptOrigin(rp.fs->name().as_ref(), scriptDir.as_ref(), canonPath.as_ref());
     Environment *scope = resolveEvalScope(ctx);
     try {
         engineImpl(coreEngine(ctx)).eval->evalFileSource(content.as_ref(), scope, /*suppressEntryDisplay=*/true);

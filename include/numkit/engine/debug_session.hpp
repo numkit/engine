@@ -52,14 +52,33 @@ public:
     DebugSession(const DebugSession &) = delete;
     DebugSession &operator=(const DebugSession &) = delete;
 
+    struct FileBreakpoint
+    {
+        keel::String file;
+        keel::u16 line = 0;
+        keel::String condition;
+
+        FileBreakpoint clone(keel::Allocator *alloc = nullptr) const
+        {
+            return FileBreakpoint{file.clone(alloc), line, condition.clone(alloc)};
+        }
+    };
+
     void setBreakpoints(keel::ArrayRef<keel::u16> lines);
     template <keel::usize N>
     void setBreakpoints(const keel::u16 (&lines)[N])
     {
         setBreakpoints(keel::ArrayRef<keel::u16>(lines, N));
     }
+    void setFileBreakpoints(keel::ArrayRef<FileBreakpoint> bps);
+    bool hasActiveBreakpoints() const;
+    bool hasFileBreakpoints() const;
+    bool wasCancelled() const;
 
-    ExecStatus start(keel::StringRef code);
+    ExecStatus start(keel::StringRef code, bool forceStepFirstLine = false);
+    ExecStatus startSection(keel::StringRef snippet, keel::u32 firstLine,
+                            keel::StringRef fullFileContext = {},
+                            bool forceStepFirstLine = false);
     ExecStatus resume(DebugAction action);
     void stop();
 
@@ -111,6 +130,11 @@ public:
 
     const keel::String &errorMessage() const;
     keel::i32 errorLine() const;
+    keel::i32 errorCol() const;
+    const keel::String &errorId() const;
+    const keel::String &errorFile() const;
+    const keel::String &errorContext() const;
+    const keel::Array<StackFrame> &errorStack() const;
     bool isActive() const;
 
 private:

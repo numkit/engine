@@ -13,6 +13,7 @@
 #include <numkit/engine/engine.hpp>
 #include <numkit/value/error.hpp>
 #include <numkit/value/object.hpp>
+#include "common/code_registry.hpp"
 #include "common/user_function.hpp"
 #include "compiler/compiler.hpp"
 #include "engine/class_system.hpp"
@@ -294,7 +295,13 @@ Value ClassSystem::evalConstExpr(const ASTNode *expr)
 
 const BytecodeChunk *ClassSystem::ensureClassMethodChunk(const UserFunction &uf)
 {
-    return eng_.compiler ? eng_.compiler->ensureClassMethodCompiled(uf) : nullptr;
+    if (!eng_.compiler)
+        return nullptr;
+    const BytecodeChunk *prev = eng_.codeReg ? eng_.codeReg->find(uf.name) : nullptr;
+    const BytecodeChunk *cur = eng_.compiler->ensureClassMethodCompiled(uf);
+    if (cur && cur != prev)
+        eng_.bumpCallCacheEpoch();
+    return cur;
 }
 
 void ClassSystem::enforceMethodAccess(keel::StringRef className, keel::StringRef method)

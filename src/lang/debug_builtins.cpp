@@ -65,6 +65,7 @@ void rt_dbstop(keel::ArrayRef<Value> args, keel::usize nargout,
     }
 
     keel::u16 line = 0;
+    keel::String file(eng.allocator());
     keel::String cond(eng.allocator());
     bool haveLine = false;
 
@@ -76,6 +77,8 @@ void rt_dbstop(keel::ArrayRef<Value> args, keel::usize nargout,
             haveLine = true;
             ++i;
         } else if (isTxt && s == "in" && i + 1 < args.size()) {
+            if (args[i + 1].isText())
+                file = args[i + 1].toString();
             ++i;
         } else if (isTxt && s == "if" && i + 1 < args.size()) {
             for (keel::usize k = i + 1; k < args.size(); ++k) {
@@ -102,9 +105,9 @@ void rt_dbstop(keel::ArrayRef<Value> args, keel::usize nargout,
                     0, 0, "dbstop", "", "numkit:dbstop:badSyntax");
     }
 
-    const keel::i32 id = cond.empty()
-        ? bpm.addBreakpoint(line)
-        : bpm.addBreakpoint(line, cond.as_ref());
+    const keel::i32 id = file.empty()
+        ? (cond.empty() ? bpm.addBreakpoint(line) : bpm.addBreakpoint(line, cond.as_ref()))
+        : bpm.addBreakpointInFile(file.as_ref(), line, cond.as_ref());
     if (nargout > 0)
         outs[0] = Value::scalar(keel::as<keel::f64>(id), eng.allocator());
     else
@@ -132,11 +135,14 @@ void rt_dbclear(keel::ArrayRef<Value> args, keel::usize,
     }
 
     keel::u16 line = 0;
+    keel::String file(eng.allocator());
     bool haveLine = false;
     for (keel::usize i = 0; i < args.size(); ++i) {
         const bool isTxt = args[i].isText();
         const keel::String s = isTxt ? args[i].toString() : keel::String(eng.allocator());
         if (isTxt && s == "in" && i + 1 < args.size()) {
+            if (args[i + 1].isText())
+                file = args[i + 1].toString();
             ++i;
         } else if (isTxt && s == "at" && i + 1 < args.size()) {
             line = parsePositiveLineValue(args[i + 1], "dbclear");
@@ -153,13 +159,19 @@ void rt_dbclear(keel::ArrayRef<Value> args, keel::usize,
                     0, 0, "dbclear", "", "numkit:dbclear:badSyntax");
     }
 
-    keel::Array<keel::i32> toRemove(eng.allocator());
-    for (const auto &bp : bpm.breakpoints()) {
-        if (bp.line == line)
-            toRemove.push_back(bp.id);
+    keel::usize removed = bpm.removeBreakpointsMatching(file.as_ref(), line);
+    if (removed == 0u && !file.empty()) {
+        auto rp = sess.resolvePath(file.as_ref());
+        if ((!rp.fs || !rp.fs->exists(rp.path.as_ref())) && !file.as_ref().ends_with(".m")) {
+            auto rpM = sess.resolvePath(keel::format("{}.m", file).as_ref());
+            if (rpM.fs && rpM.fs->exists(rpM.path.as_ref()))
+                rp = keel::move(rpM);
+        }
+        if (rp.fs && rp.fs->exists(rp.path.as_ref())) {
+            const keel::String canon = rp.fs->canonicalPath(rp.path.as_ref());
+            keel::discard(bpm.removeBreakpointsMatching(canon.as_ref(), line));
+        }
     }
-    for (keel::i32 id : toRemove)
-        bpm.removeBreakpoint(id);
     outs[0] = Value();
 }
 
@@ -170,21 +182,21 @@ void rt_dbstatus(keel::ArrayRef<Value>, keel::usize nargout,
     auto *mr = eng.allocator();
     auto &sess = *engineImpl(eng).session;
     const auto &bpm = sess.breakpoints();
-    const auto &bps = bpm.breakpoints();
+    const auto bps = bpm.snapshotBreakpoints(mr);
     const bool stopErr = sess.stopOnError();
 
     if (nargout > 0) {
         keel::Array<BreakpointManager::Breakpoint> active(mr);
         for (const auto &bp : bps) {
             if (bp.enabled)
-                active.push_back(BreakpointManager::Breakpoint{bp.id, bp.line, bp.enabled, bp.condition.clone(mr)});
+                active.push_back(bp.clone(mr));
         }
         const keel::usize nRows = active.size() + (stopErr ? 1u : 0u);
         Value sa = structs::createArray(nRows, 1u, mr);
         keel::usize row = 0;
         for (const auto &bp : active) {
-            structs::setField(sa, row, "name", Value::fromString("", mr));
-            structs::setField(sa, row, "file", Value::fromString("", mr));
+            structs::setField(sa, row, "name", Value::fromString(bp.file.as_ref(), mr));
+            structs::setField(sa, row, "file", Value::fromString(bp.file.as_ref(), mr));
             Value lineArr = Value::scalar(keel::as<keel::f64>(bp.line), mr);
             structs::setField(sa, row, "line", keel::move(lineArr));
             structs::setField(sa, row, "anonymous", Value::scalar(0.0, mr));
@@ -208,10 +220,17 @@ void rt_dbstatus(keel::ArrayRef<Value>, keel::usize nargout,
     for (const auto &bp : bps) {
         if (!bp.enabled)
             continue;
-        if (bp.condition.empty())
+        if (!bp.file.empty()) {
+            if (bp.condition.empty())
+                keel::format_into(out, "Breakpoint in {} at line {}\n", bp.file, bp.line);
+            else
+                keel::format_into(out, "Breakpoint in {} at line {} if {}\n",
+                                  bp.file, bp.line, bp.condition);
+        } else if (bp.condition.empty()) {
             keel::format_into(out, "Breakpoint at line {}\n", bp.line);
-        else
+        } else {
             keel::format_into(out, "Breakpoint at line {} if {}\n", bp.line, bp.condition);
+        }
     }
     if (stopErr)
         out.append("Stop if error\n");

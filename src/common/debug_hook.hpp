@@ -5,10 +5,12 @@
 #pragma once
 
 #include <keel/array.h>
+#include <keel/atomic.h>
 #include <keel/core.h>
 #include <keel/exception.h>
 #include <keel/hash_map.h>
 #include <keel/string.h>
+#include <keel/sync.h>
 #include <numkit/engine/debug_session.hpp>
 #include <numkit/value/value.hpp>
 
@@ -16,6 +18,21 @@ namespace numkit {
 
 class Environment;
 struct BytecodeChunk;
+
+keel::String canonicalizeDebugFileKey(keel::StringRef raw);
+
+class DebugPathResolver
+{
+public:
+    virtual ~DebugPathResolver() = default;
+    virtual keel::u64 resolutionEpoch() const noexcept = 0;
+    virtual bool resolveBreakpointFile(keel::StringRef rawFile,
+                                       keel::String &outFsName,
+                                       keel::String &outCanonicalPath) const = 0;
+    virtual bool sameResolvedFile(keel::StringRef fsName,
+                                  keel::StringRef pathA,
+                                  keel::StringRef pathB) const noexcept = 0;
+};
 
 struct DebugCallFrame
 {
@@ -68,23 +85,75 @@ public:
         keel::u16 line = 0;
         bool enabled = true;
         keel::String condition;
+        keel::String file;
+        keel::String fileKey;
+        bool fromIde = false;
+        mutable keel::String resolvedFs;
+        mutable keel::String resolvedPath;
+        mutable keel::String resolvedKey;
+        mutable keel::u64 resolvedEpoch = 0u;
+
+        Breakpoint clone(keel::Allocator *alloc = nullptr) const
+        {
+            return Breakpoint{
+                id,
+                line,
+                enabled,
+                condition.clone(alloc),
+                file.clone(alloc),
+                fileKey.clone(alloc),
+                fromIde,
+                resolvedFs.clone(alloc),
+                resolvedPath.clone(alloc),
+                resolvedKey.clone(alloc),
+                resolvedEpoch,
+            };
+        }
+    };
+
+    struct FileSpec
+    {
+        keel::StringRef file;
+        keel::u16 line = 0;
+        keel::StringRef condition;
+    };
+
+    struct ResolvedLine
+    {
+        keel::u16 execLine = 0;
+        keel::i32 bpId = 0;
     };
 
     keel::i32 addBreakpoint(keel::u16 line);
     keel::i32 addBreakpoint(keel::u16 line, keel::StringRef condition);
+    keel::i32 addBreakpointInFile(keel::StringRef file, keel::u16 line,
+                                  keel::StringRef condition = {});
+    void replaceIdeBreakpoints(keel::ArrayRef<FileSpec> specs);
     void removeBreakpoint(keel::i32 id);
+    keel::usize removeBreakpointsMatching(keel::StringRef file, keel::u16 line);
     void enableBreakpoint(keel::i32 id, bool enabled);
     void clearAll();
+    bool hasAnyEnabled() const;
+    bool hasAnyFileScopedEnabled() const;
+    keel::u64 revision() const noexcept { return revision_.load(keel::MemoryOrder::Acquire); }
+    keel::Array<Breakpoint> snapshotBreakpoints(keel::Allocator *alloc = nullptr) const;
     bool shouldBreak(keel::u16 line) const;
+    keel::String conditionForId(keel::i32 id) const;
     keel::String conditionForLine(keel::u16 line) const;
-    const keel::Array<Breakpoint> &breakpoints() const { return breakpoints_; }
+    void resolveForChunk(const BytecodeChunk *chunk, keel::StringRef frameFile,
+                         keel::StringRef rootFile, bool isRootFrame,
+                         keel::Array<ResolvedLine> &out,
+                         keel::StringRef frameFs = {},
+                         const DebugPathResolver *resolver = nullptr) const;
 
 private:
+    mutable keel::Mutex mutex_;
     keel::Array<Breakpoint> breakpoints_;
     keel::i32 nextId_ = 1;
+    keel::Atomic<keel::u64> revision_{1u};
     mutable keel::HashMap<keel::u16, keel::usize> lineIndex_;
     mutable bool indexDirty_ = true;
-    void rebuildIndex() const;
+    void rebuildIndexLocked() const;
 };
 
 class DebugHook

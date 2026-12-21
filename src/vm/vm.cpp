@@ -100,9 +100,10 @@ void VM::clearLastVarMap()
     impl_->lastVarMap.clear();
 }
 
-void VM::setFrameDynVars(keel::HashMap<keel::String, Value> *dv)
+void VM::applyFrameOverlay(keel::usize depthFromTop,
+                           const keel::HashMap<keel::String, Value> &overlay)
 {
-    vm_env::setFrameDynVars(*impl_, dv);
+    vm_env::applyFrameOverlay(*impl_, depthFromTop, overlay);
 }
 
 VM::FrameView VM::currentFrameView()
@@ -111,7 +112,7 @@ VM::FrameView VM::currentFrameView()
     if (!fib || fib->frames.empty())
         return {};
     auto &f = fib->frames.back();
-    return { f.chunk, f.R };
+    return { f.chunk, f.R, f.dynVars };
 }
 
 keel::usize VM::frameCount() const
@@ -126,7 +127,7 @@ VM::FrameView VM::frameViewAt(keel::usize depthFromTop)
     if (!fib || depthFromTop >= fib->frames.size())
         return {};
     auto &f = fib->frames[fib->frames.size() - 1u - depthFromTop];
-    return { f.chunk, f.R };
+    return { f.chunk, f.R, f.dynVars };
 }
 
 keel::i32 VM::callDepth() const

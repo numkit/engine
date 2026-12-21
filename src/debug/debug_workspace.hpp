@@ -84,10 +84,11 @@ public:
         return framePtrs_.contains(name);
     }
 
-    // Overlay exposure — used as VM per-frame dynVars during `continue`
-    // so console-created names are resolvable by the running script.
+    // Overlay exposure — applied into the selected VM frame's ownedDynVars
+    // on resume so console-created names are resolvable by the running code.
     keel::HashMap<keel::String, Value> &overlay() { return overlay_; }
     const keel::HashMap<keel::String, Value> &overlay() const { return overlay_; }
+    void clearOverlay() noexcept { overlay_.clear(); }
 
 private:
     keel::HashMap<keel::String, Value *> framePtrs_;

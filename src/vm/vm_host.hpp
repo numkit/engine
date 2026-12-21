@@ -123,6 +123,18 @@ public:
     void enforcePropGetAccess(keel::StringRef className, keel::StringRef prop) const;
     void enforcePropSetAccess(keel::StringRef className, keel::StringRef prop) const;
     const BytecodeChunk *ensureClassMethodChunk(const UserFunction &uf) const;
+    keel::Arc<BytecodeChunk> ensureUnfusedChunkForDebug(const BytecodeChunk &chunk) const;
+    bool isScriptMFile(keel::StringRef name, const Environment *env, keel::String *outLeafName = nullptr) const;
+    keel::Arc<BytecodeChunk> compileNestedScriptMFile(keel::StringRef name,
+                                                      Environment *callerScope,
+                                                      const keel::HashMap<keel::String, Value> *callerVars,
+                                                      keel::String &outLeafName,
+                                                      bool &outOpenedScriptScope) const;
+    keel::Arc<BytecodeChunk> compileRunScriptFile(keel::StringRef userPath,
+                                                  Environment *callerScope,
+                                                  const keel::HashMap<keel::String, Value> *callerVars,
+                                                  bool &outNotScript,
+                                                  bool &outOpenedScriptScope) const;
     Value constructChecked(const BuiltinClass *cls, keel::ArrayRef<Value> args, CallContext &ctx) const;
     Value makeDefaultInstance(keel::StringRef className) const;
     Value superConstruct(keel::StringRef base, const Value &seed, keel::ArrayRef<Value> args) const;
@@ -167,6 +179,8 @@ public:
     const keel::String *currentScriptFile() const;
     void pushScriptOrigin(keel::StringRef fsName, keel::StringRef scriptDir, keel::StringRef scriptFile);
     void truncateScriptOrigins(keel::usize depth);
+    void beginScriptScope() const;
+    void endScriptScope() const;
 
     DisplayFormat displayFormat() const noexcept;
     void outputText(keel::StringRef s);

@@ -22,8 +22,8 @@ keel::u16 ChunkCompiler::compileFunctionDef(const ASTNode *node,
         return 0;
 
     ChunkCompiler fnCc(host_, origin_, nullptr, nullptr);
-    BytecodeChunk funcChunk = fnCc.compileFunction(
-        node, sourceCode ? keel::move(sourceCode) : chunk_.sourceCode);
+    const keel::Arc<const keel::String> effSrc = sourceCode ? keel::move(sourceCode) : chunk_.sourceCode;
+    BytecodeChunk funcChunk = fnCc.compileFunction(node, effSrc);
 
     UserFunction uf;
     uf.name = node->strValue.clone();
@@ -31,6 +31,15 @@ keel::u16 ChunkCompiler::compileFunctionDef(const ASTNode *node,
     uf.returns = node->returnNames.clone();
     uf.body = keel::Arc<const ASTNode>(cloneNode(node->children[0].get()));
     uf.closureEnv = nullptr;
+    uf.defLine = node->line;
+    uf.defCol = node->col;
+    uf.defEndLine = node->endLine;
+    uf.sourceCode = effSrc;
+    uf.originKnown = origin_.known;
+    uf.sourceFs = origin_.fsName.clone();
+    uf.sourceDir = origin_.scriptDir.clone();
+    uf.sourceFile = origin_.scriptFile.clone();
+    uf.fileSubfuncs = origin_.fileSubfuncs;
 
     auto funcChunkArc = keel::make_arc<BytecodeChunk>(keel::move(funcChunk));
     const bool inScript = host_.inScriptScope();
@@ -42,9 +51,18 @@ keel::u16 ChunkCompiler::compileFunctionDef(const ASTNode *node,
 void Compiler::registerFunction(const ASTNode *funcDef,
                                 keel::Arc<const keel::String> sourceCode) const
 {
+    UserFunction stamp;
+    host_.captureCurrentOrigin(stamp);
     CompileOrigin origin;
+    origin.fsName = keel::move(stamp.sourceFs);
+    origin.scriptDir = keel::move(stamp.sourceDir);
+    origin.scriptFile = keel::move(stamp.sourceFile);
+    origin.fileSubfuncs = keel::move(stamp.fileSubfuncs);
+    origin.known = !origin.scriptFile.empty() || !origin.scriptDir.empty()
+                   || !origin.fsName.empty();
     ChunkCompiler fnCc(host_, origin, nullptr, nullptr);
-    BytecodeChunk funcChunk = fnCc.compileFunction(funcDef, keel::move(sourceCode));
+    keel::Arc<const keel::String> effSrc = sourceCode;
+    BytecodeChunk funcChunk = fnCc.compileFunction(funcDef, sourceCode);
 
     UserFunction uf;
     uf.name = funcDef->strValue.clone();
@@ -52,6 +70,15 @@ void Compiler::registerFunction(const ASTNode *funcDef,
     uf.returns = funcDef->returnNames.clone();
     uf.body = keel::Arc<const ASTNode>(cloneNode(funcDef->children[0].get()));
     uf.closureEnv = nullptr;
+    uf.defLine = funcDef->line;
+    uf.defCol = funcDef->col;
+    uf.defEndLine = funcDef->endLine;
+    uf.sourceCode = keel::move(effSrc);
+    uf.originKnown = origin.known;
+    uf.sourceFs = origin.fsName.clone();
+    uf.sourceDir = origin.scriptDir.clone();
+    uf.sourceFile = origin.scriptFile.clone();
+    uf.fileSubfuncs = origin.fileSubfuncs;
 
     auto funcChunkArc = keel::make_arc<BytecodeChunk>(keel::move(funcChunk));
     const bool inScript = host_.inScriptScope();
@@ -67,8 +94,9 @@ void Compiler::registerFunctionAs(keel::StringRef qualifiedName,
     GlobalCompileScopeGuard globalGuard(host_);
 
     BytecodeChunk funcChunk;
+    keel::Arc<const keel::String> effSrc = sourceCode;
     if (funcDef->strValue == qualifiedName) {
-        funcChunk = compileFunction(funcDef, keel::move(sourceCode), origin);
+        funcChunk = compileFunction(funcDef, sourceCode, origin);
     } else {
         ASTNode fn(NodeType::FUNCTION_DEF);
         fn.strValue = keel::String::from(qualifiedName);
@@ -79,7 +107,7 @@ void Compiler::registerFunctionAs(keel::StringRef qualifiedName,
         fn.endLine = funcDef->endLine;
         if (!funcDef->children.empty())
             fn.children.push_back(cloneNode(funcDef->children[0].get()));
-        funcChunk = compileFunction(&fn, keel::move(sourceCode), origin);
+        funcChunk = compileFunction(&fn, sourceCode, origin);
     }
 
     UserFunction uf;
@@ -88,6 +116,15 @@ void Compiler::registerFunctionAs(keel::StringRef qualifiedName,
     uf.returns = funcDef->returnNames.clone();
     uf.body = keel::Arc<const ASTNode>(cloneNode(funcDef->children[0].get()));
     uf.closureEnv = nullptr;
+    uf.defLine = funcDef->line;
+    uf.defCol = funcDef->col;
+    uf.defEndLine = funcDef->endLine;
+    uf.sourceCode = keel::move(effSrc);
+    uf.originKnown = origin.known;
+    uf.sourceFs = origin.fsName.clone();
+    uf.sourceDir = origin.scriptDir.clone();
+    uf.sourceFile = origin.scriptFile.clone();
+    uf.fileSubfuncs = origin.fileSubfuncs;
 
     auto funcChunkArc = keel::make_arc<BytecodeChunk>(keel::move(funcChunk));
     host_.publishWorkspaceChunk(keel::String::from(qualifiedName), keel::move(funcChunkArc));
@@ -106,8 +143,9 @@ void Compiler::registerFunctionAs(keel::StringRef qualifiedName,
     GlobalCompileScopeGuard globalGuard(host_);
 
     BytecodeChunk funcChunk;
+    keel::Arc<const keel::String> effSrc = sourceCode;
     if (funcDef->strValue == qualifiedName) {
-        funcChunk = compileFunction(funcDef, keel::move(sourceCode), origin);
+        funcChunk = compileFunction(funcDef, sourceCode, origin);
     } else {
         ASTNode fn(NodeType::FUNCTION_DEF);
         fn.strValue = keel::String::from(qualifiedName);
@@ -118,7 +156,7 @@ void Compiler::registerFunctionAs(keel::StringRef qualifiedName,
         fn.endLine = funcDef->endLine;
         if (!funcDef->children.empty())
             fn.children.push_back(cloneNode(funcDef->children[0].get()));
-        funcChunk = compileFunction(&fn, keel::move(sourceCode), origin);
+        funcChunk = compileFunction(&fn, sourceCode, origin);
     }
 
     UserFunction uf;
@@ -127,6 +165,14 @@ void Compiler::registerFunctionAs(keel::StringRef qualifiedName,
     uf.returns = funcDef->returnNames.clone();
     uf.body = keel::Arc<const ASTNode>(cloneNode(funcDef->children[0].get()));
     uf.closureEnv = nullptr;
+    uf.defLine = funcDef->line;
+    uf.defCol = funcDef->col;
+    uf.defEndLine = funcDef->endLine;
+    uf.sourceCode = keel::move(effSrc);
+    uf.originKnown = origin.known;
+    uf.sourceFs = origin.fsName.clone();
+    uf.sourceDir = origin.scriptDir.clone();
+    uf.sourceFile = origin.scriptFile.clone();
     uf.fileSubfuncs = origin.fileSubfuncs;
 
     auto funcChunkArc = keel::make_arc<BytecodeChunk>(keel::move(funcChunk));
@@ -136,24 +182,37 @@ void Compiler::registerFunctionAs(keel::StringRef qualifiedName,
 
 const BytecodeChunk *Compiler::ensureClassMethodCompiled(const UserFunction &uf) const
 {
-    if (const BytecodeChunk *existing = host_.findCompiledChunk(uf.name))
+    const BytecodeChunk *existing = host_.findCompiledChunk(uf.name);
+    if (existing && !(existing->hasBlockFusion && host_.isDebugActive()))
         return existing;
     ASTNode fn(NodeType::FUNCTION_DEF);
     fn.strValue = uf.name.clone();
     fn.paramNames = uf.params.clone();
     fn.returnNames = uf.returns.clone();
+    fn.line = uf.defLine;
+    fn.col = uf.defCol;
+    fn.endLine = uf.defEndLine;
     if (uf.body)
         fn.children.push_back(cloneNode(uf.body.get()));
     CompileOrigin origin{uf.originKnown, uf.sourceFs.clone(), uf.sourceDir.clone(),
                          uf.sourceFile.clone(), uf.fileSubfuncs};
-    BytecodeChunk chunk = compileFunction(&fn, nullptr, origin);
+    keel::Arc<const keel::String> effSrc = uf.sourceCode
+        ? uf.sourceCode
+        : (existing ? existing->sourceCode : keel::Arc<const keel::String>{});
+    BytecodeChunk chunk = compileFunction(&fn, effSrc, origin);
     chunk.name = uf.name.clone();
     chunk.fileSubfuncs = uf.fileSubfuncs;
     chunk.originKnown = uf.originKnown;
     chunk.originFs = uf.sourceFs.clone();
     chunk.originDir = uf.sourceDir.clone();
     chunk.originFile = uf.sourceFile.clone();
-    return host_.tryPublishWorkspaceChunk(uf.name.clone(), keel::make_arc<BytecodeChunk>(keel::move(chunk)));
+    auto arc = keel::make_arc<BytecodeChunk>(keel::move(chunk));
+    if (existing) {
+        const BytecodeChunk *ptr = arc.get();
+        host_.publishWorkspaceChunk(uf.name.clone(), keel::move(arc));
+        return ptr;
+    }
+    return host_.tryPublishWorkspaceChunk(uf.name.clone(), keel::move(arc));
 }
 
 keel::String Compiler::disassemble(const BytecodeChunk &chunk)

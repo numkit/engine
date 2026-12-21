@@ -33,7 +33,9 @@ void importChunkGlobalsAndPersistents(VmHost &host, Environment &globalsEnv,
 void exportFiberGlobals(VmHost &host, const VmFiber &fib);
 void importFiberGlobals(VmHost &host, VmFiber &fib);
 void rebuildLocalVarMap(keel::Array<keel::Pair<keel::String, Value>> &out,
-                        const BytecodeChunk &chunk, const Value *R, keel::u32 nregs);
+                        const BytecodeChunk &chunk, const Value *R, keel::u32 nregs,
+                        const keel::HashMap<keel::String, Value> *dynVars = nullptr);
+void syncNestedScriptFrameToCaller(VmImpl &vm, const CallFrame &scriptFrame, CallFrame &caller);
 void exportTopLevelVariables(VmImpl &vm);
 
 vm_kernels::CallEnvRef makeCallEnvRef(VmImpl &vm) noexcept;
@@ -47,7 +49,8 @@ void syncFrameToEnv(VmImpl &vm, Environment *env);
 void syncEnvRemovalsToFrame(VmImpl &vm, Environment *env);
 void flushWorkspaceFrame(VmImpl &vm);
 keel::HashMap<keel::String, Value> snapshotFrameVars(VmImpl &vm, Environment *frameEnv);
-void setFrameDynVars(VmImpl &vm, keel::HashMap<keel::String, Value> *dv);
+void applyFrameOverlay(VmImpl &vm, keel::usize depthFromTop,
+                       const keel::HashMap<keel::String, Value> &overlay);
 
 // Dynamic variable & workspace opcodes (workspace_ops.cpp)
 keel::Optional<Value> lookupDynamicVar(const VmImpl &vm, const BytecodeChunk &chunk,

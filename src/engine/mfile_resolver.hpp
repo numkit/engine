@@ -29,6 +29,11 @@ struct MFileCacheEntry
     keel::String contentHash;
     keel::Arc<const keel::String> sourceCode;
     bool hasExternal = false;
+    bool isScript = false;
+    keel::String scriptLeafName;
+    keel::String originFs;
+    keel::String originDir;
+    keel::String originFile;
 };
 
 struct MFileResolverState

@@ -1,6 +1,9 @@
 // src/engine/vm_host.cpp
 #include "vm/vm_host.hpp"
+#include "common/code_registry.hpp"
 #include "common/debug_hook.hpp"
+#include "common/environment.hpp"
+#include "compiler/compiler.hpp"
 #include "engine/class_system.hpp"
 #include "engine/engine_impl.hpp"
 #include "engine/eval_driver.hpp"
@@ -270,6 +273,285 @@ const BytecodeChunk *VmHost::ensureClassMethodChunk(const UserFunction &uf) cons
     return engineImpl(eng_).classes->ensureClassMethodChunk(uf);
 }
 
+namespace {
+
+const UserFunction *findUserFunctionForDebugRecompile(EngineImpl &ei, keel::StringRef name)
+{
+    if (const UserFunction *uf = ei.funcs->lookupUserFunctionLocal(name))
+        return uf;
+    const keel::usize gt = name.find('>');
+    if (gt != keel::kInvalidIndex) {
+        const keel::StringRef clsName = name.substr(0u, gt);
+        const keel::StringRef memName = name.substr(gt + 1u);
+        if (const auto *dp = ei.classes->state().classDefs.get(clsName)) {
+            const ClassDefDesc &desc = **dp;
+            if (desc.ctor && desc.ctor->name == name)
+                return desc.ctor.get();
+            if (const auto *mp = desc.methods.get(memName))
+                return mp->get();
+            if (memName.starts_with("get.")) {
+                if (const auto *gp = desc.getters.get(memName.substr(4u)))
+                    return gp->get();
+            }
+            if (memName.starts_with("set.")) {
+                if (const auto *sp = desc.setters.get(memName.substr(4u)))
+                    return sp->get();
+            }
+            if (const auto *st = desc.statics.get(memName); st && st->uf)
+                return st->uf.get();
+        }
+    }
+    return nullptr;
+}
+
+bool isFunctionOrClassAst(const ASTNode *ast) noexcept
+{
+    if (!ast)
+        return false;
+    if (ast->type == NodeType::FUNCTION_DEF || ast->type == NodeType::CLASSDEF_DEF)
+        return true;
+    if (ast->type == NodeType::BLOCK) {
+        bool hasFunc = false;
+        bool hasClass = false;
+        bool hasStmt = false;
+        for (const auto &c : ast->children) {
+            if (!c)
+                continue;
+            if (c->type == NodeType::FUNCTION_DEF)
+                hasFunc = true;
+            else if (c->type == NodeType::CLASSDEF_DEF)
+                hasClass = true;
+            else
+                hasStmt = true;
+        }
+        return hasClass || (hasFunc && !hasStmt);
+    }
+    return false;
+}
+
+keel::Arc<BytecodeChunk> compileScriptChunkInScope(
+    EngineImpl &ei,
+    const ASTNode *astRaw,
+    keel::Arc<const keel::String> srcArc,
+    keel::StringRef fsName,
+    keel::StringRef scriptDir,
+    keel::StringRef scriptFile,
+    Environment *callerScope,
+    const keel::HashMap<keel::String, Value> *callerVars,
+    bool &outOpenedScriptScope)
+{
+    outOpenedScriptScope = false;
+    ASTNodePtr ast = cloneNode(astRaw);
+    if (!ast)
+        return {};
+
+    bool hasLocalFuncs = false;
+    if (ast->type == NodeType::BLOCK) {
+        for (const auto &c : ast->children) {
+            if (c && c->type == NodeType::FUNCTION_DEF) {
+                hasLocalFuncs = true;
+                break;
+            }
+        }
+    }
+
+    ei.session->pushScriptOrigin(fsName, scriptDir, scriptFile);
+    if (hasLocalFuncs) {
+        ei.eval->beginScript(nullptr, nullptr);
+        outOpenedScriptScope = true;
+    }
+
+    BytecodeChunk compiled;
+    try {
+        if (hasLocalFuncs && ast->type == NodeType::BLOCK) {
+            for (const auto &c : ast->children) {
+                if (c && c->type == NodeType::FUNCTION_DEF)
+                    ei.compiler->registerFunction(c.get(), srcArc);
+            }
+        }
+        ei.eval->rewriteVarHeadedCommands(ast.get());
+
+        struct ScriptScopeView final : CompileScopeView
+        {
+            Environment *env = nullptr;
+            const keel::HashMap<keel::String, Value> *vars = nullptr;
+
+            ScriptScopeView(Environment *e, const keel::HashMap<keel::String, Value> *v) noexcept
+                : env(e), vars(v)
+            {}
+
+            const Value *lookup(keel::StringRef nm) const override
+            {
+                if (vars) {
+                    if (const Value *vp = vars->get(nm))
+                        return vp;
+                }
+                return env ? env->get(nm) : nullptr;
+            }
+
+            bool copyScopeGlobalNames(keel::Array<keel::String> &out) const override
+            {
+                if (!env)
+                    return false;
+                for (const auto &g : env->globalNames())
+                    out.push_back(g.clone());
+                return true;
+            }
+        } scopeView{callerScope, callerVars};
+
+        CompileContext cctx{&scopeView};
+        compiled = ei.compiler->compile(ast.get(), keel::move(srcArc), cctx);
+    } catch (...) {
+        if (outOpenedScriptScope) {
+            ei.eval->endScript();
+            outOpenedScriptScope = false;
+        }
+        ei.session->popScriptOrigin();
+        throw;
+    }
+    ei.session->popScriptOrigin();
+    compiled.originKnown = true;
+    compiled.originFs = keel::String::from(fsName);
+    compiled.originDir = keel::String::from(scriptDir);
+    compiled.originFile = keel::String::from(scriptFile);
+    compiled.name = keel::String::from("<script>");
+    return keel::make_arc<BytecodeChunk>(keel::move(compiled));
+}
+
+} // namespace
+
+keel::Arc<BytecodeChunk> VmHost::ensureUnfusedChunkForDebug(const BytecodeChunk &chunk) const
+{
+    auto &ei = engineImpl(eng_);
+    if (!ei.compiler || !ei.session->debugHook() || !chunk.hasBlockFusion || chunk.name.empty())
+        return {};
+    const UserFunction *uf = findUserFunctionForDebugRecompile(ei, chunk.name.as_ref());
+    if (!uf || !uf->body)
+        return {};
+
+    ASTNode fn(NodeType::FUNCTION_DEF);
+    fn.strValue = uf->name.clone();
+    fn.paramNames = uf->params.clone();
+    fn.returnNames = uf->returns.clone();
+    fn.line = uf->defLine;
+    fn.col = uf->defCol;
+    fn.endLine = uf->defEndLine;
+    fn.children.push_back(cloneNode(uf->body.get()));
+
+    CompileOrigin origin{
+        chunk.originKnown || uf->originKnown,
+        chunk.originKnown ? chunk.originFs.clone() : uf->sourceFs.clone(),
+        chunk.originKnown ? chunk.originDir.clone() : uf->sourceDir.clone(),
+        chunk.originKnown ? chunk.originFile.clone() : uf->sourceFile.clone(),
+        uf->fileSubfuncs ? uf->fileSubfuncs : chunk.fileSubfuncs,
+    };
+    keel::Arc<const keel::String> effSrc = uf->sourceCode ? uf->sourceCode : chunk.sourceCode;
+    BytecodeChunk recompiled = ei.compiler->compileFunction(&fn, effSrc, origin);
+    recompiled.name = chunk.name.clone();
+    recompiled.originKnown = origin.known;
+    recompiled.originFs = origin.fsName.clone();
+    recompiled.originDir = origin.scriptDir.clone();
+    recompiled.originFile = origin.scriptFile.clone();
+    recompiled.fileSubfuncs = origin.fileSubfuncs;
+
+    auto newArc = keel::make_arc<BytecodeChunk>(keel::move(recompiled));
+    if (ei.codeReg) {
+        if (const auto *scriptMap = ei.codeReg->scriptLocalMapPtr();
+            ei.codeReg->inScriptScope() && scriptMap && scriptMap->contains(chunk.name)) {
+            ei.codeReg->putInCurrentScope(chunk.name.clone(), newArc);
+        } else {
+            ei.codeReg->putWorkspace(chunk.name.clone(), newArc);
+        }
+    }
+    ei.bumpCallCacheEpoch();
+    return newArc;
+}
+
+bool VmHost::isScriptMFile(keel::StringRef name, const Environment *env,
+                           keel::String *outLeafName) const
+{
+    auto &ei = engineImpl(eng_);
+    if (env && env->hasAnyActiveImports())
+        return false;
+    if (const auto *ce = ei.mfiles->state().mFileCache.get(name); ce && ce->isScript) {
+        if (outLeafName)
+            *outLeafName = ce->scriptLeafName.clone();
+        return true;
+    }
+    return false;
+}
+
+keel::Arc<BytecodeChunk> VmHost::compileNestedScriptMFile(
+    keel::StringRef name,
+    Environment *callerScope,
+    const keel::HashMap<keel::String, Value> *callerVars,
+    keel::String &outLeafName,
+    bool &outOpenedScriptScope) const
+{
+    outOpenedScriptScope = false;
+    auto &ei = engineImpl(eng_);
+    ei.mfiles->refreshStaleMFiles();
+    const auto *ce = ei.mfiles->state().mFileCache.get(name);
+    if (!ce || !ce->isScript || !ce->sourceCode)
+        return {};
+    outLeafName = ce->scriptLeafName.clone();
+    auto ast = ei.eval->parseCode(ce->sourceCode->as_ref());
+    if (!ast)
+        return {};
+    return compileScriptChunkInScope(
+        ei, ast.get(), ce->sourceCode,
+        ce->originFs.as_ref(), ce->originDir.as_ref(), ce->originFile.as_ref(),
+        callerScope, callerVars, outOpenedScriptScope);
+}
+
+keel::Arc<BytecodeChunk> VmHost::compileRunScriptFile(
+    keel::StringRef userPath,
+    Environment *callerScope,
+    const keel::HashMap<keel::String, Value> *callerVars,
+    bool &outNotScript,
+    bool &outOpenedScriptScope) const
+{
+    outNotScript = false;
+    outOpenedScriptScope = false;
+    auto &ei = engineImpl(eng_);
+    auto rp = ei.session->resolvePath(userPath);
+    if ((!rp.fs || !rp.fs->exists(rp.path.as_ref())) && !userPath.ends_with(".m")) {
+        auto rpM = ei.session->resolvePath(keel::format("{}.m", userPath).as_ref());
+        if (rpM.fs && rpM.fs->exists(rpM.path.as_ref()))
+            rp = keel::move(rpM);
+    }
+    if (!rp.fs || !rp.fs->exists(rp.path.as_ref()))
+        throw numkit::Error(keel::format("run: file not found: {}", userPath).c_str());
+
+    const keel::String canonPath = rp.fs->canonicalPath(rp.path.as_ref());
+    keel::String scriptDir;
+    {
+        keel::StringRef rpPath = canonPath.as_ref();
+        keel::usize slash = keel::kInvalidIndex;
+        for (keel::usize i = rpPath.size(); i > 0u; --i) {
+            if (rpPath[i - 1u] == '/' || rpPath[i - 1u] == '\\') {
+                slash = i - 1u;
+                break;
+            }
+        }
+        if (slash == 0u)
+            scriptDir.push_back(rpPath[0u]);
+        else if (slash != keel::kInvalidIndex)
+            scriptDir.assign(rpPath.substr(0u, slash));
+    }
+
+    auto srcArc = keel::make_arc<const keel::String>(rp.fs->readFile(rp.path.as_ref()));
+    auto ast = ei.eval->parseCode(srcArc->as_ref());
+    if (!ast || isFunctionOrClassAst(ast.get())) {
+        outNotScript = true;
+        return {};
+    }
+    return compileScriptChunkInScope(
+        ei, ast.get(), keel::move(srcArc),
+        rp.fs->name().as_ref(), scriptDir.as_ref(), canonPath.as_ref(),
+        callerScope, callerVars, outOpenedScriptScope);
+}
+
 Value VmHost::constructChecked(const BuiltinClass *cls, keel::ArrayRef<Value> args, CallContext &ctx) const
 {
     return engineImpl(eng_).classes->constructChecked(cls, args, ctx);
@@ -424,6 +706,16 @@ void VmHost::pushScriptOrigin(keel::StringRef fsName, keel::StringRef scriptDir,
 void VmHost::truncateScriptOrigins(keel::usize depth)
 {
     engineImpl(eng_).session->truncateScriptOrigins(depth);
+}
+
+void VmHost::beginScriptScope() const
+{
+    engineImpl(eng_).eval->beginScript(nullptr, nullptr);
+}
+
+void VmHost::endScriptScope() const
+{
+    engineImpl(eng_).eval->endScript();
 }
 
 DisplayFormat VmHost::displayFormat() const noexcept

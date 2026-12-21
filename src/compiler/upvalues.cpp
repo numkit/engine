@@ -42,6 +42,10 @@ BytecodeChunk ChunkCompiler::compileFunction(const ASTNode *funcDef,
                 .c_str());
     chunk_.numParams = keel::as<keel::u16>(funcDef->paramNames.size());
     chunk_.numReturns = keel::as<keel::u16>(funcDef->returnNames.size());
+    chunk_.originKnown = origin_.known;
+    chunk_.originFs = origin_.fsName.clone();
+    chunk_.originDir = origin_.scriptDir.clone();
+    chunk_.originFile = origin_.scriptFile.clone();
     chunk_.fileSubfuncs = origin_.fileSubfuncs;
 
     const ASTNode *bodyRoot = funcDef->children.empty() ? nullptr : funcDef->children[0].get();

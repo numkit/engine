@@ -458,6 +458,7 @@ bool ChunkCompiler::tryCompilePairedTransformStmt(const ASTNode *block,
     }
     lastReg = dstReg;
     idx += 2u;
+    chunk_.hasBlockFusion = true;
     return true;
 }
 
@@ -466,7 +467,8 @@ bool ChunkCompiler::tryCompileCoalescedFusionStmt(const ASTNode *block,
                                                   keel::u16 &lastReg)
 {
     if (isTopLevel_ || inFusionFallback_ || chunkRootAst_ == nullptr || mayClear_
-        || !host_.fusionEnabled() || idx + 1u >= block->children.size()) {
+        || !host_.fusionEnabled() || host_.isDebugActive()
+        || idx + 1u >= block->children.size()) {
         return false;
     }
 
@@ -606,6 +608,7 @@ bool ChunkCompiler::tryCompileCoalescedFusionStmt(const ASTNode *block,
             if (const keel::u16 *r = varRegisters_.get(finalVar))
                 lastReg = *r;
             idx = bestEnd;
+            chunk_.hasBlockFusion = true;
             return true;
         }
     }

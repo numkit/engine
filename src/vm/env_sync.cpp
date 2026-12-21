@@ -130,24 +130,141 @@ void importFiberGlobals(VmHost &host, VmFiber &fib)
 }
 
 void rebuildLocalVarMap(keel::Array<keel::Pair<keel::String, Value>> &out,
-                        const BytecodeChunk &chunk, const Value *R, keel::u32 nregs)
+                        const BytecodeChunk &chunk, const Value *R, keel::u32 nregs,
+                        const keel::HashMap<keel::String, Value> *dynVars)
 {
     out.clear();
     const auto &assigned = chunk.assignedVars;
-    if (chunk.globalNames.empty() && chunk.persistentNames.empty()) {
-        for (const auto &[name, reg] : chunk.varMap)
-            if (reg < nregs && assigned.contains(name))
-                out.push_back({name.clone(), readChunkVar(chunk, R, nregs, name, reg)});
-        return;
-    }
     keel::HashSet<keel::StringRef> excluded;
     for (const auto &gn : chunk.globalNames)
         excluded.insert(gn.as_ref());
     for (const auto &pn : chunk.persistentNames)
         excluded.insert(pn.as_ref());
-    for (const auto &[name, reg] : chunk.varMap)
+
+    for (const auto &[name, reg] : chunk.varMap) {
         if (reg < nregs && assigned.contains(name) && !excluded.contains(name.as_ref()))
             out.push_back({name.clone(), readChunkVar(chunk, R, nregs, name, reg)});
+    }
+    if (dynVars != nullptr && !dynVars->empty()) {
+        for (const auto &[dk, dv] : *dynVars) {
+            if (excluded.contains(dk.as_ref()))
+                continue;
+            bool inVarMap = false;
+            keel::u16 foundReg = 0;
+            for (const auto &[vn, reg] : chunk.varMap) {
+                if (vn == dk) {
+                    inVarMap = true;
+                    foundReg = reg;
+                    break;
+                }
+            }
+            if (inVarMap) {
+                if (assigned.contains(dk))
+                    continue;
+                if (foundReg < nregs)
+                    out.push_back({dk.clone(), readChunkVar(chunk, R, nregs, dk, foundReg)});
+                continue;
+            }
+            if (!dv.isUnset())
+                out.push_back({dk.clone(), dv});
+        }
+    }
+}
+
+void syncNestedScriptFrameToCaller(VmImpl &vm, const CallFrame &scriptFrame, CallFrame &caller)
+{
+    if (!scriptFrame.chunk || !scriptFrame.R)
+        return;
+
+    Environment *targetEnv = scriptFrame.scriptScope ? scriptFrame.scriptScope
+                                                     : &vm.host.workspaceEnv();
+    keel::HashSet<keel::StringRef> excluded;
+    for (const auto &gn : scriptFrame.chunk->globalNames)
+        excluded.insert(gn.as_ref());
+    for (const auto &pn : scriptFrame.chunk->persistentNames)
+        excluded.insert(pn.as_ref());
+
+    auto ensureCallerOwnedDynVars = [&]() {
+        if (!caller.ownedDynVars) {
+            caller.ownedDynVars = keel::make_unique<keel::HashMap<keel::String, Value>>();
+            if (caller.dynVars) {
+                for (auto [dk, dv] : *caller.dynVars)
+                    caller.ownedDynVars->put(dk.clone(), dv);
+            }
+            caller.dynVars = caller.ownedDynVars.get();
+        }
+    };
+
+    auto applyToCaller = [&](keel::StringRef vn, const Value &v) {
+        if (excluded.contains(vn))
+            return;
+        if (v.isDeleted()) {
+            targetEnv->remove(vn);
+            if (caller.chunk) {
+                for (const auto &entry : caller.chunk->varMap) {
+                    if (entry.name == vn && entry.reg < caller.nregs) {
+                        writeChunkVar(*caller.chunk, caller.R, caller.nregs,
+                                      entry.name, entry.reg, Value::deleted());
+                        break;
+                    }
+                }
+            }
+            if (caller.dynVars)
+                caller.dynVars->remove(vn);
+            if (caller.env)
+                caller.env->remove(vn);
+            return;
+        }
+        if (v.isUnset())
+            return;
+        targetEnv->setLocal(vn, v);
+        bool wroteReg = false;
+        if (caller.chunk) {
+            for (const auto &entry : caller.chunk->varMap) {
+                if (entry.name == vn && entry.reg < caller.nregs) {
+                    writeChunkVar(*caller.chunk, caller.R, caller.nregs,
+                                  entry.name, entry.reg, v);
+                    wroteReg = true;
+                    break;
+                }
+            }
+        }
+        const bool trackInCallerDyn = !wroteReg
+            || (caller.isScriptFrame && caller.chunk && !caller.chunk->assignedVars.contains(vn));
+        if (trackInCallerDyn) {
+            ensureCallerOwnedDynVars();
+            caller.dynVars->put(keel::String::from(vn), v);
+        } else if (caller.dynVars && caller.dynVars->contains(vn)) {
+            caller.dynVars->put(keel::String::from(vn), v);
+        }
+        if (caller.env && !caller.isScriptFrame)
+            caller.env->setLocal(vn, v);
+    };
+
+    for (const auto &[vn, reg] : scriptFrame.chunk->varMap) {
+        if (reg >= scriptFrame.nregs || excluded.contains(vn.as_ref()))
+            continue;
+        const Value v = readChunkVar(*scriptFrame.chunk, scriptFrame.R, scriptFrame.nregs, vn, reg);
+        if (v.isDeleted())
+            applyToCaller(vn, v);
+        else if (!v.isUnset() && scriptFrame.chunk->assignedVars.contains(vn))
+            applyToCaller(vn, v);
+    }
+    if (scriptFrame.dynVars) {
+        for (auto [dk, dv] : *scriptFrame.dynVars) {
+            if (excluded.contains(dk.as_ref()) || (!dv.isDeleted() && dv.isUnset()))
+                continue;
+            bool inVarMap = false;
+            for (const auto &ve : scriptFrame.chunk->varMap) {
+                if (ve.name == dk) {
+                    inVarMap = true;
+                    break;
+                }
+            }
+            if (!inVarMap)
+                applyToCaller(dk, dv);
+        }
+    }
 }
 
 void exportTopLevelVariables(VmImpl &vm)
@@ -156,11 +273,22 @@ void exportTopLevelVariables(VmImpl &vm)
     if (!fib || fib->frames.empty())
         return;
 
+    for (keel::usize i = fib->frames.size(); i-- > 1u;) {
+        const CallFrame &f = fib->frames[i];
+        if (f.chunk) {
+            exportChunkGlobalsAndPersistents(vm.host, vm.host.globalsEnv(), *f.chunk, f.R,
+                                             f.nregs, f.isScriptFrame);
+            if (f.isScriptFrame)
+                syncNestedScriptFrameToCaller(vm, f, fib->frames[i - 1u]);
+        }
+    }
+
     CallFrame &topFrame = fib->frames[0];
     if (!topFrame.chunk)
         return;
     if (topFrame.isScriptFrame)
-        rebuildLocalVarMap(vm.lastVarMap, *topFrame.chunk, topFrame.R, topFrame.nregs);
+        rebuildLocalVarMap(vm.lastVarMap, *topFrame.chunk, topFrame.R, topFrame.nregs,
+                           topFrame.dynVars);
     exportChunkGlobalsAndPersistents(vm.host, vm.host.globalsEnv(), *topFrame.chunk, topFrame.R,
                                      topFrame.nregs, topFrame.isScriptFrame);
 }
@@ -420,8 +548,13 @@ void flushWorkspaceFrame(VmImpl &vm)
 {
     auto flushOne = [&](const CallFrame &f, const Value *regs, Environment &ws) {
         if (!f.chunk || !regs || f.env) return;
+        keel::HashSet<keel::StringRef> excluded;
+        for (const auto &gn : f.chunk->globalNames)
+            excluded.insert(gn.as_ref());
+        for (const auto &pn : f.chunk->persistentNames)
+            excluded.insert(pn.as_ref());
         for (const auto &entry : f.chunk->varMap) {
-            if (entry.reg < f.nregs) {
+            if (entry.reg < f.nregs && !excluded.contains(entry.name.as_ref())) {
                 if (!whoVisible(vm.host, entry.name, *f.chunk))
                     continue;
                 Value v = readChunkVar(*f.chunk, regs, f.nregs, entry.name, entry.reg);
@@ -429,6 +562,25 @@ void flushWorkspaceFrame(VmImpl &vm)
                     ws.set(entry.name, keel::move(v));
                 else if (v.isDeleted())
                     ws.remove(entry.name);
+            }
+        }
+        if (f.dynVars) {
+            for (const auto &[dk, dv] : *f.dynVars) {
+                if (excluded.contains(dk.as_ref()))
+                    continue;
+                bool inAssignedVarMap = false;
+                for (const auto &entry : f.chunk->varMap) {
+                    if (entry.name == dk && whoVisible(vm.host, entry.name, *f.chunk)) {
+                        inAssignedVarMap = true;
+                        break;
+                    }
+                }
+                if (inAssignedVarMap)
+                    continue;
+                if (!dv.isUnset() && !dv.isDeleted())
+                    ws.set(dk, dv);
+                else if (dv.isDeleted())
+                    ws.remove(dk);
             }
         }
         exportChunkGlobalsAndPersistents(vm.host, vm.host.globalsEnv(), *f.chunk, regs, f.nregs,
@@ -476,11 +628,49 @@ keel::HashMap<keel::String, Value> snapshotFrameVars(VmImpl &vm, Environment *fr
     return out;
 }
 
-void setFrameDynVars(VmImpl &vm, keel::HashMap<keel::String, Value> *dv)
+void applyFrameOverlay(VmImpl &vm, keel::usize depthFromTop,
+                       const keel::HashMap<keel::String, Value> &overlay)
 {
-    if (VmFiber *fib = vm.fibers.current()) {
-        if (!fib->frames.empty())
-            fib->frames.back().dynVars = dv;
+    if (overlay.empty())
+        return;
+    VmFiber *fib = vm.fibers.current();
+    if (!fib || depthFromTop >= fib->frames.size())
+        return;
+    CallFrame &f = fib->frames[fib->frames.size() - 1u - depthFromTop];
+    if (!f.ownedDynVars) {
+        f.ownedDynVars = keel::make_unique<keel::HashMap<keel::String, Value>>();
+        if (f.dynVars) {
+            for (auto [dk, dv] : *f.dynVars)
+                f.ownedDynVars->put(dk.clone(), dv);
+        }
+        f.dynVars = f.ownedDynVars.get();
+    }
+    Environment *scriptEnv = f.isScriptFrame ? &vm.frameScriptEnv(f) : nullptr;
+    for (const auto &[k, v] : overlay) {
+        bool wroteReg = false;
+        if (f.chunk && f.R) {
+            for (const auto &entry : f.chunk->varMap) {
+                if (entry.name == k && entry.reg < f.nregs) {
+                    writeChunkVar(*f.chunk, f.R, f.nregs, entry.name, entry.reg, v);
+                    wroteReg = true;
+                    break;
+                }
+            }
+        }
+        if (v.isDeleted() || v.isUnset()) {
+            f.ownedDynVars->remove(k);
+            if (f.env)
+                f.env->remove(k);
+            if (scriptEnv)
+                scriptEnv->remove(k);
+            continue;
+        }
+        if (!wroteReg || (f.isScriptFrame && f.chunk && !f.chunk->assignedVars.contains(k)))
+            f.ownedDynVars->put(k.clone(), v);
+        if (f.env && !f.isScriptFrame)
+            f.env->setLocal(k, v);
+        if (scriptEnv)
+            scriptEnv->set(k, v);
     }
 }
 

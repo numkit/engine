@@ -161,6 +161,9 @@ const UserFunction *MFileResolver::resolvePrivateMFile(keel::StringRef name)
         suf->sourceFs = rpFsName.clone();
         suf->sourceDir = keel::String::from(parentDir);
         suf->sourceFile = keel::String::from(rpPath);
+        suf->defLine = sf->line;
+        suf->defCol = sf->col;
+        suf->defEndLine = sf->endLine;
         suf->fileSubfuncs = subMap;
         eng_.funcs->putUserFunction(keel::move(subKey), keel::move(suf));
     }
@@ -174,6 +177,9 @@ const UserFunction *MFileResolver::resolvePrivateMFile(keel::StringRef name)
     uf->sourceFs = rpFsName.clone();
     uf->sourceDir = keel::String::from(parentDir);
     uf->sourceFile = keel::String::from(rpPath);
+    uf->defLine = mainFd->line;
+    uf->defCol = mainFd->col;
+    uf->defEndLine = mainFd->endLine;
     uf->fileSubfuncs = subMap;
 
     const UserFunction *raw = uf.get();

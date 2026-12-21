@@ -102,7 +102,8 @@ const UserFunction *MFileResolver::resolveMFile(keel::StringRef name)
         }
         if (!rp.fs || !rp.fs->exists(rp.path))
             continue;
-        keel::StringRef rpPath = rp.path.as_ref();
+        const keel::String canonPath = rp.fs->canonicalPath(rp.path.as_ref());
+        keel::StringRef rpPath = canonPath.as_ref();
         keel::String rpFsName = rp.fs->name();
         {
             keel::String wantFile = keel::format("{}.m", leafName);
@@ -307,8 +308,13 @@ const UserFunction *MFileResolver::resolveMFile(keel::StringRef name)
                     ce.mtimeNs = st->mtimeNs;
                     ce.fileSize = st->size;
                 }
-                ce.sourceCode = keel::move(srcPtr);
+                ce.sourceCode = srcPtr;
                 ce.hasExternal = true;
+                ce.isScript = true;
+                ce.scriptLeafName = leafName.clone();
+                ce.originFs = keel::String::from(rpFsName);
+                ce.originDir = scriptDir.clone();
+                ce.originFile = keel::String::from(rpPath);
                 state_.mFileCache.put(keel::String::from(name), keel::move(ce));
                 eng_.bumpCallCacheEpoch();
                 return nullptr;
@@ -359,6 +365,9 @@ const UserFunction *MFileResolver::resolveMFile(keel::StringRef name)
         func.sourceFs = keel::String::from(rpFsName);
         func.sourceDir = scriptDir.clone();
         func.sourceFile = keel::String::from(rpPath);
+        func.defLine = funcDef->line;
+        func.defCol = funcDef->col;
+        func.defEndLine = funcDef->endLine;
         func.fileSubfuncs = fileSubfuncs;
 
         // Register for VM dispatch (mirrors what execFunctionDef +
@@ -370,6 +379,7 @@ const UserFunction *MFileResolver::resolveMFile(keel::StringRef name)
         // explicitly below so non-VM-backed calls work even when the
         // compiler is unavailable or rejects the chunk.
         auto srcArc = keel::make_arc<const keel::String>(keel::move(content));
+        func.sourceCode = srcArc;
 
         if (eng_.compiler) {
             try {
@@ -420,6 +430,10 @@ const UserFunction *MFileResolver::resolveMFile(keel::StringRef name)
             lf.sourceFs     = keel::String::from(rpFsName);
             lf.sourceDir    = scriptDir.clone();
             lf.sourceFile   = keel::String::from(rpPath);
+            lf.defLine      = sf->line;
+            lf.defCol       = sf->col;
+            lf.defEndLine   = sf->endLine;
+            lf.sourceCode   = srcArc;
             lf.fileSubfuncs = fileSubfuncs;
             eng_.funcs->state().userFuncs.put(subKey.clone(), keel::make_arc<UserFunction>(keel::move(lf)));
             if (eng_.codeReg)

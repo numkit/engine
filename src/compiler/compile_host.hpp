@@ -25,6 +25,7 @@ class CompileScopeView
 public:
     virtual ~CompileScopeView() = default;
     virtual const Value *lookup(keel::StringRef name) const = 0;
+    virtual bool copyScopeGlobalNames(keel::Array<keel::String> &) const { return false; }
 };
 
 class CompileHost

@@ -81,6 +81,12 @@ Value VmImpl::executeImpl(const BytecodeChunk &chunk, const Value *args, keel::u
                 if (!cur->frames.empty()) {
                     if (exportVars)
                         vm_env::exportTopLevelVariables(vm);
+                    if (reentrant) {
+                        if (auto *ctl = vm.debugCtl()) {
+                            for (keel::usize i = 0u; i < cur->frames.size(); ++i)
+                                ctl->popFrame();
+                        }
+                    }
                 }
             }
             vm.fibers.popFiber(vm.host);
@@ -93,8 +99,9 @@ Value VmImpl::executeImpl(const BytecodeChunk &chunk, const Value *args, keel::u
         FiberGuard &operator=(const FiberGuard &) = delete;
     } guard(*this, outer, reentrant);
 
-    ExecStatus status = startExecutionOn(fib, chunk, args, nargs, DebugAction::StepInto,
-                                         scriptScope, callerDynVars);
+    const DebugAction effAction = reentrant ? DebugAction::Continue : DebugAction::StepInto;
+    ExecStatus status = startExecutionOn(fib, chunk, args, nargs, effAction,
+                                         scriptScope, callerDynVars, /*resetDebugState=*/!reentrant);
 
     if (status == ExecStatus::Paused) {
         guard.finish(/*exportVars=*/!reentrant);
@@ -242,8 +249,17 @@ ExecStatus VmImpl::startExecution(const BytecodeChunk &chunk, const Value *args,
     VmFiber &fib = fibers.pushFiber(reentrant);
     ExecStatus status = ExecStatus::Completed;
     try {
-        status = startExecutionOn(fib, chunk, args, nargs, initialAction, nullptr, nullptr);
+        status = startExecutionOn(fib, chunk, args, nargs, initialAction, nullptr, nullptr,
+                                  /*resetDebugState=*/!reentrant);
     } catch (...) {
+        if (!reentrant && !fib.frames.empty())
+            vm_env::exportTopLevelVariables(*this);
+        if (reentrant) {
+            if (auto *ctl = debugCtl()) {
+                for (keel::usize i = 0u; i < fib.frames.size(); ++i)
+                    ctl->popFrame();
+            }
+        }
         fibers.popFiber(host);
         if (outer && fibers.current() == outer)
             vm_env::importFiberGlobals(host, *outer);
@@ -262,7 +278,8 @@ ExecStatus VmImpl::startExecution(const BytecodeChunk &chunk, const Value *args,
 ExecStatus VmImpl::startExecutionOn(VmFiber &fib, const BytecodeChunk &chunk,
                                     const Value *args, keel::usize nargs,
                                     DebugAction initialAction, Environment *scriptScope,
-                                    keel::HashMap<keel::String, Value> *callerDynVars)
+                                    keel::HashMap<keel::String, Value> *callerDynVars,
+                                    bool resetDebugState)
 {
     const keel::u32 nregs = chunk.numRegisters;
     const keel::usize pc = args ? keel::min(nargs, keel::as<keel::usize>(chunk.numParams)) : 0;
@@ -301,7 +318,8 @@ ExecStatus VmImpl::startExecutionOn(VmFiber &fib, const BytecodeChunk &chunk,
     fib.frames.push_back(keel::move(cf));
 
     if (auto *ctl = debugCtl()) {
-        ctl->reset(initialAction);
+        if (resetDebugState)
+            ctl->reset(initialAction);
         DebugCallFrame sf;
         sf.file = fib.frames.back().scriptFile.clone();
         sf.functionName = chunk.name.clone();
@@ -320,6 +338,8 @@ ExecStatus VmImpl::resumeExecution()
 
     if (debug.atErrorPause) {
         keel::UniquePtr<Error> ep = debug.takePausedError();
+        if (VmFiber *cur = fibers.current(); cur && !cur->isReentrantEval && !cur->frames.empty())
+            vm_env::exportTopLevelVariables(*this);
         fibers.popFiber(host);
         if (ep)
             throw keel::move(*ep);
@@ -330,6 +350,8 @@ ExecStatus VmImpl::resumeExecution()
     try {
         status = dispatchLoop();
     } catch (...) {
+        if (VmFiber *cur = fibers.current(); cur && !cur->isReentrantEval && !cur->frames.empty())
+            vm_env::exportTopLevelVariables(*this);
         fibers.popFiber(host);
         if (VmFiber *below = fibers.current())
             vm_env::importFiberGlobals(host, *below);

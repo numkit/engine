@@ -31,6 +31,10 @@ struct UserFunction
     keel::String sourceFs;
     keel::String sourceDir;
     keel::String sourceFile;
+    keel::i32 defLine = 0;
+    keel::i32 defCol = 0;
+    keel::i32 defEndLine = 0;
+    keel::Arc<const keel::String> sourceCode;
     keel::usize numUpvalueCaptures = 0;
     // File-private local subfunction map (bareName -> "mainName>bareName").
     keel::Arc<keel::HashMap<keel::String, keel::String>> fileSubfuncs;
@@ -50,6 +54,10 @@ struct UserFunction
         cp.sourceFs = sourceFs.clone(alloc);
         cp.sourceDir = sourceDir.clone(alloc);
         cp.sourceFile = sourceFile.clone(alloc);
+        cp.defLine = defLine;
+        cp.defCol = defCol;
+        cp.defEndLine = defEndLine;
+        cp.sourceCode = sourceCode;
         cp.numUpvalueCaptures = numUpvalueCaptures;
         cp.fileSubfuncs = fileSubfuncs;
         return cp;

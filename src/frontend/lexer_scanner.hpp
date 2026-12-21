@@ -14,13 +14,18 @@ namespace numkit {
 class LexerScanner
 {
 public:
-    explicit LexerScanner(keel::StringRef source) noexcept : src_(source) {}
+    explicit LexerScanner(keel::StringRef source, keel::i32 initialLine = 1) noexcept
+        : src_(source)
+        , initialLine_(initialLine >= 1 ? initialLine : 1)
+        , line_(initialLine_)
+    {}
 
     keel::Array<Token> tokenize();
 
 private:
     keel::StringRef src_;
     keel::usize pos_ = 0;
+    keel::i32 initialLine_ = 1;
     keel::i32 line_ = 1;
     keel::i32 col_ = 1;
     keel::Array<Token> tokens_;

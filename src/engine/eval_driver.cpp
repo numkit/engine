@@ -417,6 +417,129 @@ Engine::EvalResult EvalDriver::evalFileSourceSafe(keel::StringRef code, bool sup
     return evalSafeImpl(code, /*asFile=*/true, suppressEntryDisplay);
 }
 
+void EvalDriver::registerLocalFunctionsFromContext(keel::StringRef fullFileContext)
+{
+    if (fullFileContext.empty() || !eng_.compiler)
+        return;
+    ASTNodePtr ctxAst;
+    try {
+        Lexer lexer(fullFileContext, 1);
+        auto tokens = lexer.tokenize();
+        Parser parser(keel::move(tokens));
+        ctxAst = parser.parse();
+    } catch (...) {
+        return;
+    }
+    if (!ctxAst || ctxAst->type != NodeType::BLOCK)
+        return;
+    bool hasFunc = false;
+    bool hasStmt = false;
+    for (const auto &c : ctxAst->children) {
+        if (!c)
+            continue;
+        if (c->type == NodeType::FUNCTION_DEF)
+            hasFunc = true;
+        else
+            hasStmt = true;
+    }
+    if (!hasFunc || !hasStmt)
+        return;
+    auto ctxSrc = keel::make_arc<const keel::String>(keel::String::from(fullFileContext));
+    for (const auto &c : ctxAst->children) {
+        if (c && c->type == NodeType::FUNCTION_DEF)
+            eng_.compiler->registerFunction(c.get(), ctxSrc);
+    }
+}
+
+Engine::EvalResult EvalDriver::evalSectionSafe(keel::StringRef snippet, keel::i32 firstLine,
+                                               keel::StringRef fullFileContext)
+{
+    Engine::EvalResult r;
+    auto fillErrorFile = [&]() {
+        if (!r.errorStack.empty() && !r.errorStack[0].file.empty()) {
+            r.errorFile = r.errorStack[0].file.clone();
+        } else if (const keel::String *sf = eng_.session->currentScriptFile(); sf && !sf->empty()) {
+            r.errorFile = sf->clone();
+        }
+    };
+    const keel::i32 effLine = (firstLine >= 1) ? firstLine : 1;
+    try {
+        eng_.session->checkCancelledNow();
+        if (callerDepth() == 0)
+            eng_.session->clearLastErrorStack();
+        eng_.mfiles->refreshStaleMFiles();
+        if (eng_.vm)
+            eng_.vm->flushWorkspaceFrame();
+
+        auto ast = parseCode(snippet, effLine);
+        auto src = keel::make_arc<const keel::String>(keel::String::from(snippet));
+        const bool hasContext = !fullFileContext.empty();
+        if (hasContext)
+            beginScript(ast.get(), src);
+        struct SectionScriptGuard
+        {
+            EvalDriver &ed;
+            bool armed;
+            ~SectionScriptGuard()
+            {
+                if (armed)
+                    ed.endScript();
+            }
+        } secGuard{*this, hasContext};
+        if (hasContext)
+            registerLocalFunctionsFromContext(fullFileContext);
+        rewriteVarHeadedCommands(ast.get());
+
+        auto &sess = *eng_.session;
+        sess.resetClearAllFlag();
+        eng_.vm->clearLastVarMap();
+        auto chunk = eng_.compiler->compile(ast.get(), src);
+        chunk.sourceBaseLine = keel::as<keel::u32>(effLine);
+
+        auto updateTopLevelGlobals = [&]() {
+            for (auto &g : chunk.ownGlobalDecls) {
+                sess.workspaceEnv().declareGlobal(g);
+                if (!sess.globalsEnv().get(g))
+                    sess.globalsEnv().set(g, Value::Empty);
+            }
+        };
+
+        try {
+            r.value = eng_.vm->execute(chunk);
+            syncVMToWorkspace();
+            updateTopLevelGlobals();
+        } catch (...) {
+            syncVMToWorkspace();
+            updateTopLevelGlobals();
+            throw;
+        }
+    } catch (const DebugStopException &) {
+        r.ok = false;
+        r.debugStop = true;
+    } catch (const Error &e) {
+        r.ok = false;
+        r.errorMessage.assign(e.what());
+        r.errorId = keel::String::from(e.identifier().as_ref());
+        r.errorLine = e.line();
+        r.errorCol = e.col();
+        r.errorFunc = keel::String::from(e.funcName().as_ref());
+        r.errorContext = keel::String::from(e.context().as_ref());
+        r.errorStack = eng_.session->takeLastErrorStack();
+        fillErrorFile();
+    } catch (const keel::Exception &e) {
+        r.ok = false;
+        r.errorMessage.assign(e.what());
+        r.errorStack = eng_.session->takeLastErrorStack();
+        fillErrorFile();
+    } catch (...) {
+        r.ok = false;
+        r.errorMessage.assign("Unknown exception");
+        r.errorStack = eng_.session->takeLastErrorStack();
+        fillErrorFile();
+    }
+    return r;
+}
+
 // ============================================================
 // VM → workspaceEnv sync
 // ============================================================
@@ -528,6 +651,15 @@ Value EvalDriver::runAstInScope(ASTNode *ast, const keel::Arc<const keel::String
                     return v;
             }
             return env ? env->get(name) : nullptr;
+        }
+
+        bool copyScopeGlobalNames(keel::Array<keel::String> &out) const override
+        {
+            if (!env)
+                return false;
+            for (const auto &g : env->globalNames())
+                out.push_back(g.clone());
+            return true;
         }
     } scopeView{scope, callerDynPtr};
 

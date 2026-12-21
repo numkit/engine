@@ -257,6 +257,11 @@ Engine::EvalResult Engine::evalFileSourceSafe(keel::StringRef code, bool suppres
 {
     return impl_->eval->evalFileSourceSafe(code, suppressEntryDisplay);
 }
+Engine::EvalResult Engine::evalSectionSafe(keel::StringRef code, keel::u32 firstLine,
+                                           keel::StringRef fullFileContext)
+{
+    return impl_->eval->evalSectionSafe(code, keel::as<keel::i32>(firstLine), fullFileContext);
+}
 
 Value Engine::lastError() const { return impl_->session->lastError(); }
 

@@ -62,12 +62,14 @@ public:
 
     const keel::Array<keel::Pair<keel::String, Value>> &lastVarMap() const;
     void clearLastVarMap();
-    void setFrameDynVars(keel::HashMap<keel::String, Value> *dv);
+    void applyFrameOverlay(keel::usize depthFromTop,
+                           const keel::HashMap<keel::String, Value> &overlay);
 
     struct FrameView
     {
         const BytecodeChunk *chunk = nullptr;
         Value *registers = nullptr;
+        keel::HashMap<keel::String, Value> *dynVars = nullptr;
         bool wasReentrantEval = false;
     };
     FrameView currentFrameView();

@@ -550,7 +550,7 @@ enter_frame:
                 goto enter_frame;
             case OpCode::RET_EMPTY:
             case OpCode::HALT:
-                if (frame.isScriptFrame)
+                if (frame.isScriptFrame && fib.frames.size() <= 1u)
                     fib.explicitScriptReturn = true;
                 fib.returnBuf.clear();
                 popCallFrame(Value());
@@ -588,7 +588,8 @@ enter_frame:
             && dispatchTryCatch(mle.what(), id.as_ref()))
             goto enter_frame;
         vm_exec::enrichError(*this, mle, ip, chunk);
-        if (debug.stopOnError && debugCtl()) {
+        if (debug.stopOnError && debugCtl()
+            && id != "numkit:interrupted" && id != "numkit:ExecutionTimeout") {
             keel::String msgCopy = keel::String::from(mle.what());
             debug.enterErrorPause(keel::move(mle), msgCopy);
             return ExecStatus::Paused;

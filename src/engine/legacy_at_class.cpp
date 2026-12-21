@@ -94,6 +94,9 @@ keel::Arc<UserFunction> parseAtMethodBody(keel::UniquePtr<ASTNode> ast,
         suf->sourceFs = keel::String::from(fsName);
         suf->sourceDir = keel::String::from(atDir);
         suf->sourceFile = keel::String::from(filePath);
+        suf->defLine = sf->line;
+        suf->defCol = sf->col;
+        suf->defEndLine = sf->endLine;
         suf->fileSubfuncs = subMap;
         subfuncsOut.push_back(keel::move(suf));
     }
@@ -108,6 +111,9 @@ keel::Arc<UserFunction> parseAtMethodBody(keel::UniquePtr<ASTNode> ast,
     uf->sourceFs = keel::String::from(fsName);
     uf->sourceDir = keel::String::from(atDir);
     uf->sourceFile = keel::String::from(filePath);
+    uf->defLine = mainFd->line;
+    uf->defCol = mainFd->col;
+    uf->defEndLine = mainFd->endLine;
     uf->fileSubfuncs = subMap;
     return uf;
 }

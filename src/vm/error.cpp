@@ -78,9 +78,12 @@ bool VmImpl::dispatchTryCatch(keel::StringRef msg, keel::StringRef identifier)
     // Unwind call frames to the handler's frame (exception may propagate across calls)
     while (fib.frames.size() > th.frameIndex + 1) {
         CallFrame &f = fib.frames.back();
+        const bool hadLocalScriptScope = f.hasLocalScriptScope;
         if (f.chunk) {
             vm_env::exportChunkGlobalsAndPersistents(host, host.globalsEnv(), *f.chunk, f.R, f.nregs,
                                                      f.isScriptFrame);
+            if (f.isScriptFrame && fib.frames.size() >= 2u)
+                vm_env::syncNestedScriptFrameToCaller(*this, f, fib.frames[fib.frames.size() - 2u]);
         }
         // Drop the unwound frames' provenance pushes: the lowest unwound
         // frame's originDepth is the cut point — entries below it belong to
@@ -100,6 +103,8 @@ bool VmImpl::dispatchTryCatch(keel::StringRef msg, keel::StringRef identifier)
                 f.R[i] = Value();
         fib.regStackTop = f.regBase;
         fib.frames.pop_back();
+        if (hadLocalScriptScope)
+            host.endScriptScope();
         if (host.hasPendingFinalizers())
             host.drainUnreferencedFinalizers();
     }

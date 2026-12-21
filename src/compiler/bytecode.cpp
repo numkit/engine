@@ -33,6 +33,8 @@ BytecodeChunk BytecodeChunk::clone(keel::Allocator *alloc) const
     cp.sourceMap = sourceMap.clone(alloc);
     cp.sourceCode = sourceCode;
     cp.sourceCodeFp = sourceCodeFp;
+    cp.sourceBaseLine = sourceBaseLine;
+    cp.hasBlockFusion = hasBlockFusion;
     cp.isAnonymous = isAnonymous;
     cp.narginReg = narginReg;
     cp.nargoutReg = nargoutReg;

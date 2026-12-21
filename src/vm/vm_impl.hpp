@@ -51,7 +51,8 @@ struct VmImpl
     ExecStatus startExecutionOn(VmFiber &fib, const BytecodeChunk &chunk,
                                 const Value *args, keel::usize nargs,
                                 DebugAction initialAction, Environment *scriptScope,
-                                keel::HashMap<keel::String, Value> *callerDynVars);
+                                keel::HashMap<keel::String, Value> *callerDynVars,
+                                bool resetDebugState = true);
     ExecStatus resumeExecution();
     void abortPausedExecution();
     keel::Array<Value> callReentrant(const BytecodeChunk &chunk,
@@ -73,6 +74,13 @@ struct VmImpl
                        bool allowTieredJit = true, bool packCsl = false,
                        const keel::Arc<BytecodeChunk> *knownOwner = nullptr);
     void popCallFrame(Value retVal);
+    bool tryInvokeNestedScript(keel::StringRef funcName, keel::usize nargs,
+                               keel::usize nargout, bool isMulti,
+                               keel::u16 dstReg, const Instruction *nextIp,
+                               Value *&R);
+    bool tryInvokeRunScript(keel::StringRef userPath, keel::usize nargout,
+                            bool isMulti, keel::u16 dstReg,
+                            const Instruction *nextIp, Value *&R);
     void requestCallerFrameReturn() noexcept;
     bool consumePendingInlineEvalReturn();
     bool startContinuation(keel::Arc<VmContinuation> cont);

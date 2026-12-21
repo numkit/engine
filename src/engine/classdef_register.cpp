@@ -278,6 +278,9 @@ void ClassSystem::registerClassDefImpl(const ASTNode *cd, keel::StringRef qualif
             uf->sourceFs = keel::String::from(fsName);
             uf->sourceDir = keel::String::from(scriptDir);
             uf->sourceFile = keel::String::from(scriptFile);
+            uf->defLine = child->line;
+            uf->defCol = child->col;
+            uf->defEndLine = child->endLine;
             const keel::String &mn = child->strValue;
             if (mn.starts_with("get.")) {
                 desc->getters.put(keel::String::from(mn.substr(4)), uf);

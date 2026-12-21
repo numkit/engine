@@ -44,8 +44,11 @@ struct CallFrame
     bool isCtor = false;
     bool isScriptFrame = false;
     bool packCsl = false;
+    bool returnScriptAns = false;
+    bool hasLocalScriptScope = false;
 
     keel::HashMap<keel::String, Value> *dynVars = nullptr;
+    keel::UniquePtr<keel::HashMap<keel::String, Value>> ownedDynVars;
     Environment *scriptScope = nullptr;
     keel::UniquePtr<Environment> env;
     keel::Array<keel::String> callerArgNames;
@@ -197,6 +200,10 @@ public:
             return;
         keel::UniquePtr<VmFiber> fib = keel::move(active_.back());
         active_.pop_back();
+        for (keel::usize i = fib->frames.size(); i-- > 0u;) {
+            if (fib->frames[i].hasLocalScriptScope)
+                host.endScriptScope();
+        }
         if (!fib->frames.empty())
             host.truncateScriptOrigins(fib->frames.front().originDepth);
         fib->reset();

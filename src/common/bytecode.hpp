@@ -76,6 +76,8 @@ struct BytecodeChunk
     keel::Array<SourceLoc> sourceMap;
     keel::Arc<const keel::String> sourceCode;
     CachedSourceFingerprint sourceCodeFp;
+    keel::u32 sourceBaseLine = 1u;
+    bool hasBlockFusion = false;
     bool isAnonymous = false;
 
     keel::u64 sourceFingerprint() const noexcept

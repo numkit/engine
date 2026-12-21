@@ -99,6 +99,8 @@ public:
     };
     EvalResult evalSafe(keel::StringRef code);
     EvalResult evalFileSourceSafe(keel::StringRef code, bool suppressEntryDisplay = false);
+    EvalResult evalSectionSafe(keel::StringRef code, keel::u32 firstLine,
+                               keel::StringRef fullFileContext = {});
 
     Value lastError() const;
 

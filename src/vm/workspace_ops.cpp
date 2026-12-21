@@ -44,6 +44,10 @@ keel::Optional<Value> lookupDynamicVar(const VmImpl &vm, const BytecodeChunk &ch
     } else if (frame.env) {
         if (const Value *lv = frame.env->getLocal(name); lv && !lv->isUnset() && !lv->isDeleted())
             return *lv;
+        if (frame.env->isGlobal(name)) {
+            if (const Value *gv = vm.host.globalsEnv().get(name); gv && !gv->isUnset() && !gv->isDeleted())
+                return *gv;
+        }
     }
     if (checkParentFunc && !chunk.parentFuncName.empty()) {
         keel::Optional<Value> foundVal;
@@ -83,8 +87,11 @@ const Value *findDynLocalVar(const VmImpl &vm, const BytecodeChunk &chunk,
                              const CallFrame &frame, const Value *R,
                              const keel::String &name)
 {
-    if (!frame.dynVars && !(frame.env && frame.env->hasLocals()) && !frame.isScriptFrame)
+    if (!frame.dynVars
+        && !(frame.env && (frame.env->hasLocals() || !frame.env->globalNames().empty()))
+        && !frame.isScriptFrame) {
         return nullptr;
+    }
     if (chunk.assignedVars.contains(name)) {
         for (const auto &[vn, reg] : chunk.varMap) {
             if (vn == name && reg < chunk.numRegisters) {
@@ -104,8 +111,12 @@ const Value *findDynLocalVar(const VmImpl &vm, const BytecodeChunk &chunk,
     if (frame.isScriptFrame) {
         Environment &scopeEnv = vm.frameScriptEnv(frame);
         dynLocal = scopeEnv.getLocal(name);
+        if (!dynLocal && scopeEnv.isGlobal(name))
+            dynLocal = vm.host.globalsEnv().get(name);
     } else if (frame.env) {
         dynLocal = frame.env->getLocal(name);
+        if (!dynLocal && frame.env->isGlobal(name))
+            dynLocal = vm.host.globalsEnv().get(name);
     }
     if (dynLocal && (dynLocal->isUnset() || dynLocal->isDeleted()))
         return nullptr;

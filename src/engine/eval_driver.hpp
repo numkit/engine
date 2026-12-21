@@ -53,6 +53,8 @@ public:
                    keel::MutArrayRef<Value> outs, bool suppressTopLevelDisplay = false);
     Engine::EvalResult evalSafe(keel::StringRef code);
     Engine::EvalResult evalFileSourceSafe(keel::StringRef code, bool suppressEntryDisplay = false);
+    Engine::EvalResult evalSectionSafe(keel::StringRef snippet, keel::i32 firstLine,
+                                       keel::StringRef fullFileContext = {});
 
     Value evalBaseImpl(keel::StringRef code, bool suppressTopLevelDisplay, keel::String *outFileEntry,
                        bool *outReturnedEarly = nullptr);
@@ -70,7 +72,8 @@ public:
     Value runOneChunk(const ASTNode *ast, keel::Arc<const keel::String> src,
                       bool *outReturnedEarly = nullptr);
     void rewriteVarHeadedCommands(ASTNode *root);
-    keel::UniquePtr<ASTNode> parseCode(keel::StringRef code);
+    keel::UniquePtr<ASTNode> parseCode(keel::StringRef code, keel::i32 initialLine = 1);
+    void registerLocalFunctionsFromContext(keel::StringRef fullFileContext);
 
     ExecStatus debugResume(DebugAction action);
     keel::Array<CallStackFrame> captureCallStack() const;

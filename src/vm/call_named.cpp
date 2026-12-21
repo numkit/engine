@@ -174,6 +174,14 @@ bool execCallNamedSingleSpan(VmImpl &vm, keel::u16 dstReg, keel::i32 funcIdx,
         return true;
     }
 
+    if (!firstArgIsObj && vm.tryInvokeNestedScript(funcName, NF, nargoutVal, false, dstReg, ip + 1, R))
+        return true;
+
+    if (!firstArgIsObj && !hasImports && funcName == "run" && NF == 1u && AB[0].isText()
+        && vm.tryInvokeRunScript(AB[0].toString(), nargoutVal, false, dstReg, ip + 1, R)) {
+        return true;
+    }
+
     CallbackBuiltin *cb = vm.host.callbackBuiltin(funcName);
     if (cb) {
         if (NF >= 1u && !hasImports && funcName == "feval" && AB[0].isFuncHandle()) {
@@ -199,7 +207,8 @@ bool execCallNamedSingleSpan(VmImpl &vm, keel::u16 dstReg, keel::i32 funcIdx,
     }
 
     if (const ExternalFunc *fnPtr = vm.host.findExternal(funcName, vm_env::currentCallEnv(vm))) {
-        if (!cb && !hasImports && originStable && !firstArgIsObj && !vm.host.findClass(funcName)) {
+        if (!cb && !hasImports && originStable && !firstArgIsObj && !vm.host.findClass(funcName)
+            && funcName != "run") {
             if (funcIdx >= keel::as<keel::i32>(resolvedFuncs.size()))
                 resolvedFuncs.resize(funcIdx + 1);
             resolvedFuncs[funcIdx] = {nullptr, fnPtr, curEpoch};
@@ -411,6 +420,9 @@ bool execCallNamedMultiSpan(VmImpl &vm, keel::u16 outBase, keel::i32 funcIdx,
                          foundArc ? &foundArc : nullptr);
         return true;
     }
+
+    if (!firstArgIsObj && vm.tryInvokeNestedScript(funcName, NF, nout, true, outBase, ip + 1, R))
+        return true;
 
     if (!packCsl && !hasImports && NF >= 1u && funcName == "feval" && AB[0].isFuncHandle()) {
         if (originStable && !firstArgIsObj && !vm.host.findClass(funcName)) {

@@ -30,10 +30,10 @@
 
 namespace numkit {
 
-keel::UniquePtr<ASTNode> EvalDriver::parseCode(keel::StringRef code)
+keel::UniquePtr<ASTNode> EvalDriver::parseCode(keel::StringRef code, keel::i32 initialLine)
 {
     try {
-        Lexer lexer(code);
+        Lexer lexer(code, initialLine);
         auto tokens = lexer.tokenize();
         Parser parser(keel::move(tokens));
         return parser.parse();

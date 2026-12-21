@@ -46,6 +46,22 @@ void DebugWorkspace::bindVMFrame(VM &vm, Engine &engine, keel::usize depthFromTo
     // emits a write for. Built-ins gain visibility only when this set (or
     // the runtime shadow set) contains them.
     assignedInFrame_ = frame.chunk->assignedVars.clone();
+
+    // Also bind live dynamic frame variables (e.g. created by a nested script,
+    // `eval`, or prior debug-console overlay in this frame). `frame.dynVars`
+    // does not rehash while paused (new console names enter `overlay_`), so
+    // slot pointers stay stable for the duration of the pause.
+    if (frame.dynVars != nullptr) {
+        for (const auto &kv : *frame.dynVars) {
+            Value *slot = frame.dynVars->get(kv.key);
+            if (!slot)
+                continue;
+            if (!framePtrs_.contains(kv.key))
+                framePtrs_.put(kv.key.clone(), slot);
+            if (!slot->isUnset() && !slot->isDeleted() && !assignedInFrame_.contains(kv.key))
+                assignedInFrame_.insert(kv.key.clone());
+        }
+    }
 }
 
 void DebugWorkspace::unbindFrame()

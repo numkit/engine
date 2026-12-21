@@ -100,11 +100,12 @@ struct Token
 class Lexer
 {
 public:
-    explicit Lexer(keel::StringRef source);
+    explicit Lexer(keel::StringRef source, keel::i32 initialLine = 1);
     keel::Array<Token> tokenize();
 
 private:
     keel::String src_;
+    keel::i32 initialLine_ = 1;
 };
 
 } // namespace numkit
