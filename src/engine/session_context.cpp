@@ -404,6 +404,38 @@ void SessionContext::clearScreen()
         state_.clearScreenFunc();
 }
 
+void SessionContext::setDrawnowHook(sys::DrawnowHookFn f) { drawnowHook_ = keel::move(f); }
+
+sys::DrawnowHookFn SessionContext::swapDrawnowHook(sys::DrawnowHookFn f)
+{
+    sys::DrawnowHookFn prev = keel::move(drawnowHook_);
+    drawnowHook_ = keel::move(f);
+    return prev;
+}
+
+void SessionContext::notifyDrawnow(sys::DrawnowMode mode, bool allowCallbacks)
+{
+    checkCancelledNow();
+    if (drawnowHook_)
+        drawnowHook_(mode, allowCallbacks);
+}
+
+void SessionContext::setIdleSliceHook(sys::IdleSliceHookFn f) { idleSliceHook_ = keel::move(f); }
+
+sys::IdleSliceHookFn SessionContext::swapIdleSliceHook(sys::IdleSliceHookFn f)
+{
+    sys::IdleSliceHookFn prev = keel::move(idleSliceHook_);
+    idleSliceHook_ = keel::move(f);
+    return prev;
+}
+
+void SessionContext::notifyIdleSlice()
+{
+    checkCancelledNow();
+    if (idleSliceHook_)
+        idleSliceHook_();
+}
+
 void SessionContext::setOutputFunc(OutputFunc f) { outputFunc_ = keel::move(f); }
 
 SessionContext::OutputFunc SessionContext::swapOutputFunc(OutputFunc f)

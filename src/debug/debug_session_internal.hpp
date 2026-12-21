@@ -72,8 +72,10 @@ struct DebugSession::Impl
     Value lastEvalValue;
     keel::String outputBuf;
     Engine::OutputFunc savedOutputFunc;
+    Engine::OutputFunc liveOutputFunc;
     bool clearScreenPending = false;
     Engine::ClearScreenFunc savedClearScreenFunc;
+    Engine::ClearScreenFunc liveClearScreenFunc;
 
     explicit Impl(Engine &eng);
 

@@ -285,6 +285,21 @@ Engine::ClearScreenFunc Engine::swapClearScreenFunc(ClearScreenFunc f)
     return impl_->session->swapClearScreenFunc(keel::move(f));
 }
 void Engine::clearScreen() { impl_->session->clearScreen(); }
+void Engine::setDrawnowHook(sys::DrawnowHookFn f) { impl_->session->setDrawnowHook(keel::move(f)); }
+sys::DrawnowHookFn Engine::swapDrawnowHook(sys::DrawnowHookFn f)
+{
+    return impl_->session->swapDrawnowHook(keel::move(f));
+}
+void Engine::notifyDrawnow(sys::DrawnowMode mode, bool allowCallbacks)
+{
+    impl_->session->notifyDrawnow(mode, allowCallbacks);
+}
+void Engine::setIdleSliceHook(sys::IdleSliceHookFn f) { impl_->session->setIdleSliceHook(keel::move(f)); }
+sys::IdleSliceHookFn Engine::swapIdleSliceHook(sys::IdleSliceHookFn f)
+{
+    return impl_->session->swapIdleSliceHook(keel::move(f));
+}
+void Engine::notifyIdleSlice() { impl_->session->notifyIdleSlice(); }
 void Engine::setOutputFunc(OutputFunc f) { impl_->session->setOutputFunc(keel::move(f)); }
 Engine::OutputFunc Engine::swapOutputFunc(OutputFunc f) { return impl_->session->swapOutputFunc(keel::move(f)); }
 void Engine::setInputProvider(InputProvider p) { impl_->session->setInputProvider(keel::move(p)); }

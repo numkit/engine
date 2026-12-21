@@ -107,13 +107,23 @@ keel::String DebugSession::Impl::runInDebugScope(keel::StringRef code, bool appl
         if (prevEvalOut)
             engine.setOutputFunc(keel::move(prevEvalOut));
         else
-            engine.setOutputFunc([this](keel::StringRef s) { outputBuf.append(s); });
+            engine.setOutputFunc([this](keel::StringRef s) {
+                if (liveOutputFunc) {
+                    liveOutputFunc(s);
+                } else {
+                    outputBuf.append(s);
+                }
+            });
         if (prevEvalClear) {
             engine.setClearScreenFunc(keel::move(prevEvalClear));
         } else {
             engine.setClearScreenFunc([this]() {
                 outputBuf.clear();
-                clearScreenPending = true;
+                if (liveClearScreenFunc) {
+                    liveClearScreenFunc();
+                } else {
+                    clearScreenPending = true;
+                }
             });
         }
         eimpl.session->setDebugHook(&controller);

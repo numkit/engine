@@ -126,6 +126,8 @@ public:
     void setClearScreenFunc(ClearScreenFunc f);
     ClearScreenFunc swapClearScreenFunc(ClearScreenFunc f);
     void clearScreen() override;
+    void setDrawnowHook(sys::DrawnowHookFn f); sys::DrawnowHookFn swapDrawnowHook(sys::DrawnowHookFn f); void notifyDrawnow(sys::DrawnowMode mode, bool allowCallbacks = true) override;
+    void setIdleSliceHook(sys::IdleSliceHookFn f); sys::IdleSliceHookFn swapIdleSliceHook(sys::IdleSliceHookFn f); void notifyIdleSlice() override;
 
     using OutputFunc = keel::Function<void(keel::StringRef)>;
     void setOutputFunc(OutputFunc f);

@@ -249,6 +249,22 @@ public:
         engine_.registerVarDeclCommand(cmdName, keel::move(fn));
     }
 
+    void checkCancelled() const override {
+        engine_.checkCancelled();
+    }
+
+    bool isCancelRequested() const noexcept override {
+        return engine_.isCancelRequested();
+    }
+
+    void notifyDrawnow(sys::DrawnowMode mode, bool allowCallbacks) override {
+        engine_.notifyDrawnow(mode, allowCallbacks);
+    }
+
+    void notifyIdleSlice() override {
+        engine_.notifyIdleSlice();
+    }
+
 private:
     Engine &engine_;
     keel::String prefixNs_;

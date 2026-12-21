@@ -45,10 +45,14 @@ void builtin_pause(keel::ArrayRef<Value> args, keel::usize nargout,
     const keel::f64 s = args.empty() ? 0.0 : args[0].toScalar();
     auto *sess = engineImpl(eng).session.get();
     sess->checkCancelledNow();
+    if (wasEnabled) {
+        eng.notifyDrawnow(sys::DrawnowMode::Full, true);
+    }
     if (wasEnabled && s > 0.0) {
         if (keel::is_inf(s)) {
             for (;;) {
                 sess->checkCancelledNow();
+                eng.notifyIdleSlice();
                 keel::sleep_ms(10u);
             }
         }
@@ -57,6 +61,7 @@ void builtin_pause(keel::ArrayRef<Value> args, keel::usize nargout,
         const keel::u64 targetNs = startNs + keel::as<keel::u64>(clampedSec * 1e9);
         for (;;) {
             sess->checkCancelledNow();
+            eng.notifyIdleSlice();
             const keel::u64 nowNs = keel::monotonic_ns();
             if (nowNs >= targetNs) {
                 break;

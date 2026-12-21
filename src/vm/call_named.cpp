@@ -43,6 +43,14 @@ struct RegDestContinuation : VmContinuation
     }
 };
 
+bool isCallableSubsrefObject(VmImpl &vm, const Value &v)
+{
+    if (!v.isObject() || vm.host.shouldBypassCustomSubs(objects::classNameRef(v)))
+        return false;
+    const BuiltinClass *cls = vm.host.findClass(objects::classNameRef(v));
+    return cls != nullptr && static_cast<bool>(cls->subsref);
+}
+
 } // namespace
 
 bool execCallNamedResolvedSingle(VmImpl &vm, keel::u16 dstReg, keel::i32 funcIdx,
@@ -278,10 +286,12 @@ bool execCallNamedResolvedSingle(VmImpl &vm, keel::u16 dstReg, keel::i32 funcIdx
             return execCallIndirectSpan(vm, cur, dstReg, AB, NF, R, frame, ip);
         }
     }
-    if (dot == keel::kInvalidIndex && NF > 0) {
+    if (dot == keel::kInvalidIndex) {
         if (auto varOpt = vm_env::lookupDynamicVar(vm, chunk, frame, R, funcName, /*checkParentFunc=*/true)) {
-            Value target = keel::move(*varOpt);
-            return execCallIndirectSpan(vm, target, dstReg, AB, NF, R, frame, ip);
+            if (NF > 0 || varOpt->isFuncHandle() || isCallableSubsrefObject(vm, *varOpt)) {
+                Value target = keel::move(*varOpt);
+                return execCallIndirectSpan(vm, target, dstReg, AB, NF, R, frame, ip);
+            }
         }
     }
 
@@ -301,7 +311,7 @@ bool execCallNamedSingleSpan(VmImpl &vm, keel::u16 dstReg, keel::i32 funcIdx,
 
     if (const Value *dynLocal = vm_env::findDynLocalVar(vm, chunk, frame, R, funcName)) {
         Value target = *dynLocal;
-        if (NF == 0 && !target.isFuncHandle()) {
+        if (NF == 0 && !target.isFuncHandle() && !isCallableSubsrefObject(vm, target)) {
             R[dstReg] = keel::move(target);
             return false;
         }
@@ -343,31 +353,43 @@ bool execCallNamedMultiSpan(VmImpl &vm, keel::u16 outBase, keel::i32 funcIdx,
             R[outBase + i] = keel::move(outPtr[i]);
     };
 
-    if (const Value *dynLocal = vm_env::findDynLocalVar(vm, chunk, frame, R, funcName);
-        dynLocal && dynLocal->isFuncHandle()) {
-        const Value fh = *dynLocal;
-        const keel::usize ncaps = fn_handle::captureCount(fh);
-        const keel::StringRef hName = fn_handle::nameRef(fh);
-        const keel::usize totalCargs = NF + ncaps;
-        Value smallCargs[16];
-        keel::Array<Value> bigCargs;
-        Value *cargsPtr = (totalCargs <= 16u) ? smallCargs : (bigCargs.resize(totalCargs), bigCargs.data());
-        for (keel::usize i = 0; i < NF; ++i) cargsPtr[i] = AB[i];
-        for (keel::usize i = 0; i < ncaps; ++i) cargsPtr[NF + i] = fn_handle::capture(fh, i);
-        if (keel::Arc<BytecodeChunk> fcArc = vm.host.code().findArc(hName)) {
-            frame.ip = ip + 1;
-            vm.activeFiber().returnBuf.clear();
-            vm.pushCallFrame(*fcArc, cargsPtr, totalCargs, 0, nout, true, outBase, nout,
-                             {}, false, nullptr, true, packCsl, &fcArc);
-            return true;
-        }
-        if (const ExternalFunc *fp = vm.host.findExternal(hName, vm_env::currentCallEnv(vm))) {
+    if (const Value *dynLocal = vm_env::findDynLocalVar(vm, chunk, frame, R, funcName)) {
+        if (dynLocal->isFuncHandle()) {
+            const Value fh = *dynLocal;
+            const keel::usize ncaps = fn_handle::captureCount(fh);
+            const keel::StringRef hName = fn_handle::nameRef(fh);
+            const keel::usize totalCargs = NF + ncaps;
+            Value smallCargs[16];
+            keel::Array<Value> bigCargs;
+            Value *cargsPtr = (totalCargs <= 16u) ? smallCargs : (bigCargs.resize(totalCargs), bigCargs.data());
+            for (keel::usize i = 0; i < NF; ++i) cargsPtr[i] = AB[i];
+            for (keel::usize i = 0; i < ncaps; ++i) cargsPtr[NF + i] = fn_handle::capture(fh, i);
+            if (keel::Arc<BytecodeChunk> fcArc = vm.host.code().findArc(hName)) {
+                frame.ip = ip + 1;
+                vm.activeFiber().returnBuf.clear();
+                vm.pushCallFrame(*fcArc, cargsPtr, totalCargs, 0, nout, true, outBase, nout,
+                                 {}, false, nullptr, true, packCsl, &fcArc);
+                return true;
+            }
+            if (const ExternalFunc *fp = vm.host.findExternal(hName, vm_env::currentCallEnv(vm))) {
+                Value smallOb[8];
+                keel::Array<Value> bigOb;
+                Value *obPtr = (nout <= 8) ? smallOb : (bigOb.resize(nout), bigOb.data());
+                CallContext ctx = vm.host.makeCallContext(vm_env::currentCallEnv(vm));
+                (*fp)(keel::ArrayRef<Value>(cargsPtr, NF), nout,
+                      keel::MutArrayRef<Value>(obPtr, nout), ctx);
+                writeMultiOutputs(obPtr);
+                return false;
+            }
+        } else if (isCallableSubsrefObject(vm, *dynLocal)) {
+            Value selfCopy = *dynLocal;
+            const BuiltinClass *cls = vm.host.findClass(objects::classNameRef(selfCopy));
             Value smallOb[8];
             keel::Array<Value> bigOb;
             Value *obPtr = (nout <= 8) ? smallOb : (bigOb.resize(nout), bigOb.data());
             CallContext ctx = vm.host.makeCallContext(vm_env::currentCallEnv(vm));
-            (*fp)(keel::ArrayRef<Value>(cargsPtr, NF), nout,
-                  keel::MutArrayRef<Value>(obPtr, nout), ctx);
+            cls->subsref(selfCopy, keel::ArrayRef<Value>(AB, NF), nout,
+                         keel::MutArrayRef<Value>(obPtr, nout), ctx);
             writeMultiOutputs(obPtr);
             return false;
         }
@@ -496,6 +518,20 @@ bool execCallNamedMultiSpan(VmImpl &vm, keel::u16 outBase, keel::i32 funcIdx,
         (*fnPtr)(keel::ArrayRef<Value>(AB, NF), nout,
                  keel::MutArrayRef<Value>(outPtr, nout), ctx);
         writeMultiOutputs(outPtr);
+        return false;
+    }
+
+    if (const auto dynOpt = vm_env::lookupDynamicVar(vm, chunk, frame, R, funcName, /*checkParentFunc=*/true);
+        dynOpt && isCallableSubsrefObject(vm, *dynOpt)) {
+        Value selfCopy = *dynOpt;
+        const BuiltinClass *cls = vm.host.findClass(objects::classNameRef(selfCopy));
+        Value smallOb[8];
+        keel::Array<Value> bigOb;
+        Value *obPtr = (nout <= 8) ? smallOb : (bigOb.resize(nout), bigOb.data());
+        CallContext ctx = vm.host.makeCallContext(vm_env::currentCallEnv(vm));
+        cls->subsref(selfCopy, keel::ArrayRef<Value>(AB, NF), nout,
+                     keel::MutArrayRef<Value>(obPtr, nout), ctx);
+        writeMultiOutputs(obPtr);
         return false;
     }
 

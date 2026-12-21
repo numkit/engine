@@ -6,6 +6,7 @@
 
 #include <keel/array.h>
 #include <keel/core.h>
+#include <keel/function.h>
 #include <keel/ref.h>
 #include <keel/smart_ptr.h>
 #include <keel/string.h>
@@ -125,6 +126,13 @@ public:
 
     Snapshot snapshot() const;
     keel::String eval(keel::StringRef code);
+    /// Installs live output/clear-screen hooks invoked immediately during execution.
+    /// @param onOutput Callback invoked for each emitted text chunk.
+    /// @param onClearScreen Callback invoked on clear screen.
+    void setLiveStreamHooks(keel::Function<void(keel::StringRef)> onOutput,
+                            keel::Function<void()> onClearScreen);
+    /// Clears any installed live output/clear-screen hooks, reverting to buffered output.
+    void clearLiveStreamHooks() noexcept;
     keel::String takeOutput();
     bool takeClearScreen() noexcept;
 

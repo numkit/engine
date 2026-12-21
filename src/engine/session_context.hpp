@@ -178,6 +178,12 @@ public:
     void setClearScreenFunc(ClearScreenFunc f);
     ClearScreenFunc swapClearScreenFunc(ClearScreenFunc f);
     void clearScreen();
+    void setDrawnowHook(sys::DrawnowHookFn f);
+    sys::DrawnowHookFn swapDrawnowHook(sys::DrawnowHookFn f);
+    void notifyDrawnow(sys::DrawnowMode mode, bool allowCallbacks = true);
+    void setIdleSliceHook(sys::IdleSliceHookFn f);
+    sys::IdleSliceHookFn swapIdleSliceHook(sys::IdleSliceHookFn f);
+    void notifyIdleSlice();
     void setOutputFunc(OutputFunc f);
     OutputFunc swapOutputFunc(OutputFunc f);
     const OutputFunc &outputFunc() const noexcept { return outputFunc_; }
@@ -246,6 +252,8 @@ public:
     SessionState state_;
     OutputFunc outputFunc_;
     InputProvider inputProvider_;
+    sys::DrawnowHookFn drawnowHook_;
+    sys::IdleSliceHookFn idleSliceHook_;
     TieredJitHook tieredJitHook_;
     TieredJitFastHook tieredJitFastHook_;
     TreeFusionMatchFn treeFusionMatchFn_;

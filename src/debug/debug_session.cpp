@@ -311,11 +311,20 @@ ExecStatus DebugSession::startSection(keel::StringRef code, keel::u32 firstLine,
     impl_->clearScreenPending = false;
     impl_->ws.reset();
 
-    impl_->savedOutputFunc = impl_->engine.swapOutputFunc(
-        [this](keel::StringRef s) { impl_->outputBuf.append(s); });
+    impl_->savedOutputFunc = impl_->engine.swapOutputFunc([this](keel::StringRef s) {
+        if (impl_->liveOutputFunc) {
+            impl_->liveOutputFunc(s);
+        } else {
+            impl_->outputBuf.append(s);
+        }
+    });
     impl_->savedClearScreenFunc = impl_->engine.swapClearScreenFunc([this]() {
         impl_->outputBuf.clear();
-        impl_->clearScreenPending = true;
+        if (impl_->liveClearScreenFunc) {
+            impl_->liveClearScreenFunc();
+        } else {
+            impl_->clearScreenPending = true;
+        }
     });
     eimpl.session->setDebugHook(&impl_->controller);
     impl_->active = true;
@@ -489,6 +498,19 @@ void DebugSession::setStopOnError(bool enabled)
     eimpl.session->setStopOnError(enabled);
     if (eimpl.vm)
         eimpl.vm->setStopOnError(enabled);
+}
+
+void DebugSession::setLiveStreamHooks(keel::Function<void(keel::StringRef)> onOutput,
+                                      keel::Function<void()> onClearScreen)
+{
+    impl_->liveOutputFunc = keel::move(onOutput);
+    impl_->liveClearScreenFunc = keel::move(onClearScreen);
+}
+
+void DebugSession::clearLiveStreamHooks() noexcept
+{
+    impl_->liveOutputFunc = nullptr;
+    impl_->liveClearScreenFunc = nullptr;
 }
 
 } // namespace numkit
