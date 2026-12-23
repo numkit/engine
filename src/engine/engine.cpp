@@ -300,6 +300,11 @@ sys::IdleSliceHookFn Engine::swapIdleSliceHook(sys::IdleSliceHookFn f)
     return impl_->session->swapIdleSliceHook(keel::move(f));
 }
 void Engine::notifyIdleSlice() { impl_->session->notifyIdleSlice(); }
+void Engine::setCancelPollHook(sys::CancelPollHookFn f) { impl_->session->setCancelPollHook(keel::move(f)); }
+sys::CancelPollHookFn Engine::swapCancelPollHook(sys::CancelPollHookFn f)
+{
+    return impl_->session->swapCancelPollHook(keel::move(f));
+}
 void Engine::setOutputFunc(OutputFunc f) { impl_->session->setOutputFunc(keel::move(f)); }
 Engine::OutputFunc Engine::swapOutputFunc(OutputFunc f) { return impl_->session->swapOutputFunc(keel::move(f)); }
 void Engine::setInputProvider(InputProvider p) { impl_->session->setInputProvider(keel::move(p)); }

@@ -436,6 +436,45 @@ void SessionContext::notifyIdleSlice()
         idleSliceHook_();
 }
 
+void SessionContext::setCancelPollHook(sys::CancelPollHookFn f) { cancelPollHook_ = keel::move(f); }
+
+sys::CancelPollHookFn SessionContext::swapCancelPollHook(sys::CancelPollHookFn f)
+{
+    sys::CancelPollHookFn prev = keel::move(cancelPollHook_);
+    cancelPollHook_ = keel::move(f);
+    return prev;
+}
+
+void SessionContext::clearCancel() noexcept
+{
+    cancelRequested_.store(false, keel::MemoryOrder::Release);
+    cancelPollTick_ = 0u;
+    lastCancelPollNs_ = cancelPollHook_ ? keel::monotonic_ns() : 0u;
+}
+
+bool SessionContext::pollCancelIfDue(bool forceTimeCheck) const noexcept
+{
+    if (!cancelPollHook_)
+        return false;
+    if (!forceTimeCheck && ((++cancelPollTick_ & 4095u) != 0u))
+        return false;
+    const keel::u64 now = keel::monotonic_ns();
+    if (lastCancelPollNs_ != 0u && now >= lastCancelPollNs_ && (now - lastCancelPollNs_) < 16000000ULL)
+        return false;
+    lastCancelPollNs_ = now;
+    bool hit = false;
+    try {
+        hit = cancelPollHook_();
+    } catch (...) {
+        hit = false;
+    }
+    if (hit) {
+        cancelRequested_.store(true, keel::MemoryOrder::Release);
+        return true;
+    }
+    return false;
+}
+
 void SessionContext::setOutputFunc(OutputFunc f) { outputFunc_ = keel::move(f); }
 
 SessionContext::OutputFunc SessionContext::swapOutputFunc(OutputFunc f)
@@ -459,7 +498,7 @@ void SessionContext::setMaxRecursionDepth(keel::i32 d) { maxRecursionDepth_ = (d
 
 bool SessionContext::isCancelRequested() const noexcept
 {
-    if (cancelRequested_.load(keel::MemoryOrder::Acquire))
+    if (cancelRequested_.load(keel::MemoryOrder::Acquire) || pollCancelIfDue(false))
         return true;
     if (deadlineNs_ != 0 && ((++timeoutCheckTick_ & 63u) == 0u))
         return keel::monotonic_ns() >= deadlineNs_;
@@ -468,7 +507,7 @@ bool SessionContext::isCancelRequested() const noexcept
 
 void SessionContext::checkCancelled() const
 {
-    if (cancelRequested_.load(keel::MemoryOrder::Acquire)) [[unlikely]]
+    if (cancelRequested_.load(keel::MemoryOrder::Acquire) || pollCancelIfDue(false)) [[unlikely]]
         throw Error("Execution interrupted", 0, 0, "", "", "numkit:interrupted");
     if (deadlineNs_ != 0 && ((++timeoutCheckTick_ & 63u) == 0u)) [[unlikely]] {
         if (keel::monotonic_ns() >= deadlineNs_) {
@@ -480,7 +519,7 @@ void SessionContext::checkCancelled() const
 
 void SessionContext::checkCancelledNow() const
 {
-    if (cancelRequested_.load(keel::MemoryOrder::Acquire)) [[unlikely]]
+    if (cancelRequested_.load(keel::MemoryOrder::Acquire) || pollCancelIfDue(true)) [[unlikely]]
         throw Error("Execution interrupted", 0, 0, "", "", "numkit:interrupted");
     if (deadlineNs_ != 0 && keel::monotonic_ns() >= deadlineNs_) [[unlikely]] {
         throw Error("Execution timed out.", 0, 0, "", "",

@@ -404,9 +404,17 @@ PluginLoader::PluginLoader(Engine &engine)
 PluginLoader::~PluginLoader() = default;
 
 namespace {
+struct StaticModuleEntry {
+    keel::String pkgName;
+    keel::String libKey;
+    PluginLoader::PluginInstallFn installFn = nullptr;
+    keel::String manifestJson;
+};
+
 struct PinnedPluginRegistry {
     keel::Mutex mutex;
     keel::HashMap<keel::String, NumkitPluginInitFn> loadedInitFns;
+    keel::Array<StaticModuleEntry> staticModules;
     keel::Array<void *> pinnedHandles;
 };
 
@@ -415,6 +423,32 @@ PinnedPluginRegistry &pinnedPluginRegistry() {
     return reg;
 }
 } // namespace
+
+void PluginLoader::registerStaticModule(
+    keel::StringRef pkgName,
+    PluginInstallFn installFn,
+    keel::StringRef manifestJson
+)
+{
+    if (pkgName.empty() || !installFn) {
+        return;
+    }
+    auto &reg = pinnedPluginRegistry();
+    keel::LockGuard<keel::Mutex> lock(reg.mutex);
+    for (auto &sm : reg.staticModules) {
+        if (sm.pkgName == pkgName) {
+            sm.installFn = installFn;
+            sm.manifestJson = keel::String::from(manifestJson);
+            return;
+        }
+    }
+    StaticModuleEntry entry;
+    entry.pkgName = keel::String::from(pkgName);
+    entry.libKey = keel::format("numkit_{}", pkgName);
+    entry.installFn = installFn;
+    entry.manifestJson = keel::String::from(manifestJson);
+    reg.staticModules.push_back(keel::move(entry));
+}
 
 bool PluginLoader::loadModule(keel::StringRef pathInput, keel::StringRef targetNamespace)
 {
@@ -431,6 +465,29 @@ bool PluginLoader::loadModule(keel::StringRef pathInput, keel::StringRef targetN
                                 ? normPath.clone()
                                 : keel::format("{}#{}", normPath, targetNamespace);
     if (impl_->loadedPaths.contains(cacheKey)) {
+        return true;
+    }
+
+    PluginInstallFn staticInstallFn = nullptr;
+    keel::String staticPkgName;
+    {
+        auto &reg = pinnedPluginRegistry();
+        keel::LockGuard<keel::Mutex> lock(reg.mutex);
+        for (const auto &sm : reg.staticModules) {
+            if (normPath == sm.libKey || normPath == sm.pkgName) {
+                staticInstallFn = sm.installFn;
+                staticPkgName = sm.pkgName.clone();
+                break;
+            }
+        }
+    }
+    if (staticInstallFn) {
+        HostPluginContext ctx(impl_->engine, targetNamespace, staticPkgName.as_ref());
+        staticInstallFn(ctx);
+        impl_->loadedPaths.insert(keel::move(cacheKey));
+        if (targetNamespace.empty()) {
+            impl_->loadedPaths.insert(keel::move(normPath));
+        }
         return true;
     }
 
@@ -580,6 +637,32 @@ void PluginLoader::Impl::scanManifests()
                 checkManifest(subManifest, subdir);
                 checkManifest(subManifest, keel::path_join(subdir, "build"));
                 checkManifest(subManifest, keel::path_join(subdir, "build", "Release"));
+            }
+        }
+    }
+
+    {
+        auto &reg = pinnedPluginRegistry();
+        keel::LockGuard<keel::Mutex> lock(reg.mutex);
+        for (const auto &sm : reg.staticModules) {
+            keel::String pkgKey = keel::format("@pkg:{}", sm.pkgName);
+            if (!manifestIndex.get(pkgKey)) {
+                manifestIndex.put(keel::move(pkgKey), sm.libKey.clone());
+            }
+            if (!sm.manifestJson.empty()) {
+                keel::String parsedLibName;
+                keel::Array<keel::String> funcs;
+                keel::Array<keel::String> cmds;
+                if (parseManifest(sm.manifestJson.as_ref(), parsedLibName, funcs, cmds)) {
+                    for (const auto &fn : funcs) {
+                        if (!manifestIndex.get(fn)) {
+                            manifestIndex.put(fn.clone(), sm.libKey.clone());
+                        }
+                    }
+                    for (const auto &cmd : cmds) {
+                        varDeclCommands.insert(cmd.clone());
+                    }
+                }
             }
         }
     }

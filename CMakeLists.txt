@@ -63,7 +63,7 @@ if(NOT TARGET keel::regex)
     endif()
 endif()
 if(NOT TARGET keel::regex)
-    FetchContent_Declare(keel_regex GIT_REPOSITORY https://github.com/keelcpp/regex.git GIT_TAG 16773cc7156b921e9e9fbe9b76a87722a7273cde)
+    FetchContent_Declare(keel_regex GIT_REPOSITORY https://github.com/keelcpp/regex.git GIT_TAG 2c31fc8c67af1dd79b712b08558242c82cde08d4)
     FetchContent_MakeAvailable(keel_regex)
 endif()
 

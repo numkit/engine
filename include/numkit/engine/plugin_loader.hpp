@@ -11,10 +11,19 @@
 namespace numkit {
 
 class Engine;
+class PluginContext;
 
 class PluginLoader
 {
 public:
+    using PluginInstallFn = void (*)(PluginContext &);
+
+    static void registerStaticModule(
+        keel::StringRef pkgName,
+        PluginInstallFn installFn,
+        keel::StringRef manifestJson = {}
+    );
+
     explicit PluginLoader(Engine &engine);
     ~PluginLoader();
 

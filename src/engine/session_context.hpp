@@ -184,6 +184,8 @@ public:
     void setIdleSliceHook(sys::IdleSliceHookFn f);
     sys::IdleSliceHookFn swapIdleSliceHook(sys::IdleSliceHookFn f);
     void notifyIdleSlice();
+    void setCancelPollHook(sys::CancelPollHookFn f);
+    sys::CancelPollHookFn swapCancelPollHook(sys::CancelPollHookFn f);
     void setOutputFunc(OutputFunc f);
     OutputFunc swapOutputFunc(OutputFunc f);
     const OutputFunc &outputFunc() const noexcept { return outputFunc_; }
@@ -198,10 +200,11 @@ public:
     void setExecutionTimeoutMs(keel::u64 timeoutMs) noexcept { timeoutMs_.store(timeoutMs, keel::MemoryOrder::Release); }
     keel::u64 executionTimeoutMs() const noexcept { return timeoutMs_.load(keel::MemoryOrder::Acquire); }
     void requestCancel() noexcept { cancelRequested_.store(true, keel::MemoryOrder::Release); }
-    void clearCancel() noexcept { cancelRequested_.store(false, keel::MemoryOrder::Release); }
-    bool isCancelRequested() const noexcept;
+    void clearCancel() noexcept;
+    [[nodiscard]] bool isCancelRequested() const noexcept;
     void checkCancelled() const;
     void checkCancelledNow() const;
+    [[nodiscard]] bool pollCancelIfDue(bool forceTimeCheck) const noexcept;
 
     void registerVirtualFS(keel::UniquePtr<VirtualFS> fs);
     VirtualFS *findVirtualFS(keel::StringRef name) const;
@@ -254,6 +257,7 @@ public:
     InputProvider inputProvider_;
     sys::DrawnowHookFn drawnowHook_;
     sys::IdleSliceHookFn idleSliceHook_;
+    sys::CancelPollHookFn cancelPollHook_;
     TieredJitHook tieredJitHook_;
     TieredJitFastHook tieredJitFastHook_;
     TreeFusionMatchFn treeFusionMatchFn_;
@@ -267,7 +271,9 @@ public:
     sys::RngContext rng_;
     keel::Atomic<keel::i32> anonNameCounter_{0};
     keel::i32 maxRecursionDepth_ = 500;
-    keel::Atomic<bool> cancelRequested_{false};
+    mutable keel::Atomic<bool> cancelRequested_{false};
+    mutable keel::u64 lastCancelPollNs_ = 0u;
+    mutable keel::u32 cancelPollTick_ = 0u;
     keel::Atomic<keel::u64> timeoutMs_{0};
     mutable keel::u64 deadlineNs_ = 0;
     mutable keel::u32 timeoutCheckTick_ = 0;
