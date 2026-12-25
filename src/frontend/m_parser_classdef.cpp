@@ -1,10 +1,10 @@
-// src/frontend/parser_classdef.cpp
+// src/frontend/m_parser_classdef.cpp
 // Control-flow statements, function definitions, and classdef parsing.
 #include <keel/core.h>
 #include <keel/format.h>
 #include <keel/array.h>
-#include "frontend/parser_runner.hpp"
-#include <numkit/engine/parser.hpp>
+#include "frontend/m_parser_runner.hpp"
+#include <numkit/engine/m_parser.hpp>
 #include <numkit/value/error.hpp>
 
 namespace numkit {

@@ -5,7 +5,7 @@
 #include <keel/core.h>
 #include <keel/fs.h>
 #include <keel/time.h>
-#include <numkit/engine/ast.hpp>
+#include <numkit/engine/m_ast.hpp>
 #include <numkit/engine/debug_session.hpp>
 #include <numkit/engine/engine.hpp>
 #include <numkit/engine/fusion_rule.hpp>

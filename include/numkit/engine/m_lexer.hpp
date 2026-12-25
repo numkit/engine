@@ -108,4 +108,6 @@ private:
     keel::i32 initialLine_ = 1;
 };
 
+using MLexer = Lexer;
+
 } // namespace numkit

@@ -28,8 +28,8 @@
 #include "common/runtime_utils.hpp"
 #include "engine/script_batcher.hpp"
 #include "engine/session_context.hpp"
-#include <numkit/engine/lexer.hpp>
-#include <numkit/engine/parser.hpp>
+#include <numkit/engine/m_lexer.hpp>
+#include <numkit/engine/m_parser.hpp>
 #include "vm/vm.hpp"
 
 namespace numkit {

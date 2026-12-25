@@ -9,7 +9,7 @@
 #include <numkit/value/error.hpp>
 #include "common/stack_guard.hpp"
 #include "common/user_function.hpp"
-#include "frontend/scope_analysis.hpp"
+#include "frontend/m_scope_analysis.hpp"
 
 namespace numkit {
 

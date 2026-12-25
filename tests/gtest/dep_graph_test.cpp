@@ -7,8 +7,8 @@
 #include <keel/math.h>
 #include <keel/array.h>
 #include "reactive/dependency_graph.hpp"
-#include <numkit/engine/lexer.hpp>
-#include <numkit/engine/parser.hpp>
+#include <numkit/engine/m_lexer.hpp>
+#include <numkit/engine/m_parser.hpp>
 
 #include <gtest/gtest.h>
 #include <sstream>

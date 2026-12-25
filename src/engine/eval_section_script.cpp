@@ -20,8 +20,8 @@
 #include "engine/session_context.hpp"
 #include "vm/vm.hpp"
 #include <numkit/engine/engine.hpp>
-#include <numkit/engine/lexer.hpp>
-#include <numkit/engine/parser.hpp>
+#include <numkit/engine/m_lexer.hpp>
+#include <numkit/engine/m_parser.hpp>
 #include <numkit/value/error.hpp>
 
 namespace numkit {

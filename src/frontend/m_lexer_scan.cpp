@@ -2,8 +2,8 @@
 #include <keel/format.h>
 #include <keel/ref.h>
 #include <keel/utf8.h>
-#include "frontend/lexer_scanner.hpp"
-#include <numkit/engine/lexer.hpp>
+#include "frontend/m_lexer_scanner.hpp"
+#include <numkit/engine/m_lexer.hpp>
 #include <numkit/value/error.hpp>
 
 namespace numkit {

@@ -39,7 +39,7 @@
 #include <keel/hash_set.h>
 #include <keel/ref.h>
 #include <keel/string.h>
-#include <numkit/engine/ast.hpp>
+#include <numkit/engine/m_ast.hpp>
 #include "reactive/elem_regions.hpp"
 
 namespace numkit {

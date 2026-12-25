@@ -1,4 +1,4 @@
-// src/frontend/parser_runner.hpp
+// src/frontend/m_parser_runner.hpp
 //
 // Stack-allocated recursive-descent parser runner behind the sealed numkit::Parser facade.
 #pragma once
@@ -7,7 +7,7 @@
 #include <keel/core.h>
 #include <keel/ref.h>
 #include <keel/string.h>
-#include <numkit/engine/parser.hpp>
+#include <numkit/engine/m_parser.hpp>
 
 namespace numkit {
 

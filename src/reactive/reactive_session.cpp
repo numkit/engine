@@ -9,11 +9,11 @@
 #include "reactive/dependency_graph.hpp"
 #include "engine/engine_impl.hpp"
 #include "engine/eval_driver.hpp"
-#include <numkit/engine/ast.hpp>
+#include <numkit/engine/m_ast.hpp>
 #include <numkit/engine/engine.hpp>
 #include <numkit/engine/engine_attachment.hpp>
-#include <numkit/engine/lexer.hpp>
-#include <numkit/engine/parser.hpp>
+#include <numkit/engine/m_lexer.hpp>
+#include <numkit/engine/m_parser.hpp>
 
 
 namespace numkit {

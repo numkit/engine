@@ -10,8 +10,8 @@
 #include <keel/string.h>
 #include <numkit/engine/debug_session.hpp>
 #include <numkit/engine/engine.hpp>
-#include <numkit/engine/lexer.hpp>
-#include <numkit/engine/parser.hpp>
+#include <numkit/engine/m_lexer.hpp>
+#include <numkit/engine/m_parser.hpp>
 #include <numkit/engine/plugin_loader.hpp>
 #include <numkit/engine/reactive_session.hpp>
 

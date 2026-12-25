@@ -1,4 +1,4 @@
-// src/frontend/lexer_scanner.hpp
+// src/frontend/m_lexer_scanner.hpp
 //
 // Stack-allocated scanner state behind the sealed numkit::Lexer facade.
 #pragma once
@@ -7,7 +7,7 @@
 #include <keel/core.h>
 #include <keel/ref.h>
 #include <keel/string.h>
-#include <numkit/engine/lexer.hpp>
+#include <numkit/engine/m_lexer.hpp>
 
 namespace numkit {
 

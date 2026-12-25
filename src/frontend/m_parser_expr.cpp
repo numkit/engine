@@ -1,12 +1,12 @@
-// src/core/frontend/parser_expr.cpp
+// src/frontend/m_parser_expr.cpp
 // Expression precedence climbing, postfix/primary, anonymous function, and array literal parsing.
 #include <keel/core.h>
 #include <keel/format.h>
 #include <keel/number.h>
 #include <keel/ref.h>
 #include <keel/utf8.h>
-#include "frontend/parser_runner.hpp"
-#include <numkit/engine/parser.hpp>
+#include "frontend/m_parser_runner.hpp"
+#include <numkit/engine/m_parser.hpp>
 #include <numkit/value/error.hpp>
 
 namespace numkit {

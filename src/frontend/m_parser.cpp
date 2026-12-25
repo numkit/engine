@@ -4,8 +4,8 @@
 #include <keel/hash_map.h>
 #include <keel/utf8.h>
 #include <keel/array.h>
-#include "frontend/parser_runner.hpp"
-#include <numkit/engine/parser.hpp>
+#include "frontend/m_parser_runner.hpp"
+#include <numkit/engine/m_parser.hpp>
 #include "common/stack_guard.hpp"
 #include <numkit/value/error.hpp>
 

@@ -6,7 +6,7 @@
 #include <keel/hash_map.h>
 #include <keel/smart_ptr.h>
 #include <keel/string.h>
-#include <numkit/engine/ast.hpp>
+#include <numkit/engine/m_ast.hpp>
 
 namespace numkit {
 

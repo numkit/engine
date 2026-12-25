@@ -1,7 +1,7 @@
 #include <keel/core.h>
 #include <keel/math.h>
 #include <keel/ref.h>
-#include <numkit/engine/ast.hpp>
+#include <numkit/engine/m_ast.hpp>
 #include "reactive/elem_regions.hpp"
 
 

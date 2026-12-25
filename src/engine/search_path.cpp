@@ -15,8 +15,8 @@
 #include <keel/smart_ptr.h>
 #include <keel/string.h>
 #include <numkit/engine/engine.hpp>
-#include <numkit/engine/lexer.hpp>
-#include <numkit/engine/parser.hpp>
+#include <numkit/engine/m_lexer.hpp>
+#include <numkit/engine/m_parser.hpp>
 #include <numkit/value/error.hpp>
 #include "common/user_function.hpp"
 #include "compiler/compiler.hpp"

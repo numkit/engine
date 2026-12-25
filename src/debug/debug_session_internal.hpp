@@ -11,7 +11,7 @@
 #include "common/bytecode.hpp"
 #include "debug/debug_workspace.hpp"
 #include "debug/debugger.hpp"
-#include <numkit/engine/ast.hpp>
+#include <numkit/engine/m_ast.hpp>
 #include <numkit/engine/debug_session.hpp>
 #include <numkit/engine/engine.hpp>
 
