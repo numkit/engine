@@ -237,7 +237,7 @@ bool execCallNamedResolvedSingle(VmImpl &vm, keel::u16 dstReg, keel::i32 funcIdx
             && !vm.host.findClass(funcName) && funcName != "run") {
             if (funcIdx >= keel::as<keel::i32>(resolvedFuncs->size()))
                 resolvedFuncs->resize(funcIdx + 1);
-            (*resolvedFuncs)[funcIdx] = {nullptr, fnPtr, curEpoch};
+            (*resolvedFuncs)[funcIdx] = {nullptr, fnPtr, curEpoch, {}, false};
         }
         keel::ArrayRef<Value> as(AB, NF);
         Value ob[1];
@@ -509,7 +509,7 @@ bool execCallNamedMultiSpan(VmImpl &vm, keel::u16 outBase, keel::i32 funcIdx,
             && !vm.host.findClass(funcName)) {
             if (funcIdx >= keel::as<keel::i32>(resolvedFuncs.size()))
                 resolvedFuncs.resize(funcIdx + 1);
-            resolvedFuncs[funcIdx] = {nullptr, fnPtr, curEpoch};
+            resolvedFuncs[funcIdx] = {nullptr, fnPtr, curEpoch, {}, false};
         }
         Value smallOut[8];
         keel::Array<Value> bigOut;

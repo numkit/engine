@@ -145,7 +145,7 @@ bool isScalarText(const Value &v) noexcept
     return v.isString() && v.isScalar();
 }
 
-keel::String resolveNativeSessionCwd(CallContext &ctx, keel::Allocator *mr)
+[[maybe_unused]] keel::String resolveNativeSessionCwd(CallContext &ctx, keel::Allocator *mr)
 {
     if (!ctx.engine)
         return keel::String(mr);
@@ -158,7 +158,7 @@ keel::String resolveNativeSessionCwd(CallContext &ctx, keel::Allocator *mr)
     return keel::String(mr);
 }
 
-void collectSessionEnv(CallContext &ctx, keel::SmallArray<keel::ProcessEnvVar, 8> &out)
+[[maybe_unused]] void collectSessionEnv(CallContext &ctx, keel::SmallArray<keel::ProcessEnvVar, 8> &out)
 {
     out.clear();
     const auto &overlay = engineImpl(coreEngine(ctx)).session->state().envOverlay;

@@ -112,16 +112,16 @@ void indirectIndexSpan(VmHost &host, CallEnvRef callEnv, const Value &mv,
     } else {
         const keel::i32 nd = keel::as<keel::i32>(na);
         keel::Array<keel::Array<keel::usize>> idxLists;
-        idxLists.resize(nd);
+        idxLists.reserve(nd);
         keel::Array<const keel::usize *> idxPtrs;
         idxPtrs.resize(nd);
         keel::Array<keel::usize> idxCounts;
         idxCounts.resize(nd);
         for (keel::i32 i = 0; i < nd; ++i) {
             const keel::usize lim = (i < mv.dims().ndim()) ? mv.dims().dim(i) : 1;
-            idxLists[i] = resolveIndices(AB[i], lim);
-            idxPtrs[i] = idxLists[i].data();
-            idxCounts[i] = idxLists[i].size();
+            idxLists.push_back(resolveIndices(AB[i], lim));
+            idxPtrs[i] = idxLists.back().data();
+            idxCounts[i] = idxLists.back().size();
         }
         R[dstReg] = indexGetND(mv, idxPtrs.data(), idxCounts.data(), nd, host.allocator());
     }

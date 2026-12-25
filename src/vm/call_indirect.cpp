@@ -69,16 +69,16 @@ bool execCallIndirectSpan(VmImpl &vm, const Value &target, keel::u16 dstReg,
         } else {
             const keel::i32 nd = keel::as<keel::i32>(na);
             keel::Array<keel::Array<keel::usize>> lists;
-            lists.resize(nd);
+            lists.reserve(nd);
             keel::Array<const keel::usize *> ptrs;
             ptrs.resize(nd);
             keel::Array<keel::usize> counts;
             counts.resize(nd);
             for (keel::i32 i = 0; i < nd; ++i) {
                 const keel::usize lim = (i < mv.dims().ndim()) ? mv.dims().dim(i) : 1;
-                lists[i] = resolveIndices(AB[i], lim);
-                ptrs[i] = lists[i].data();
-                counts[i] = lists[i].size();
+                lists.push_back(resolveIndices(AB[i], lim));
+                ptrs[i] = lists.back().data();
+                counts[i] = lists.back().size();
             }
             R[dstReg] = indexGetND(mv, ptrs.data(), counts.data(), nd, vm.host.allocator());
         }

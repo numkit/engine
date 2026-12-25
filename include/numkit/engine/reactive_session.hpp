@@ -13,7 +13,7 @@
 namespace numkit {
 
 class Engine;
-struct DependencyGraph;
+class DependencyGraph;
 
 class ReactiveSession
 {

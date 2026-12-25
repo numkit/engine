@@ -239,7 +239,7 @@ bool execCallTransposedTry(VmImpl &vm, const Instruction &I, Value *&R, CallFram
         if (const BytecodeChunk *found = vm.host.code().find(funcName)) {
             if (I.d >= keel::as<keel::i32>(resolvedFuncs.size()))
                 resolvedFuncs.resize(I.d + 1);
-            resolvedFuncs[I.d] = {found, nullptr, curEpoch};
+            resolvedFuncs[I.d] = {found, nullptr, curEpoch, {}, false};
             tc = found;
         } else if (!vm.host.findClass(funcName)) {
             if (auto *uf = vm.host.lookupUserFunction(funcName, vm_env::currentCallEnv(vm))) {
@@ -249,7 +249,7 @@ bool execCallTransposedTry(VmImpl &vm, const Instruction &I, Value *&R, CallFram
                 if (mc && !hasImports && originStable) {
                     if (I.d >= keel::as<keel::i32>(resolvedFuncs.size()))
                         resolvedFuncs.resize(I.d + 1);
-                    resolvedFuncs[I.d] = {mc, nullptr, curEpoch};
+                    resolvedFuncs[I.d] = {mc, nullptr, curEpoch, {}, false};
                 }
                 tc = mc;
             }

@@ -221,16 +221,17 @@ Value builtinSubsrefOne(const Value &cur, keel::StringRef kind, const Value &sub
             auto cids = resolveSubsForDim(cells::at(subCell, 1), cur.dims().cols(), false);
             return indexGet2D(cur, rids.data(), rids.size(), cids.data(), cids.size(), mr);
         }
-        keel::Array<keel::Array<keel::usize>> lists(nd);
+        keel::Array<keel::Array<keel::usize>> lists;
+        lists.reserve(nd);
         keel::Array<const keel::usize *> ptrs(nd);
         keel::Array<keel::usize> counts(nd);
         for (keel::usize i = 0; i < nd; ++i) {
             const keel::usize lim = (keel::as<keel::i32>(i) < cur.dims().ndim())
                                         ? cur.dims().dim(keel::as<keel::i32>(i))
                                         : 1u;
-            lists[i] = resolveSubsForDim(cells::at(subCell, i), lim, false);
-            ptrs[i] = lists[i].data();
-            counts[i] = lists[i].size();
+            lists.push_back(resolveSubsForDim(cells::at(subCell, i), lim, false));
+            ptrs[i] = lists.back().data();
+            counts[i] = lists.back().size();
         }
         return indexGetND(cur, ptrs.data(), counts.data(), keel::as<keel::i32>(nd), mr);
     }
@@ -390,16 +391,17 @@ Value builtinSubsasgnOne(Value cur, keel::StringRef kind, const Value &subsVal,
             indexSet2D(cur, rids.data(), rids.size(), cids.data(), cids.size(), rhsVal);
             return cur;
         }
-        keel::Array<keel::Array<keel::usize>> lists(nd);
+        keel::Array<keel::Array<keel::usize>> lists;
+        lists.reserve(nd);
         keel::Array<const keel::usize *> ptrs(nd);
         keel::Array<keel::usize> counts(nd);
         for (keel::usize i = 0; i < nd; ++i) {
             const keel::usize lim = (keel::as<keel::i32>(i) < cur.dims().ndim())
                                         ? cur.dims().dim(keel::as<keel::i32>(i))
                                         : 1u;
-            lists[i] = resolveSubsForDim(cells::at(subCell, i), lim, true);
-            ptrs[i] = lists[i].data();
-            counts[i] = lists[i].size();
+            lists.push_back(resolveSubsForDim(cells::at(subCell, i), lim, true));
+            ptrs[i] = lists.back().data();
+            counts[i] = lists.back().size();
         }
         indexSetND(cur, ptrs.data(), counts.data(), keel::as<keel::i32>(nd), rhsVal);
         return cur;
