@@ -30,6 +30,7 @@
 #include "engine/session_context.hpp"
 #include <numkit/engine/m_lexer.hpp>
 #include <numkit/engine/m_parser.hpp>
+#include <numkit/engine/nk_runtime.hpp>
 #include "vm/vm.hpp"
 
 namespace numkit {
@@ -544,6 +545,12 @@ void EvalDriver::requestCallerReturnFromEval()
 Value EvalDriver::evalFileSource(keel::StringRef code, Environment *scope,
                                  bool suppressEntryDisplay)
 {
+    if (const keel::String *sf = eng_.session->currentScriptFile(); sf && isNkFilePath(sf->as_ref())) {
+        NkExecOptions opts;
+        opts.entryVirtualPath = sf->clone();
+        opts.suppressEntryDisplay = suppressEntryDisplay;
+        return evalNkSource(eng_.facade, code, opts);
+    }
     keel::String entry;
     Value res = evalScopeImpl(code, scope, /*suppressTopLevelDisplay=*/false, &entry);
     if (!entry.empty()) {

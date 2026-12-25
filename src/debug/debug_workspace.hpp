@@ -36,6 +36,7 @@
 namespace numkit {
 
 class Engine;
+class NkVm;
 class VM;
 
 class DebugWorkspace
@@ -56,6 +57,7 @@ public:
     // current (deepest) frame, increasing toward the base — the dbup/dbdown
     // axis. An out-of-range depth leaves the workspace unbound.
     void bindVMFrame(VM &vm, Engine &engine, keel::usize depthFromTop = 0);
+    void bindNkFrame(NkVm &nkVm, Engine &engine, keel::usize depthFromTop = 0);
 
     // Drop framePtrs. Overlay is preserved across (re)binds.
     void unbindFrame();

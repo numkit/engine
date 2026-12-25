@@ -21,6 +21,7 @@ class EngineCompileHost;
 class EvalDriver;
 class FunctionRegistry;
 class MFileResolver;
+class NkVm;
 class SessionContext;
 class VM;
 
@@ -55,6 +56,7 @@ struct EngineImpl
     keel::UniquePtr<EngineCompileHost> compileHost;
     keel::UniquePtr<Compiler> compiler;
     keel::UniquePtr<VM> vm;
+    keel::UniquePtr<NkVm> nkVm;
     keel::UniquePtr<EvalDriver> eval;
 };
 

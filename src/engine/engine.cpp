@@ -17,6 +17,7 @@
 #include "engine/eval_driver.hpp"
 #include "engine/func_registry.hpp"
 #include "engine/mfile_resolver.hpp"
+#include "engine/nk_vm.hpp"
 #include "engine/session_context.hpp"
 #include "vm/vm.hpp"
 #include <numkit/engine/engine.hpp>
@@ -49,6 +50,7 @@ EngineImpl::EngineImpl(Engine &facadeRef, keel::Allocator *alloc)
     compileHost = keel::make_unique<EngineCompileHost>(facade, *codeReg);
     compiler = keel::make_unique<Compiler>(*compileHost);
     vm = keel::make_unique<VM>(facade, *codeReg);
+    nkVm = keel::make_unique<NkVm>(*this);
     eval = keel::make_unique<EvalDriver>(*this);
 
     session->pluginLoader_ = keel::make_unique<PluginLoader>(facade);
@@ -79,6 +81,7 @@ void EngineImpl::shutdown() noexcept
 
 EngineImpl::~EngineImpl()
 {
+    nkVm.reset();
     vm.reset();
     compiler.reset();
     compileHost.reset();

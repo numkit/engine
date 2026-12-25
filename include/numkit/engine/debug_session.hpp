@@ -80,6 +80,8 @@ public:
     ExecStatus startSection(keel::StringRef snippet, keel::u32 firstLine,
                             keel::StringRef fullFileContext = {},
                             bool forceStepFirstLine = false);
+    ExecStatus startNk(keel::StringRef code, keel::StringRef virtualPath = {},
+                       bool forceStepFirstLine = false);
     ExecStatus resume(DebugAction action);
     void stop();
 

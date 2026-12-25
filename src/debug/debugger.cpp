@@ -114,27 +114,37 @@ bool DebugController::checkLine(keel::u16 line, keel::u16 col, keel::i32 callDep
 
     const bool isRootFrame = (callStack_.size() <= 1);
     const keel::i32 hitBpId = matchingBreakpointId(frame, line, isRootFrame);
+    bool shouldPause = false;
     if (hitBpId > 0) {
         lastTriggeredBpId_ = hitBpId;
         action = observer_->onBreakpoint(ctx);
+        shouldPause = true;
     } else {
         switch (stepAction_) {
         case DebugAction::StepInto:
             action = observer_->onLine(ctx);
+            shouldPause = true;
             break;
         case DebugAction::StepOver:
-            if (callDepth <= stepDepth_)
+            if (callDepth <= stepDepth_) {
                 action = observer_->onLine(ctx);
+                shouldPause = true;
+            }
             break;
         case DebugAction::StepOut:
-            if (callDepth < stepDepth_)
+            if (callDepth < stepDepth_) {
                 action = observer_->onLine(ctx);
+                shouldPause = true;
+            }
             break;
         case DebugAction::Continue:
         case DebugAction::Stop:
             break;
         }
     }
+
+    if (!shouldPause)
+        return true;
 
     applyAction(action, callDepth);
     return action != DebugAction::Stop;

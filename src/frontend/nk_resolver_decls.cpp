@@ -395,14 +395,15 @@ void NkResolverCtx::resolveModuleDecls(NkModuleId modId)
                     return false;
                 }();
             if (!isType) {
-                sym.kind = NkSymbolKind::ModuleConst;
+                const bool isMut = mutSet.contains(sym.name.as_ref());
                 sym.isAliasToValue = true;
-                sym.isPure = true;
-                if (const NkSymbol *t = findTopSymbol(modId, head)) {
-                    if (t->constVal.kind != NkConstKind::None) sym.constVal = nkCloneConstVal(t->constVal, alloc);
+                sym.isMutable = isMut;
+                sym.isPure = !isMut && checkPureInitExpr(modId, ai->declStmt->expr.get(), sym.declStmtIdx, false);
+                sym.kind = sym.isPure ? NkSymbolKind::ModuleConst : NkSymbolKind::ScriptVar;
+                if (sym.isPure && isSingle) {
+                    if (const NkSymbol *t = findTopSymbol(modId, head); t && t->constVal.kind != NkConstKind::None)
+                        sym.constVal = nkCloneConstVal(t->constVal, alloc);
                 }
-                if (sym.declStmtIdx != kNkInvalidId)
-                    mod.moduleConstInitOrder.push_back(sym.declStmtIdx);
                 continue;
             }
         }
@@ -676,16 +677,17 @@ void NkResolverCtx::resolveModuleDecls(NkModuleId modId)
         if (isTopPureDefKind(it->kind)) continue;
         if (it->kind == NkStmtKind::PubConst) {
             mod.moduleConstInitOrder.push_back(keel::as<keel::u32>(i));
+        } else if (it->kind == NkStmtKind::AssignOrAlias) {
+            const NkSymbol *s = findTopSymbol(modId, it->name.as_ref());
+            if (s && s->kind == NkSymbolKind::TypeAlias) continue;
+            if (s && s->kind == NkSymbolKind::ModuleConst) mod.moduleConstInitOrder.push_back(keel::as<keel::u32>(i));
+            else mod.scriptMainItems.push_back(keel::as<keel::u32>(i));
         } else if (it->kind == NkStmtKind::Assign && it->targets.size() == 1u
                    && it->targets[0].kind == NkAssignTargetKind::LValue
                    && it->targets[0].lvalue && it->targets[0].lvalue->kind == NkExprKind::Ident) {
-            if (const NkSymbol *s = findTopSymbol(modId, it->targets[0].lvalue->strVal.as_ref())) {
-                if (s->kind == NkSymbolKind::ModuleConst) {
-                    mod.moduleConstInitOrder.push_back(keel::as<keel::u32>(i));
-                    continue;
-                }
-            }
-            mod.scriptMainItems.push_back(keel::as<keel::u32>(i));
+            const NkSymbol *s = findTopSymbol(modId, it->targets[0].lvalue->strVal.as_ref());
+            if (s && s->kind == NkSymbolKind::ModuleConst) mod.moduleConstInitOrder.push_back(keel::as<keel::u32>(i));
+            else mod.scriptMainItems.push_back(keel::as<keel::u32>(i));
         } else {
             mod.scriptMainItems.push_back(keel::as<keel::u32>(i));
         }

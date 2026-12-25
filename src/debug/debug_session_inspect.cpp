@@ -4,9 +4,14 @@
 #include <keel/exception.h>
 #include <keel/format.h>
 #include "common/environment.hpp"
+#include "compiler/nk_compile.hpp"
 #include "engine/engine_impl.hpp"
+#include "engine/func_registry.hpp"
+#include "engine/nk_vm.hpp"
 #include "engine/session_context.hpp"
 #include "vm/vm.hpp"
+#include <numkit/engine/nk_resolver.hpp>
+#include <numkit/engine/nk_runtime.hpp>
 
 namespace numkit {
 
@@ -43,6 +48,121 @@ keel::String DebugSession::Impl::formatDbStack() const
 keel::String DebugSession::Impl::runInDebugScope(keel::StringRef code, bool applyChanges)
 {
     auto &eimpl = engineImpl(engine);
+    if (isNkSession && !(eimpl.vm && eimpl.vm->isPaused())) {
+        keel::StringRef trimmed = code.trim();
+        if (trimmed.empty()) return {};
+        // Fast path: direct variable read
+        if (const Value *direct = ws.get(trimmed)) {
+            lastEvalValue = *direct;
+            return nkFormatValue(*direct, true);
+        }
+        // Full .nk snippet evaluation with paused-state preservation
+        auto savedState = eimpl.nkVm->savePausedState();
+        keel::Array<DebugCallFrame> savedCallStack = controller.callStack().clone();
+        keel::u16 savedLine = controller.currentFrame() ? controller.currentFrame()->line : 0;
+        eimpl.session->setDebugHook(nullptr);
+        keel::String evalOut;
+        auto prevOut = engine.swapOutputFunc([&evalOut](keel::StringRef s) { evalOut.append(s); });
+
+        // Capture live workspace variables by name (lossless Value pass-through for mat/struct/list/dict)
+        const auto allNms = ws.allNames();
+        auto capMap = keel::make_arc<keel::HashMap<keel::String, Value>>();
+        for (const auto &nm : allNms) {
+            if (const Value *vp = ws.get(nm)) capMap->put(nm.clone(), *vp);
+        }
+        const keel::String getName = keel::String::from("__nk_dbg_get__");
+        eimpl.funcs->registerDynamicFunction(getName.as_ref(),
+            [capMap](keel::ArrayRef<Value> cArgs, keel::usize nout, keel::MutArrayRef<Value> outs, CallContext &) {
+                if (nout == 0u) return;
+                if (!cArgs.empty()) {
+                    if (const Value *vp = capMap->get(cArgs[0].toString().as_ref())) { outs[0] = *vp; return; }
+                }
+                outs[0] = Value::none();
+            });
+        struct DbgCleanup {
+            EngineImpl &ei;
+            keel::String g;
+            ~DbgCleanup() noexcept { ei.funcs->state().externalFuncs.remove(g.as_ref()); }
+        } cleanup{eimpl, getName.clone()};
+
+        const keel::usize eqPos = trimmed.find('=');
+        const bool isAssign = (eqPos != keel::npos)
+            && (eqPos + 1u < trimmed.size() && trimmed[eqPos + 1u] != '=')
+            && (eqPos == 0u || (trimmed[eqPos - 1u] != '=' && trimmed[eqPos - 1u] != '!' && trimmed[eqPos - 1u] != '<' && trimmed[eqPos - 1u] != '>'));
+        keel::Array<keel::Pair<keel::String, Value>> updatedVars;
+        Value evalAnsVal;
+        bool hasAnsVal = false;
+        try {
+            NkVirtualSourceMap vfs;
+            vfs.add("__nk_dbg_get__.m", "function y = __nk_dbg_get__(k)\nend\n");
+            keel::String codeBuf;
+            if (!allNms.empty()) {
+                codeBuf.append("__nk_get = use(\"./__nk_dbg_get__\");\n");
+                for (const auto &nm : allNms) {
+                    if (nm == "__nk_get" || nm == "__nk_dbg_ans") continue;
+                    keel::format_into(codeBuf, "{} = __nk_get(\"{}\");\n", nm, nm);
+                }
+            }
+            if (isAssign) {
+                codeBuf.append(trimmed);
+                if (!trimmed.ends_with(";")) codeBuf.push_back(';');
+                codeBuf.push_back('\n');
+            } else {
+                keel::StringRef exprNoSemi = trimmed;
+                if (exprNoSemi.ends_with(";")) exprNoSemi.remove_suffix(1u);
+                keel::format_into(codeBuf, "__nk_dbg_ans = {};\nprint(__nk_dbg_ans);\n", exprNoSemi);
+            }
+            NkResolveOptions ro;
+            ro.allowInternalModuleAccess = true;
+            ro.entryVirtualPath = keel::String::from("__nk_dbg_eval__.nk");
+            ro.fs = &eimpl.session->fsContext();
+            ro.virtualFiles = &vfs;
+            NkResolvedProgram resolved = resolveNkSource(codeBuf.as_ref(), ro, eimpl.mr);
+            if (resolved.hasErrors()) {
+                for (const auto &d : resolved.diagnostics) {
+                    if (d.severity == NkDiagSeverity::Error) {
+                        evalOut = keel::format("Error: {}", d.message);
+                        break;
+                    }
+                }
+            } else {
+                NkCompiledProgram compiled = compileNkProgram(keel::move(resolved), eimpl.mr);
+                keel::discard(eimpl.nkVm->executeProgram(compiled, true));
+                const auto &entryMod = compiled.modules[compiled.entryModuleId];
+                const auto &gSlots = eimpl.nkVm->moduleGlobals()[compiled.entryModuleId].slots;
+                if (!isAssign) {
+                    if (const keel::u32 *ansSlot = entryMod.globalSlots.get("__nk_dbg_ans");
+                        ansSlot && *ansSlot < gSlots.size()) {
+                        evalAnsVal = gSlots[*ansSlot];
+                        hasAnsVal = true;
+                    }
+                }
+                if (applyChanges) {
+                    for (const auto &[nm, slot] : entryMod.globalSlots) {
+                        if (nm == "__nk_dbg_ans" || nm == "__nk_get" || slot >= gSlots.size()) continue;
+                        updatedVars.push_back(keel::Pair<keel::String, Value>{nm.clone(), gSlots[slot]});
+                    }
+                }
+            }
+        } catch (const keel::Exception &e) {
+            evalOut = keel::format("Error: {}", e.what());
+        }
+
+        if (prevOut) engine.setOutputFunc(keel::move(prevOut));
+        eimpl.nkVm->restorePausedState(keel::move(savedState));
+        eimpl.session->setDebugHook(&controller);
+        controller.callStack() = savedCallStack.clone();
+        controller.setLastLine(savedLine);
+        controller.setPaused(true);
+        ws.bindNkFrame(*eimpl.nkVm, engine, selectedDepth);
+        if (hasAnsVal) lastEvalValue = evalAnsVal;
+        for (const auto &uv : updatedVars) {
+            ws.set(uv.first.as_ref(), uv.second);
+            lastEvalValue = uv.second;
+        }
+        while (!evalOut.empty() && (evalOut.back() == '\n' || evalOut.back() == ' ')) evalOut.pop_back();
+        return evalOut;
+    }
     keel::Array<DebugCallFrame> savedCallStack = controller.callStack().clone();
     keel::u16 savedLine = controller.currentFrame() ? controller.currentFrame()->line : 0;
     auto savedVMState = eimpl.vm->savePausedState();
@@ -202,6 +322,12 @@ keel::String DebugSession::errorPauseMessage() const
 bool DebugSession::frameUp()
 {
     auto &eimpl = engineImpl(impl_->engine);
+    if (impl_->isNkSession) {
+        if (!impl_->active || !eimpl.nkVm || impl_->selectedDepth + 1 >= eimpl.nkVm->frameCount()) return false;
+        ++impl_->selectedDepth;
+        impl_->ws.bindNkFrame(*eimpl.nkVm, impl_->engine, impl_->selectedDepth);
+        return true;
+    }
     if (!impl_->active || !eimpl.vm)
         return false;
     if (impl_->selectedDepth + 1 >= eimpl.vm->frameCount())
@@ -218,6 +344,12 @@ bool DebugSession::frameUp()
 bool DebugSession::frameDown()
 {
     auto &eimpl = engineImpl(impl_->engine);
+    if (impl_->isNkSession) {
+        if (!impl_->active || !eimpl.nkVm || impl_->selectedDepth == 0) return false;
+        --impl_->selectedDepth;
+        impl_->ws.bindNkFrame(*eimpl.nkVm, impl_->engine, impl_->selectedDepth);
+        return true;
+    }
     if (!impl_->active || !eimpl.vm || impl_->selectedDepth == 0)
         return false;
     if (!impl_->ws.overlay().empty()) {
@@ -237,6 +369,7 @@ keel::usize DebugSession::selectedFrame() const
 keel::usize DebugSession::frameCount() const
 {
     const auto &eimpl = engineImpl(impl_->engine);
+    if (impl_->isNkSession) return (impl_->active && eimpl.nkVm) ? eimpl.nkVm->frameCount() : 0;
     return (impl_->active && eimpl.vm) ? eimpl.vm->frameCount() : 0;
 }
 

@@ -4,6 +4,7 @@
 #include "debug/debug_workspace.hpp"
 #include "common/bytecode.hpp"
 #include "engine/engine_impl.hpp"
+#include "engine/nk_vm.hpp"
 #include "engine/session_context.hpp"
 #include <numkit/engine/engine.hpp>
 #include <numkit/engine/types.hpp>
@@ -60,6 +61,39 @@ void DebugWorkspace::bindVMFrame(VM &vm, Engine &engine, keel::usize depthFromTo
                 framePtrs_.put(kv.key.clone(), slot);
             if (!slot->isUnset() && !slot->isDeleted() && !assignedInFrame_.contains(kv.key))
                 assignedInFrame_.insert(kv.key.clone());
+        }
+    }
+}
+
+void DebugWorkspace::bindNkFrame(NkVm &nkVm, Engine &engine, keel::usize depthFromTop)
+{
+    engine_ = &engine;
+    framePtrs_.clear();
+    assignedInFrame_.clear();
+
+    const NkChunk *ch = nkVm.frameChunkAt(depthFromTop);
+    if (!ch) return;
+    const keel::u32 pc = nkVm.framePcAt(depthFromTop);
+    for (const auto &dl : ch->debugLocals) {
+        if (pc >= dl.startPc && pc <= dl.endPc) {
+            if (Value *p = nkVm.frameRegPtr(depthFromTop, dl.reg)) {
+                framePtrs_.put(dl.name.clone(), p);
+                assignedInFrame_.insert(dl.name.clone());
+            }
+        }
+    }
+    // Expose module globals (including [internal] non-pub symbols) for debugger inspection
+    if (const NkCompiledProgram *prog = nkVm.activeProgram()) {
+        const NkModuleId mid = ch->moduleId;
+        if (mid < prog->modules.size() && mid < nkVm.moduleGlobals().size()) {
+            const auto &mod = prog->modules[mid];
+            auto &gs = nkVm.moduleGlobals()[mid].slots;
+            for (const auto &[nm, slot] : mod.globalSlots) {
+                if (slot < gs.size() && !framePtrs_.contains(nm)) {
+                    framePtrs_.put(nm.clone(), &gs[slot]);
+                    assignedInFrame_.insert(nm.clone());
+                }
+            }
         }
     }
 }

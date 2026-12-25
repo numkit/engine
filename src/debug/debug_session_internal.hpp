@@ -9,6 +9,7 @@
 #include <keel/smart_ptr.h>
 #include <keel/string.h>
 #include "common/bytecode.hpp"
+#include "common/nk_bytecode.hpp"
 #include "debug/debug_workspace.hpp"
 #include "debug/debugger.hpp"
 #include <numkit/engine/m_ast.hpp>
@@ -52,7 +53,9 @@ struct DebugSession::Impl
 {
     Engine &engine;
     bool active = false;
+    bool isNkSession = false;
     keel::UniquePtr<BytecodeChunk> chunk;
+    keel::UniquePtr<NkCompiledProgram> nkProg;
     ASTNodePtr ast;
     keel::String errorMsg;
     keel::i32 errorLine = 0;

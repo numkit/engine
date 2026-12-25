@@ -12,14 +12,18 @@
 
 #include "debug/debug_session_internal.hpp"
 #include "compiler/compiler.hpp"
+#include "compiler/nk_compile.hpp"
 #include "engine/engine_impl.hpp"
 #include "common/environment.hpp"
 #include "engine/eval_driver.hpp"
 #include "engine/mfile_resolver.hpp"
+#include "engine/nk_vm.hpp"
 #include "engine/session_context.hpp"
 #include "vm/vm.hpp"
 #include <numkit/engine/m_lexer.hpp>
 #include <numkit/engine/m_parser.hpp>
+#include <numkit/engine/nk_resolver.hpp>
+#include <numkit/engine/nk_runtime.hpp>
 
 namespace numkit {
 
@@ -64,10 +68,13 @@ bool EngineDebugPathResolver::resolveBreakpointFile(keel::StringRef rawFile,
         return false;
     }
 
-    // Short name (e.g. `helper`, `helper.m`, `pkg.helper`): search current script dir, cwd, and mPath.
+    // Short name (e.g. `helper`, `helper.m`, `helper.nk`, `pkg.helper`): search current script dir, cwd, and mPath.
     keel::StringRef base = trimmed;
-    if (base.size() >= 2u && base[base.size() - 2u] == '.'
-        && (base.back() == 'm' || base.back() == 'M')) {
+    const bool wantsNk = isNkFilePath(trimmed);
+    if (wantsNk) {
+        base.remove_suffix(3u);
+    } else if (base.size() >= 2u && base[base.size() - 2u] == '.'
+               && (base.back() == 'm' || base.back() == 'M')) {
         base.remove_suffix(2u);
     }
     keel::String relFile;
@@ -81,7 +88,7 @@ bool EngineDebugPathResolver::resolveBreakpointFile(keel::StringRef rawFile,
         dot = tail.find('.');
     }
     relFile.append(tail);
-    relFile.append(".m");
+    relFile.append(wantsNk ? ".nk" : ".m");
 
     const keel::String *curDir = ei.session->currentScriptDir();
     keel::StringRef curDirRef = curDir ? curDir->as_ref() : keel::StringRef{};
@@ -195,11 +202,17 @@ void DebugSession::Impl::deactivate()
     controller.setPaused(false);
     if (impl.session->debugHook() == &controller)
         impl.session->setDebugHook(nullptr);
-    if (auto *vm = impl.vm.get()) {
-        vm->abortPausedExecution();
-        vm->setStopOnError(false);
+    if (isNkSession) {
+        if (impl.nkVm) impl.nkVm->abortDebug();
+        nkProg.reset();
+        isNkSession = false;
+    } else {
+        if (auto *vm = impl.vm.get()) {
+            vm->abortPausedExecution();
+            vm->setStopOnError(false);
+        }
+        impl.eval->endScript();
     }
-    impl.eval->endScript();
     engine.setOutputFunc(keel::move(savedOutputFunc));
     savedOutputFunc = nullptr;
     engine.setClearScreenFunc(keel::move(savedClearScreenFunc));
@@ -301,6 +314,10 @@ ExecStatus DebugSession::startSection(keel::StringRef code, keel::u32 firstLine,
                                       keel::StringRef fullFileContext,
                                       bool forceStepFirstLine)
 {
+    if (const keel::String *sf = engineImpl(impl_->engine).session->currentScriptFile();
+        sf && isNkFilePath(sf->as_ref())) {
+        return startNk(code, sf->as_ref(), forceStepFirstLine);
+    }
     stop();
 
     auto &eimpl = engineImpl(impl_->engine);
@@ -416,6 +433,73 @@ ExecStatus DebugSession::startSection(keel::StringRef code, keel::u32 firstLine,
     }
 }
 
+ExecStatus DebugSession::startNk(keel::StringRef code, keel::StringRef virtualPath,
+                                 bool forceStepFirstLine)
+{
+    stop();
+    auto &eimpl = engineImpl(impl_->engine);
+    impl_->clearErrorState();
+    eimpl.session->clearLastErrorStack();
+    impl_->cancelled = false;
+    impl_->outputBuf.clear();
+    impl_->clearScreenPending = false;
+    impl_->ws.reset();
+    impl_->isNkSession = true;
+
+    impl_->savedOutputFunc = impl_->engine.swapOutputFunc([this](keel::StringRef s) {
+        if (impl_->liveOutputFunc) impl_->liveOutputFunc(s);
+        else impl_->outputBuf.append(s);
+    });
+    impl_->savedClearScreenFunc = impl_->engine.swapClearScreenFunc([this]() {
+        impl_->outputBuf.clear();
+        if (impl_->liveClearScreenFunc) impl_->liveClearScreenFunc();
+        else impl_->clearScreenPending = true;
+    });
+    eimpl.session->setDebugHook(&impl_->controller);
+    impl_->active = true;
+
+    try {
+        NkResolveOptions ro;
+        ro.entryVirtualPath = keel::String::from(virtualPath);
+        ro.fs = &eimpl.session->fsContext();
+        NkResolvedProgram resolved = resolveNkSource(code, ro, eimpl.mr);
+        if (resolved.hasErrors()) {
+            for (const auto &d : resolved.diagnostics) {
+                if (d.severity == NkDiagSeverity::Error) {
+                    impl_->errorMsg = d.message.clone();
+                    impl_->errorId = d.code.clone();
+                    impl_->errorLine = keel::as<keel::i32>(d.line);
+                    impl_->errorCol = keel::as<keel::i32>(d.col);
+                    impl_->errorFile = keel::String::from(virtualPath);
+                    break;
+                }
+            }
+            impl_->deactivate();
+            return ExecStatus::Completed;
+        }
+        impl_->nkProg = keel::make_unique<NkCompiledProgram>(compileNkProgram(keel::move(resolved), eimpl.mr));
+        const bool runToStop = eimpl.session->breakpoints().hasAnyEnabled();
+        const DebugAction initial = (!forceStepFirstLine && runToStop) ? DebugAction::Continue : DebugAction::StepInto;
+        ExecStatus status = eimpl.nkVm->startDebug(*impl_->nkProg, initial);
+        if (status == ExecStatus::Paused) {
+            impl_->selectedDepth = 0;
+            impl_->controller.setPaused(true);
+            impl_->ws.bindNkFrame(*eimpl.nkVm, impl_->engine, impl_->selectedDepth);
+        } else {
+            impl_->deactivate();
+        }
+        return status;
+    } catch (const Error &e) {
+        impl_->captureRuntimeError(&e, e.what());
+        impl_->deactivate();
+        return ExecStatus::Completed;
+    } catch (const keel::Exception &e) {
+        impl_->captureRuntimeError(nullptr, e.what());
+        impl_->deactivate();
+        return ExecStatus::Completed;
+    }
+}
+
 ExecStatus DebugSession::resume(DebugAction action)
 {
     if (!impl_->active)
@@ -429,6 +513,54 @@ ExecStatus DebugSession::resume(DebugAction action)
     impl_->clearScreenPending = false;
     impl_->controller.setPaused(false);
     keel::discard(impl_->controller.takeRequestedAction());
+
+    if (impl_->isNkSession) {
+        if (eimpl.vm && eimpl.vm->isPaused()) {
+            if (!impl_->ws.overlay().empty()) {
+                eimpl.vm->applyFrameOverlay(impl_->selectedDepth, impl_->ws.overlay());
+                impl_->ws.clearOverlay();
+            }
+            impl_->ws.unbindFrame();
+            try {
+                ExecStatus ms = eimpl.eval->debugResume(action);
+                if (ms == ExecStatus::Paused) {
+                    impl_->selectedDepth = 0;
+                    impl_->controller.setPaused(true);
+                    impl_->ws.bindVMFrame(*eimpl.vm, impl_->engine, impl_->selectedDepth);
+                    return ExecStatus::Paused;
+                }
+                eimpl.nkVm->completePausedMCall(eimpl.vm->takeResult());
+            } catch (const Error &e) {
+                impl_->captureRuntimeError(&e, e.what());
+                impl_->deactivate();
+                return ExecStatus::Completed;
+            }
+        } else {
+            impl_->ws.unbindFrame();
+        }
+        try {
+            ExecStatus status = eimpl.nkVm->resumeDebug(action);
+            if (status == ExecStatus::Paused) {
+                impl_->selectedDepth = 0;
+                impl_->controller.setPaused(true);
+                if (eimpl.vm && eimpl.vm->isPaused())
+                    impl_->ws.bindVMFrame(*eimpl.vm, impl_->engine, impl_->selectedDepth);
+                else
+                    impl_->ws.bindNkFrame(*eimpl.nkVm, impl_->engine, impl_->selectedDepth);
+            } else {
+                impl_->deactivate();
+            }
+            return status;
+        } catch (const Error &e) {
+            impl_->captureRuntimeError(&e, e.what());
+            impl_->deactivate();
+            return ExecStatus::Completed;
+        } catch (const keel::Exception &e) {
+            impl_->captureRuntimeError(nullptr, e.what());
+            impl_->deactivate();
+            return ExecStatus::Completed;
+        }
+    }
 
     if (!impl_->ws.overlay().empty()) {
         eimpl.vm->applyFrameOverlay(impl_->selectedDepth, impl_->ws.overlay());
@@ -478,6 +610,13 @@ void DebugSession::stop()
         return;
 
     auto &eimpl = engineImpl(impl_->engine);
+    if (impl_->isNkSession) {
+        if (eimpl.nkVm) eimpl.nkVm->abortDebug();
+        impl_->deactivate();
+        impl_->clearScreenPending = false;
+        impl_->ws.reset();
+        return;
+    }
     if (eimpl.vm) {
         if (!impl_->ws.overlay().empty()) {
             eimpl.vm->applyFrameOverlay(impl_->selectedDepth, impl_->ws.overlay());
