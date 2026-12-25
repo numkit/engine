@@ -313,6 +313,24 @@ NkCompiledProgram compileNkProgram(NkResolvedProgram &&resolved, keel::Allocator
                 const NkTypeId sTy = out.types.lookupStruct(mi, st->name.as_ref());
                 if (sTy == kNkTypeInvalid) continue;
                 const auto &sinfo = out.types.structInfo(out.types.get(sTy).defIdx);
+                for (keel::usize fi = 0u; fi < st->structFields.size(); ++fi) {
+                    const auto &sf = st->structFields[fi];
+                    if (!sf.defaultExpr) continue;
+                    const keel::String dq = keel::format("{}.__def_{}", st->name, sf.name);
+                    const keel::u32 dcid = ctx.allocChunk(mi, dq.as_ref(), rm.canonicalPath.as_ref());
+                    NkChunkBuildState dst;
+                    dst.chunkId = dcid;
+                    dst.chunk = &out.chunks[dcid];
+                    dst.modId = mi;
+                    dst.curLine = sf.span.line;
+                    dst.curCol = sf.span.col;
+                    const keel::u16 dr = dst.allocReg();
+                    ctx.compileExprInto(dst, sf.defaultExpr.get(), dr, 1u);
+                    if (fi < sinfo.fields.size()) ctx.emitCoerceIfNeeded(dst, dr, sinfo.fields[fi].type);
+                    dst.emit(NkOp::Return, dr, 0u, 0u, 1u);
+                    const keel::u64 fkey = (keel::as<keel::u64>(sTy) << 32) | keel::as<keel::u64>(fi);
+                    out.structFieldDefaultChunks.put(fkey, dcid);
+                }
                 for (keel::usize mdIdx = 0u; mdIdx < st->structMethods.size(); ++mdIdx) {
                     const auto &md = st->structMethods[mdIdx];
                     if (!md.typeParams.empty() || !md.fnLit) continue;
@@ -329,6 +347,36 @@ NkCompiledProgram compileNkProgram(NkResolvedProgram &&resolved, keel::Allocator
     }
 
     // Phase 3: compile monomorphized generic functions & methods
+    for (keel::u32 ti = 0u; ti < keel::as<keel::u32>(out.types.typeCount()); ++ti) {
+        const NkSemType &stSem = out.types.get(ti);
+        if (stSem.kind != NkSemTypeKind::Struct) continue;
+        const auto &si = out.types.structInfo(stSem.defIdx);
+        if (si.isGenericTemplate || (si.typeArgs.empty() && si.dimArgs.empty())) continue;
+        if (si.moduleId >= resolved.modules.size()) continue;
+        const NkResolvedModule &rm = resolved.modules[si.moduleId];
+        if (si.defStmtIdx >= rm.parse.module.items.size()) continue;
+        const NkStmt *sd = rm.parse.module.items[si.defStmtIdx].get();
+        if (!sd) continue;
+        for (keel::usize fi = 0u; fi < sd->structFields.size(); ++fi) {
+            const auto &sf = sd->structFields[fi];
+            if (!sf.defaultExpr) continue;
+            const keel::u64 fkey = (keel::as<keel::u64>(ti) << 32) | keel::as<keel::u64>(fi);
+            if (out.structFieldDefaultChunks.contains(fkey)) continue;
+            const keel::String dq = keel::format("{}.__def_{}", si.name, sf.name);
+            const keel::u32 dcid = ctx.allocChunk(si.moduleId, dq.as_ref(), rm.canonicalPath.as_ref());
+            NkChunkBuildState dst;
+            dst.chunkId = dcid;
+            dst.chunk = &out.chunks[dcid];
+            dst.modId = si.moduleId;
+            dst.curLine = sf.span.line;
+            dst.curCol = sf.span.col;
+            const keel::u16 dr = dst.allocReg();
+            ctx.compileExprInto(dst, sf.defaultExpr.get(), dr, 1u);
+            if (fi < si.fields.size()) ctx.emitCoerceIfNeeded(dst, dr, si.fields[fi].type);
+            dst.emit(NkOp::Return, dr, 0u, 0u, 1u);
+            out.structFieldDefaultChunks.put(fkey, dcid);
+        }
+    }
     for (const auto &mono : resolved.monomorphs) {
         if (!mono.bodyResolved || mono.originModuleId >= resolved.modules.size()) continue;
         const NkResolvedModule &rm = resolved.modules[mono.originModuleId];
@@ -385,6 +433,12 @@ NkCompiledProgram compileNkProgram(NkResolvedProgram &&resolved, keel::Allocator
             ctx.compileModulePrologue(mi, st, rm.scriptMainItems.as_ref());
             st.emit(NkOp::RunDefersToDepth, 0u, 0u, 0u, 0u);
             st.emit(NkOp::CommitBorrow, 0u, 0u, 0u, 0u);
+            for (const auto &loc : st.locals) {
+                if (!loc.isRef && loc.scopeDepth == 0u) {
+                    if (const keel::u32 *gSlot = out.modules[mi].globalSlots.get(loc.name.as_ref()))
+                        st.emit(NkOp::StoreGlobal, loc.reg, 0u, keel::as<keel::u16>(mi), *gSlot);
+                }
+            }
             st.emit(NkOp::Return, 0u, 0u, 0u, 0u);
             out.modules[mi].mainChunkId = cid;
         }

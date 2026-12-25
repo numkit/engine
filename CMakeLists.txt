@@ -132,6 +132,7 @@ if(NUMKIT_BUILD_TESTS)
         tests/gtest/nk_vm_core_test.cpp
         tests/gtest/nk_vm_borrow_defer_test.cpp
         tests/gtest/nk_interop_debug_test.cpp
+        tests/gtest/nk_stage2_json_bin_test.cpp
         tests/gtest/vm_architecture_test.cpp
     )
     target_include_directories(numkit_engine_test PRIVATE

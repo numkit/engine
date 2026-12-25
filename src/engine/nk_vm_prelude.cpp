@@ -3,6 +3,7 @@
 // matrix factories/geometry/reductions, formatting, print, assert, error, and isa/unwrapOr.
 #include "engine/nk_vm.hpp"
 #include "engine/engine_impl.hpp"
+#include "engine/func_registry.hpp"
 #include "engine/session_context.hpp"
 
 #include <keel/format.h>
@@ -630,7 +631,52 @@ keel::Array<Value> NkVm::callBuiltin(keel::StringRef name, NkTypeId typeArg,
         }
         return ret1(makeNkIter(kNkTypeAny, keel::move(cur)));
     }
-    // Delegate anything else (rand, randn, randi, logspace, etc.) to Engine external functions
+    // Pure-keel fallbacks for rand/randn/randi when bare Engine has no external math installed
+    if ((name == "rand" || name == "randn" || name == "randi")
+        && !eng_.funcs->state().externalFuncs.get(name)) {
+        static keel::u64 gRngState = 12345678901234567ULL;
+        auto nextU64 = []() noexcept -> keel::u64 {
+            keel::u64 x = gRngState;
+            x ^= x << 13u;
+            x ^= x >> 7u;
+            x ^= x << 17u;
+            gRngState = x;
+            return x;
+        };
+        auto nextUniform = [&]() noexcept -> keel::f64 {
+            return keel::as<keel::f64>(nextU64() >> 11) * (1.0 / 9007199254740992.0);
+        };
+        keel::usize argStart = 0u;
+        keel::i64 imax = 10;
+        if (name == "randi" && !args.empty()) {
+            imax = keel::max<keel::i64>(1, nkRequireI64Index(args[0], "randi"));
+            argStart = 1u;
+        }
+        keel::SmallArray<keel::usize, 4> dims;
+        for (keel::usize i = argStart; i < args.size(); ++i)
+            dims.push_back(keel::as<keel::usize>(keel::max<keel::i64>(0, nkRequireI64Index(args[i], name))));
+        if (dims.empty()) { dims.push_back(1u); dims.push_back(1u); }
+        else if (dims.size() == 1u) dims.push_back(dims[0]);
+        Dims d = nkMakeDims(dims.as_ref());
+        Value m = Value::nkMatrixUninit(d, name == "randi" ? ValueType::INT64 : ValueType::DOUBLE,
+                                        keel::as<keel::u8>(dims.size()));
+        const keel::usize n = m.numel();
+        for (keel::usize i = 0u; i < n; ++i) {
+            if (name == "rand") {
+                nkSetElem(m, i, Value::scalar(nextUniform()));
+            } else if (name == "randi") {
+                const keel::i64 v = 1 + keel::as<keel::i64>(nextU64() % keel::as<keel::u64>(imax));
+                nkSetElem(m, i, Value::intScalar(v));
+            } else {
+                const keel::f64 u1 = keel::max(1e-12, nextUniform());
+                const keel::f64 u2 = nextUniform();
+                const keel::f64 z = keel::sqrt(-2.0 * keel::log(u1)) * keel::cos(2.0 * keel::kPi * u2);
+                nkSetElem(m, i, Value::scalar(z));
+            }
+        }
+        return ret1(m);
+    }
+    // Delegate anything else (logspace, etc.) to Engine external functions
     return invokeEngineExternal(name, args, nRequested, true);
 }
 

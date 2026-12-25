@@ -135,6 +135,7 @@ struct NkClosureDesc
     keel::String debugName;
     keel::Array<keel::u16> captureRegs;
     keel::Array<bool> captureIsRecSlot;
+    keel::Array<bool> captureIsRefSnapshot;
 };
 
 struct NkIndexDesc
@@ -209,6 +210,7 @@ struct NkCompiledProgram
     NkModuleId entryModuleId = 0u;
     keel::HashMap<keel::u64, keel::u32> methodChunks; // (structTypeId << 32) | hash(name) -> chunkId
     keel::HashMap<keel::u64, keel::u32> monoChunks;   // instId -> chunkId
+    keel::HashMap<keel::u64, keel::u32> structFieldDefaultChunks; // (structTypeId << 32) | fieldIdx -> chunkId
 };
 
 } // namespace numkit

@@ -21,6 +21,7 @@ class EngineCompileHost;
 class EvalDriver;
 class FunctionRegistry;
 class MFileResolver;
+class NkUiHost;
 class NkVm;
 class SessionContext;
 class VM;
@@ -58,6 +59,7 @@ struct EngineImpl
     keel::UniquePtr<VM> vm;
     keel::UniquePtr<NkVm> nkVm;
     keel::UniquePtr<EvalDriver> eval;
+    NkUiHost *nkUiHost = nullptr;
 };
 
 inline EngineImpl &engineImpl(Engine &e) noexcept { return e.impl(); }

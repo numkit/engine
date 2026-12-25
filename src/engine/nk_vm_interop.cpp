@@ -154,12 +154,26 @@ keel::Array<Value> NkVm::invokeEngineExternal(keel::StringRef name, keel::ArrayR
     return outs;
 }
 
-keel::Array<Value> NkVm::callStdMod(keel::StringRef modName, keel::StringRef fnName, NkTypeId /*typeArg*/,
+keel::Array<Value> NkVm::callStdMod(keel::StringRef modName, keel::StringRef fnName, NkTypeId typeArg,
                                     keel::ArrayRef<Value> args, keel::ArrayRef<keel::String> argNames,
                                     keel::u32 nRequested)
 {
     keel::Array<Value> out;
     auto ret1 = [&](Value v) { out.push_back(keel::move(v)); return keel::move(out); };
+
+    if (modName == "json") {
+        if (fnName == "encode") return ret1(evalJsonEncode(typeArg, args, argNames));
+        if (fnName == "decode") return ret1(evalJsonDecode(typeArg, args));
+        throw Error(keel::format("Unknown json function '{}'", fnName), 0, 0, "", "", "nk:unknown_member");
+    }
+    if (modName == "bin") {
+        if (fnName == "pack") return ret1(evalBinPack(typeArg, args, argNames));
+        if (fnName == "unpack") return evalBinUnpack(typeArg, args, argNames, nRequested);
+        throw Error(keel::format("Unknown bin function '{}'", fnName), 0, 0, "", "", "nk:unknown_member");
+    }
+    if (modName == "ui") {
+        return callUiStdMod(fnName, args, argNames, nRequested);
+    }
 
     if (modName == "io") {
         auto &fsc = eng_.session->fsContext();
@@ -295,6 +309,65 @@ keel::Array<Value> NkVm::callStdMod(keel::StringRef modName, keel::StringRef fnN
             if (!args[0].isNkMatrix() && args[0].numel() <= 1u) return ret1(conv1(args[0]));
             Value res = Value::likeUninit(args[0], ValueType::DOUBLE);
             for (keel::usize i = 0u; i < args[0].numel(); ++i) nkSetElem(res, i, conv1(nkGetElem(args[0], i)));
+            return ret1(res);
+        }
+        if ((fnName == "fft" || fnName == "ifft") && !args.empty()
+            && !eng_.funcs->state().externalFuncs.get(fnName)) {
+            const Value &in = args[0];
+            const keel::usize nIn = in.numel();
+            const keel::usize n = args.size() >= 2u
+                ? keel::as<keel::usize>(keel::max<keel::i64>(0, nkRequireI64Index(args[1], fnName)))
+                : nIn;
+            const bool isRow = (in.dims().rows() == 1u && in.dims().cols() >= 1u);
+            Value res = Value::nkMatrixUninit(isRow ? 1u : n, isRow ? n : 1u, ValueType::COMPLEX);
+            if (n == 0u) return ret1(res);
+            keel::Array<keel::c64> buf;
+            buf.resize(n, keel::c64{0.0, 0.0});
+            const keel::usize copyN = keel::min(n, nIn);
+            for (keel::usize i = 0u; i < copyN; ++i) buf[i] = nkReadC64(nkGetElem(in, i));
+            const keel::f64 sign = (fnName == "ifft") ? 1.0 : -1.0;
+            const bool pow2 = (n & (n - 1u)) == 0u;
+            if (pow2 && n > 1u) {
+                for (keel::usize i = 1u, j = 0u; i < n; ++i) {
+                    keel::usize bit = n >> 1u;
+                    for (; j & bit; bit >>= 1u) j ^= bit;
+                    j ^= bit;
+                    if (i < j) { const keel::c64 tmp = buf[i]; buf[i] = buf[j]; buf[j] = tmp; }
+                }
+                for (keel::usize len = 2u; len <= n; len <<= 1u) {
+                    const keel::f64 ang = sign * (2.0 * keel::kPi) / keel::as<keel::f64>(len);
+                    const keel::c64 wlen{keel::cos(ang), keel::sin(ang)};
+                    for (keel::usize i = 0u; i < n; i += len) {
+                        keel::c64 w{1.0, 0.0};
+                        const keel::usize half = len >> 1u;
+                        for (keel::usize j = 0u; j < half; ++j) {
+                            const keel::c64 u = buf[i + j];
+                            const keel::c64 b = buf[i + j + half];
+                            const keel::c64 v{b.re * w.re - b.im * w.im, b.re * w.im + b.im * w.re};
+                            buf[i + j] = keel::c64{u.re + v.re, u.im + v.im};
+                            buf[i + j + half] = keel::c64{u.re - v.re, u.im - v.im};
+                            w = keel::c64{w.re * wlen.re - w.im * wlen.im, w.re * wlen.im + w.im * wlen.re};
+                        }
+                    }
+                }
+                if (fnName == "ifft") {
+                    const keel::f64 invN = 1.0 / keel::as<keel::f64>(n);
+                    for (keel::usize i = 0u; i < n; ++i) { buf[i].re *= invN; buf[i].im *= invN; }
+                }
+                for (keel::usize i = 0u; i < n; ++i) nkSetElem(res, i, Value::complexScalar(buf[i].re, buf[i].im));
+            } else {
+                const keel::f64 invN = (fnName == "ifft") ? (1.0 / keel::as<keel::f64>(n)) : 1.0;
+                for (keel::usize k = 0u; k < n; ++k) {
+                    keel::c64 acc{0.0, 0.0};
+                    for (keel::usize t = 0u; t < n; ++t) {
+                        const keel::f64 ang = sign * (2.0 * keel::kPi * keel::as<keel::f64>(k * t)) / keel::as<keel::f64>(n);
+                        const keel::f64 cs = keel::cos(ang), sn = keel::sin(ang);
+                        acc.re += buf[t].re * cs - buf[t].im * sn;
+                        acc.im += buf[t].re * sn + buf[t].im * cs;
+                    }
+                    nkSetElem(res, k, Value::complexScalar(acc.re * invN, acc.im * invN));
+                }
+            }
             return ret1(res);
         }
     }
@@ -435,7 +508,10 @@ Value evalNkSource(Engine &engine, keel::StringRef source, const NkExecOptions &
         }
     }
     NkCompiledProgram compiled = compileNkProgram(keel::move(resolved), ei.mr);
-    return ei.nkVm->executeProgram(compiled, opts.allowInternalModuleAccess);
+    Value res = ei.nkVm->executeProgram(compiled, opts.allowInternalModuleAccess);
+    if (!opts.allowInternalModuleAccess)
+        ei.nkVm->syncEntryGlobalsToWorkspace();
+    return res;
 }
 
 Value evalNkFile(Engine &engine, keel::StringRef filePath, const NkExecOptions &opts)

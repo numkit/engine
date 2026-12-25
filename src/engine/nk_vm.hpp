@@ -23,6 +23,10 @@ struct NkRefCell
     Kind kind = Kind::DirectPtr;
     Value *directPtr = nullptr;
     Value *rootVarPtr = nullptr;
+    bool directInRegStack = false;
+    bool rootInRegStack = false;
+    keel::usize directStackOffset = 0u;
+    keel::usize rootStackOffset = 0u;
     keel::usize frameIdx = 0u;
     keel::u16 regIdx = 0u;
     NkModuleId modId = kNkInvalidId;
@@ -111,6 +115,7 @@ public:
     Value executeProgram(const NkCompiledProgram &prog, bool allowInternal = false);
     ExecStatus startDebug(const NkCompiledProgram &prog, DebugAction initialAction);
     ExecStatus resumeDebug(DebugAction action);
+    void syncEntryGlobalsToWorkspace();
     void abortDebug();
     [[nodiscard]] bool isPaused() const noexcept { return paused_; }
     [[nodiscard]] bool isWaitingForMVm() const noexcept { return waitingForMVm_; }
@@ -163,6 +168,15 @@ public:
     keel::Array<Value> callStdMod(keel::StringRef modName, keel::StringRef fnName, NkTypeId typeArg,
                                   keel::ArrayRef<Value> args, keel::ArrayRef<keel::String> argNames,
                                   keel::u32 nRequested);
+    Value evalJsonEncode(NkTypeId staticTy, keel::ArrayRef<Value> args, keel::ArrayRef<keel::String> argNames);
+    Value evalJsonDecode(NkTypeId targetTy, keel::ArrayRef<Value> args);
+    Value evalBinPack(NkTypeId staticTy, keel::ArrayRef<Value> args, keel::ArrayRef<keel::String> argNames);
+    keel::Array<Value> evalBinUnpack(NkTypeId targetTy, keel::ArrayRef<Value> args,
+                                     keel::ArrayRef<keel::String> argNames, keel::u32 nRequested);
+    keel::Array<Value> callUiStdMod(keel::StringRef fnName, keel::ArrayRef<Value> args,
+                                    keel::ArrayRef<keel::String> argNames, keel::u32 nRequested);
+    keel::Array<Value> callUiCanvasMethod(Value &self, keel::StringRef method,
+                                          keel::ArrayRef<Value> args, keel::ArrayRef<keel::String> argNames);
     keel::Array<Value> callMethod(Value &self, keel::StringRef method,
                                   keel::ArrayRef<Value> args, keel::ArrayRef<keel::String> argNames,
                                   keel::u32 nRequested);
@@ -178,6 +192,37 @@ public:
     void commitBorrows(NkFrame &fr, keel::u32 targetDepth);
     void abortBorrows(NkFrame &fr, keel::u32 targetDepth);
     void pushBorrow(NkFrame &fr, const NkBorrowDesc &bd);
+    [[nodiscard]] Value *resolveCellDirectPtr(NkRefCell &c) noexcept
+    {
+        return c.directInRegStack ? &regStack_[c.directStackOffset] : c.directPtr;
+    }
+    [[nodiscard]] Value *resolveCellRootPtr(NkRefCell &c) noexcept
+    {
+        return c.rootInRegStack ? &regStack_[c.rootStackOffset] : c.rootVarPtr;
+    }
+    void recordCellDirectPtr(NkRefCell &c, Value *ptr) noexcept
+    {
+        c.directPtr = ptr;
+        if (ptr && !regStack_.empty() && ptr >= regStack_.data() && ptr < regStack_.data() + regStack_.size()) {
+            c.directInRegStack = true;
+            c.directStackOffset = keel::as<keel::usize>(ptr - regStack_.data());
+        } else {
+            c.directInRegStack = false;
+            c.directStackOffset = 0u;
+        }
+    }
+    void recordCellRootPtr(NkRefCell &c, Value *ptr) noexcept
+    {
+        c.rootVarPtr = ptr;
+        if (ptr && !regStack_.empty() && ptr >= regStack_.data() && ptr < regStack_.data() + regStack_.size()) {
+            c.rootInRegStack = true;
+            c.rootStackOffset = keel::as<keel::usize>(ptr - regStack_.data());
+        } else {
+            c.rootInRegStack = false;
+            c.rootStackOffset = 0u;
+        }
+    }
+    void resetUiFrameCounters() noexcept;
 
 private:
     void prepareProgram(const NkCompiledProgram &prog);
@@ -209,6 +254,7 @@ private:
     bool allowInternal_ = false;
     Value result_;
     keel::Array<keel::String> registeredCbNames_;
+    keel::HashMap<keel::u64, keel::u32> uiSiteCounters_;
 };
 
 } // namespace numkit

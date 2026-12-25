@@ -304,6 +304,15 @@ bool NkVm::evalIsaCheck(const Value &v, NkTypeId targetTy) const
     case NkSemTypeKind::Fn:    { const auto *p = nkTryPayload(v); return (p && p->nkTag() == NkPayloadTag::Closure) || v.isFuncHandle(); }
     case NkSemTypeKind::Struct: { const auto *p = nkTryPayload(v); return p && p->nkTag() == NkPayloadTag::Struct && static_cast<const NkStructPayload *>(p)->typeId == targetTy; }
     case NkSemTypeKind::Enum:   { const auto *p = nkTryPayload(v); return p && p->nkTag() == NkPayloadTag::Enum && static_cast<const NkEnumPayload *>(p)->typeId == targetTy; }
+    case NkSemTypeKind::ExtHandle: {
+        const auto *p = nkTryPayload(v);
+        if (!p) return false;
+        if (p->nkTag() == NkPayloadTag::Struct &&
+            static_cast<const NkStructPayload *>(p)->structName == t.handleTag) {
+            return true;
+        }
+        return p->concreteClassName() == t.handleTag.as_ref();
+    }
     case NkSemTypeKind::Mat: {
         if (const auto *p = nkTryPayload(v); p && p->nkTag() == NkPayloadTag::BoxedMat) {
             const auto *bm = static_cast<const NkBoxedMatPayload *>(p);

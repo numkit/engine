@@ -283,7 +283,27 @@ NkResolvedExprInfo NkResolverCtx::resolveBuiltinCall(NkModuleId modId, NkFnConte
         }
         if (argTypes.empty()) {
             for (auto &arg : row.args) {
-                const NkResolvedExprInfo ai = resolveExpr(modId, fnCtx, arg.value.get());
+                NkTypeId argExp = kNkTypeInvalid;
+                if (modName == "ui" && spec->name == "CanvasWidget"
+                    && arg.value && arg.value->kind == NkExprKind::FnLit
+                    && (arg.name.empty() || arg.name == "draw")) {
+                    keel::Array<NkSemFnParam> dps;
+                    dps.push_back({keel::String::from("canvas", alloc), prog.types.makeExtHandle("ui.Canvas"), false});
+                    dps.push_back({keel::String::from("rect", alloc), prog.types.makeExtHandle("ui.Rect"), false});
+                    argExp = prog.types.makeFn(dps.as_ref(), {}, false);
+                }
+                if (modName == "bin" && (spec->name == "pack" || spec->name == "unpack")
+                    && arg.value && arg.value->kind == NkExprKind::ShortEnumLit) {
+                    const keel::StringRef vn = arg.value->strVal.as_ref();
+                    if (arg.name == "endian" && vn != "Little" && vn != "Big" && vn != "Native") {
+                        emitError(arg.span, "nk:resolve:unknown_enum_variant",
+                                  keel::format("Unknown endian variant '.{}'; expected .Little, .Big, or .Native", vn).as_ref());
+                    } else if (arg.name == "align" && vn != "Packed" && vn != "C") {
+                        emitError(arg.span, "nk:resolve:unknown_enum_variant",
+                                  keel::format("Unknown align variant '.{}'; expected .Packed or .C", vn).as_ref());
+                    }
+                }
+                const NkResolvedExprInfo ai = resolveExpr(modId, fnCtx, arg.value.get(), argExp);
                 argTypes.push_back(ai.type);
                 argConsts.push_back(nkCloneConstVal(ai.constVal, alloc));
                 if (arg.value && arg.value->kind == NkExprKind::Unary && arg.value->unaryOp == NkUnaryOp::Borrow) {
@@ -454,8 +474,14 @@ NkResolvedExprInfo NkResolverCtx::resolveBuiltinCall(NkModuleId modId, NkFnConte
         info.type = kNkTypeStr;
         return info;
     }
-    if (modName == "json" && spec->name == "decode" && e->lhs && !e->lhs->typeArgs.empty()) {
+    if (modName == "json" && spec->name == "decode") {
+        if (!e->lhs || e->lhs->typeArgs.empty() || !e->lhs->typeArgs[0].typeArg) {
+            emitError(e->span, "nk:resolve:missing_type_arg", "json.decode<T>(text) requires an explicit target type argument");
+            return info;
+        }
         const NkTypeId t0 = resolveTypeAst(modId, e->lhs->typeArgs[0].typeArg.get(), false, false, true);
+        if (!prog.types.isJsonSerializable(t0))
+            emitError(e->span, "nk:resolve:not_json_serializable", "Type contains non-serializable fields (fn/box/iter)");
         info.type = t0;
         return info;
     }
@@ -466,7 +492,11 @@ NkResolvedExprInfo NkResolverCtx::resolveBuiltinCall(NkModuleId modId, NkFnConte
         info.type = prog.types.makeMat(kNkTypeU8, d);
         return info;
     }
-    if (modName == "bin" && spec->name == "unpack" && e->lhs && !e->lhs->typeArgs.empty()) {
+    if (modName == "bin" && spec->name == "unpack") {
+        if (!e->lhs || e->lhs->typeArgs.empty() || !e->lhs->typeArgs[0].typeArg) {
+            emitError(e->span, "nk:resolve:missing_type_arg", "bin.unpack<T>(bytes) requires an explicit target type argument");
+            return info;
+        }
         const NkTypeId t0 = resolveTypeAst(modId, e->lhs->typeArgs[0].typeArg.get(), false, false, true);
         if (!prog.types.isBinPod(t0))
             emitError(e->span, "nk:resolve:not_bin_pod", "bin.unpack requires fixed-size POD type");
@@ -474,6 +504,35 @@ NkResolvedExprInfo NkResolverCtx::resolveBuiltinCall(NkModuleId modId, NkFnConte
         info.multiTypes.push_back(t0);
         info.multiTypes.push_back(kNkTypeI64);
         return info;
+    }
+    if (modName == "ui" && !argTypes.empty()) {
+        if (spec->name == "Slider" || spec->name == "StepSlider" || spec->name == "Switch"
+            || spec->name == "Checkbox" || spec->name == "InputField" || spec->name == "Select") {
+            const NkSemTypeKind ak = prog.types.get(argTypes[0]).kind;
+            if (ak != NkSemTypeKind::Ref && ak != NkSemTypeKind::Any && ak != NkSemTypeKind::Invalid) {
+                emitError(e->span, "nk:resolve:type_mismatch",
+                          "Interactive UI control requires a mutable borrow '&field'");
+            }
+        } else if (spec->name == "run") {
+            const NkSemType &a0 = prog.types.get(argTypes[0]);
+            bool ok = (a0.kind == NkSemTypeKind::Any || a0.kind == NkSemTypeKind::Invalid
+                       || a0.kind == NkSemTypeKind::Fn);
+            if (a0.kind == NkSemTypeKind::Ref) {
+                const NkSemType &inner = prog.types.get(a0.elemType);
+                if (inner.kind == NkSemTypeKind::Fn || inner.kind == NkSemTypeKind::Any) {
+                    ok = true;
+                } else if (inner.kind == NkSemTypeKind::Struct) {
+                    const auto &si = prog.types.structInfo(inner.defIdx);
+                    for (const auto &m : si.methods) {
+                        if (m.name == "view") { ok = true; break; }
+                    }
+                }
+            }
+            if (!ok) {
+                emitError(e->span, "nk:resolve:type_mismatch",
+                          "ui.run expects '&app' where struct defines 'view(self: ref)' or a callable");
+            }
+        }
     }
     if (modName == "io" && spec->name == "open") {
         info.type = prog.types.makeExtHandle("io.File");

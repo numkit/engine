@@ -3,6 +3,7 @@
 // debug session control, and callable sync invocation.
 #include "engine/nk_vm.hpp"
 #include "common/debug_hook.hpp"
+#include "common/environment.hpp"
 #include "engine/engine_impl.hpp"
 #include "engine/eval_driver.hpp"
 #include "engine/func_registry.hpp"
@@ -254,6 +255,20 @@ Value NkVm::executeProgram(const NkCompiledProgram &prog, bool allowInternal)
         keel::discard(runLoop(false));
     }
     return takeResult();
+}
+
+void NkVm::syncEntryGlobalsToWorkspace()
+{
+    if (!prog_ || prog_->entryModuleId >= prog_->modules.size()
+        || prog_->entryModuleId >= modGlobals_.size())
+        return;
+    const auto &entryMod = prog_->modules[prog_->entryModuleId];
+    const auto &gSlots = modGlobals_[prog_->entryModuleId].slots;
+    Environment &wenv = eng_.session->workspaceEnv();
+    for (const auto &[nm, slot] : entryMod.globalSlots) {
+        if (slot < gSlots.size() && !gSlots[slot].isUnset() && !gSlots[slot].isDeleted())
+            wenv.set(nm.as_ref(), gSlots[slot]);
+    }
 }
 
 ExecStatus NkVm::startDebug(const NkCompiledProgram &prog, DebugAction initialAction)

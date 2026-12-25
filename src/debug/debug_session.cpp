@@ -486,6 +486,7 @@ ExecStatus DebugSession::startNk(keel::StringRef code, keel::StringRef virtualPa
             impl_->controller.setPaused(true);
             impl_->ws.bindNkFrame(*eimpl.nkVm, impl_->engine, impl_->selectedDepth);
         } else {
+            eimpl.nkVm->syncEntryGlobalsToWorkspace();
             impl_->deactivate();
         }
         return status;
@@ -548,6 +549,7 @@ ExecStatus DebugSession::resume(DebugAction action)
                 else
                     impl_->ws.bindNkFrame(*eimpl.nkVm, impl_->engine, impl_->selectedDepth);
             } else {
+                eimpl.nkVm->syncEntryGlobalsToWorkspace();
                 impl_->deactivate();
             }
             return status;

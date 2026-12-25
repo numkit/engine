@@ -47,7 +47,17 @@ keel::u16 NkCompileCtx::resolveOrCaptureIdent(NkChunkBuildState &st, keel::Strin
         if (NkLocalSlot *pl = p->findLocal(nm)) {
             const keel::u16 cr = st.allocReg();
             const keel::u32 cIdx = keel::as<keel::u32>(st.parentCaptures.size());
-            st.parentCaptures.push_back(NkCaptureBinding{keel::String::from(nm, alloc), pl->reg, pl->isRecFnSlot});
+            NkCaptureBinding cb;
+            cb.name = keel::String::from(nm, alloc);
+            cb.outerReg = pl->reg;
+            cb.isRecSlot = pl->isRecFnSlot;
+            if (st.isTrailingBlock) {
+                cb.isBorrowRef = true;
+                st.bindLocal(nm, pl->type, true, false, cr);
+            } else if (pl->isRef && p->isTrailingBlock) {
+                cb.snapshotRefValue = true;
+            }
+            st.parentCaptures.push_back(keel::move(cb));
             st.captureIndexMap.put(keel::String::from(nm, alloc), cr);
             st.emit(NkOp::LoadCapture, cr, 0u, 0u, cIdx);
             return cr;
@@ -160,6 +170,11 @@ void NkCompileCtx::compileExprInto(NkChunkBuildState &st, const NkExpr *e, keel:
                     break;
                 }
             }
+        } else {
+            NkEnumLitDesc ed{kNkTypeAny, {}, e->strVal.clone(alloc), kNkTypeI32, 0, 0ULL};
+            const keel::u32 di = keel::as<keel::u32>(st.chunk->enumDescs.size());
+            st.chunk->enumDescs.push_back(keel::move(ed));
+            st.emit(NkOp::MakeEnum, dstReg, 0u, 0u, di);
         }
         break;
     }
@@ -358,6 +373,7 @@ void NkCompileCtx::compileExprInto(NkChunkBuildState &st, const NkExpr *e, keel:
         for (const auto &c : caps) {
             cd.captureRegs.push_back(c.outerReg);
             cd.captureIsRecSlot.push_back(c.isRecSlot);
+            cd.captureIsRefSnapshot.push_back(c.snapshotRefValue);
         }
         const keel::u32 di = keel::as<keel::u32>(st.chunk->closureDescs.size());
         st.chunk->closureDescs.push_back(keel::move(cd));

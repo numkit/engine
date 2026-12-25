@@ -45,6 +45,8 @@ struct NkCaptureBinding
     keel::String name;
     keel::u16 outerReg = 0u;
     bool isRecSlot = false;
+    bool isBorrowRef = false;
+    bool snapshotRefValue = false;
 };
 
 struct NkChunkBuildState
@@ -60,6 +62,7 @@ struct NkChunkBuildState
     keel::u32 curLine = 0u;
     keel::u32 curCol = 0u;
     bool nextStmtBoundary = false;
+    bool isTrailingBlock = false;
     keel::Array<NkLocalSlot> locals;
     keel::Array<NkLoopCtx> loops;
     keel::Array<keel::u32> scopeBorrowMarks;

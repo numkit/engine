@@ -93,6 +93,16 @@ NkResolvedExprInfo NkResolverCtx::resolveFieldAccess(NkModuleId modId, NkFnConte
         else if (e->strVal.as_ref() == "stack") info.type = prog.types.makeList(kNkTypeStr);
         return info;
     }
+    if (ot.kind == NkSemTypeKind::ExtHandle && ot.handleTag.as_ref() == "ui.Rect") {
+        const keel::StringRef rf = e->strVal.as_ref();
+        if (rf == "x" || rf == "y" || rf == "w" || rf == "h" || rf == "width" || rf == "height") {
+            info.type = kNkTypeF64;
+            return info;
+        }
+        emitError(e->span, "nk:resolve:unknown_field",
+                  keel::format("Type 'ui.Rect' has no field '{}'", e->strVal).as_ref());
+        return info;
+    }
     if (ot.kind == NkSemTypeKind::Struct) {
         const auto &si = prog.types.structInfo(ot.defIdx);
         for (const auto &f : si.fields) {

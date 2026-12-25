@@ -248,7 +248,8 @@ ExecStatus NkVm::runLoop(bool allowPause, keel::usize stopDepth)
                         caps.push_back(static_cast<const RecSlotPayload *>(objects::stateConst(cv)->native.get())->slot);
                     } else {
                         auto slot = keel::make_arc<NkCaptureSlot>();
-                        slot->value = cv;
+                        const bool snapRef = (i < cd.captureIsRefSnapshot.size()) && cd.captureIsRefSnapshot[i];
+                        slot->value = snapRef ? readBorrow(cv) : cv;
                         caps.push_back(keel::move(slot));
                     }
                 }

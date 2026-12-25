@@ -19,7 +19,7 @@
 namespace numkit {
 
 enum class NkPayloadTag : keel::u8 {
-    Struct, Enum, ErrorVal, Range, List, Dict, Box, Iter, Closure, BoxedMat, IoFile,
+    Struct, Enum, ErrorVal, Range, List, Dict, Box, Iter, Closure, BoxedMat, IoFile, UiCanvas,
 };
 
 struct NkBasePayload : NativePayload

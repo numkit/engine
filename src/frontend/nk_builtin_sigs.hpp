@@ -56,7 +56,7 @@ struct NkBuiltinFnSpec
     bool isTrailingBlockContainer = false;
     bool isGenericTypeCtor = false;
     keel::u32 genericParamCount = 0u;
-    keel::StringRef paramNames[6];
+    keel::StringRef paramNames[8];
     keel::u8 paramCount = 0u;
 };
 
@@ -78,7 +78,7 @@ struct NkStdMethodSpec
     NkTypeId fixedRet = kNkTypeInvalid;
     bool acceptsNamedOpts = false;
     bool isTrailingBlock = false;
-    keel::StringRef paramNames[6];
+    keel::StringRef paramNames[8];
     keel::u8 paramCount = 0u;
 };
 

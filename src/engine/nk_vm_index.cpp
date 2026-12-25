@@ -342,6 +342,13 @@ void NkVm::evalIndexSet(Value &base, keel::ArrayRef<Value> idxs,
 
 Value NkVm::evalGetField(const Value &base, keel::StringRef field) const
 {
+    if (base.isObject() && objects::classNameRef(base) == "__nk_ref") {
+        const auto *rp = static_cast<const NkRefHandlePayload *>(objects::stateConst(base)->native.get());
+        if (rp && rp->cell) {
+            Value target = const_cast<NkVm *>(this)->readBorrow(base);
+            return evalGetField(target, field);
+        }
+    }
     if (const auto *bp = nkTryPayload(base)) {
         if (bp->nkTag() == NkPayloadTag::Struct) return static_cast<const NkStructPayload *>(bp)->getField(field);
         if (bp->nkTag() == NkPayloadTag::ErrorVal) {
@@ -394,6 +401,13 @@ Value NkVm::evalGetField(const Value &base, keel::StringRef field) const
 
 void NkVm::evalSetField(Value &base, keel::StringRef field, const Value &val) const
 {
+    if (base.isObject() && objects::classNameRef(base) == "__nk_ref") {
+        Value *tp = const_cast<NkVm *>(this)->unwrapRefTarget(base);
+        if (tp && tp != &base) {
+            evalSetField(*tp, field, val);
+            return;
+        }
+    }
     if (auto *bp = nkTryPayloadMut(base)) {
         if (bp->nkTag() == NkPayloadTag::Struct) {
             static_cast<NkStructPayload *>(bp)->setField(field, val);
@@ -425,9 +439,16 @@ void NkVm::pushBorrow(NkFrame &fr, const NkBorrowDesc &bd)
     Value *rootPtr = bd.rootIsGlobal
         ? &modGlobals_[bd.rootModId].slots[bd.rootGlobalSlot]
         : regPtr(fr, bd.rootReg);
+    // Unwrap chained __nk_ref handles (e.g. &self.thresholdDb where self is ref<Struct>)
+    keel::u32 unwrapGuard = 0u;
+    while (rootPtr && rootPtr->isObject() && objects::classNameRef(*rootPtr) == "__nk_ref" && unwrapGuard++ < 16u) {
+        Value *unwrapped = unwrapRefTarget(*rootPtr);
+        if (!unwrapped || unwrapped == rootPtr) break;
+        rootPtr = unwrapped;
+    }
     // Track exact root slot so Direct / Field borrows write back directly
-    cell->directPtr = rootPtr;
-    cell->rootVarPtr = rootPtr;
+    recordCellDirectPtr(*cell, rootPtr);
+    recordCellRootPtr(*cell, rootPtr);
     // Pin any traversed box handle (Rc Pinning, §5.3.3)
     Value *cur = rootPtr;
     for (keel::usize i = 0u; i < bd.steps.size(); ++i) {
@@ -526,17 +547,17 @@ void NkVm::pushBorrow(NkFrame &fr, const NkBorrowDesc &bd)
         rec.isWriteBack = true;
         cell->kind = NkRefCell::Kind::WriteBackTemp;
         *regPtr(fr, bd.tempSlotReg) = *cur;
-        cell->directPtr = regPtr(fr, bd.tempSlotReg);
+        recordCellDirectPtr(*cell, regPtr(fr, bd.tempSlotReg));
     } else if (bd.slotKind == NkBorrowSlotKind::WriteBackStrMat) {
         rec.isWriteBack = true;
         rec.isWriteBackStrMat = true;
         cell->kind = NkRefCell::Kind::WriteBackTemp;
         *regPtr(fr, bd.tempSlotReg) = nkGetElem(*cur, cell->matLinearIdx);
-        cell->directPtr = regPtr(fr, bd.tempSlotReg);
+        recordCellDirectPtr(*cell, regPtr(fr, bd.tempSlotReg));
     } else if (cell->kind == NkRefCell::Kind::PinMatElem) {
-        cell->directPtr = cur; // stores matrix Value*; read/write uses matLinearIdx
+        recordCellDirectPtr(*cell, cur); // stores matrix Value*; read/write uses matLinearIdx
     } else {
-        cell->directPtr = cur;
+        recordCellDirectPtr(*cell, cur);
     }
     fr.borrows.push_back(keel::move(rec));
     auto st = keel::make_arc<ObjectState>();
@@ -551,9 +572,10 @@ Value NkVm::readBorrow(const Value &refVal)
 {
     if (refVal.isObject() && objects::classNameRef(refVal) == "__nk_ref") {
         const auto *rp = static_cast<const NkRefHandlePayload *>(objects::stateConst(refVal)->native.get());
-        const NkRefCell &c = *rp->cell;
-        if (c.kind == NkRefCell::Kind::PinMatElem) return nkGetElem(*c.directPtr, c.matLinearIdx);
-        return *c.directPtr;
+        NkRefCell &c = *rp->cell;
+        Value *dp = resolveCellDirectPtr(c);
+        if (c.kind == NkRefCell::Kind::PinMatElem) return nkGetElem(*dp, c.matLinearIdx);
+        return *dp;
     }
     if (const auto *bp = nkTryPayload(refVal); bp && bp->nkTag() == NkPayloadTag::Box)
         return static_cast<const NkBoxPayload *>(bp)->cell->value;
@@ -565,7 +587,7 @@ Value *NkVm::unwrapRefTarget(Value &refVal) noexcept
     if (refVal.isObject() && objects::classNameRef(refVal) == "__nk_ref") {
         const auto *rp = static_cast<const NkRefHandlePayload *>(objects::stateConst(refVal)->native.get());
         if (rp && rp->cell && rp->cell->kind != NkRefCell::Kind::PinMatElem)
-            return rp->cell->directPtr;
+            return resolveCellDirectPtr(*rp->cell);
     }
     return &refVal;
 }
@@ -575,18 +597,19 @@ void NkVm::writeBorrow(Value &refVal, const Value &val)
     if (refVal.isObject() && objects::classNameRef(refVal) == "__nk_ref") {
         const auto *rp = static_cast<const NkRefHandlePayload *>(objects::stateConst(refVal)->native.get());
         NkRefCell &c = *rp->cell;
+        Value *dp = resolveCellDirectPtr(c);
         if (c.kind == NkRefCell::Kind::PinMatElem) {
-            if (!c.directPtr->hasUniquePinnedBuffer(c.pinnedMatBuf)) {
+            if (!dp->hasUniquePinnedBuffer(c.pinnedMatBuf)) {
                 if (c.pinnedMatBuf) Value::unpinBorrowBuffer(c.pinnedMatBuf);
-                DataBuffer *db = c.directPtr->detachForElementBorrow();
+                DataBuffer *db = dp->detachForElementBorrow();
                 if (db) Value::pinBorrowBuffer(db);
                 c.pinnedMatBuf = db;
             }
             if (void *raw = Value::pinnedBufferData(c.pinnedMatBuf))
-                nkWritePinnedElem(raw, c.directPtr->type(), c.matLinearIdx, val);
+                nkWritePinnedElem(raw, dp->type(), c.matLinearIdx, val);
             return;
         }
-        *c.directPtr = val;
+        *dp = val;
         return;
     }
     if (auto *bp = nkTryPayloadMut(refVal); bp && bp->nkTag() == NkPayloadTag::Box) {
@@ -605,11 +628,12 @@ void NkVm::commitBorrows(NkFrame &fr, keel::u32 targetDepth)
         if (rec.isWriteBack) {
             // Transactional leaf write-back: ONLY if intermediate opt fields stayed != none
             const Value leafVal = *regPtr(fr, rec.tempSlotReg);
+            Value *rp = resolveCellRootPtr(c);
             if (rec.isWriteBackStrMat) {
-                if (c.rootVarPtr && !c.rootVarPtr->isNone())
-                    nkSetElem(*c.rootVarPtr, c.matLinearIdx, leafVal);
-            } else if (c.rootVarPtr) {
-                Value *cur = c.rootVarPtr;
+                if (rp && !rp->isNone())
+                    nkSetElem(*rp, c.matLinearIdx, leafVal);
+            } else if (rp) {
+                Value *cur = rp;
                 bool ok = !cur->isNone();
                 for (keel::usize i = 0u; ok && i + 1u < c.steps.size(); ++i) {
                     const auto &st = c.steps[i];

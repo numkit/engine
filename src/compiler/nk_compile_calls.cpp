@@ -313,9 +313,21 @@ void NkCompileCtx::compileCallInto(NkChunkBuildState &st, const NkExpr *e, const
     if (!e->argRows.empty()) {
         for (const auto &a : e->argRows[0].args) {
             cd.argNames.push_back(a.name.clone(alloc));
-            cd.argRegs.push_back(compileExpr(st, a.value.get()));
-            cd.borrowArgFlags.push_back(
-                (a.value && a.value->kind == NkExprKind::Unary && a.value->unaryOp == NkUnaryOp::Borrow) ? 1u : 0u);
+            const NkExpr *av = a.value.get();
+            bool forwardedRef = false;
+            if (av && av->kind == NkExprKind::Ident
+                && out.types.get(exprType(st, av)).kind == NkSemTypeKind::Ref) {
+                if (NkLocalSlot *loc = st.findLocal(av->strVal.as_ref()); loc && loc->isRef) {
+                    cd.argRegs.push_back(loc->reg);
+                    cd.borrowArgFlags.push_back(1u);
+                    forwardedRef = true;
+                }
+            }
+            if (!forwardedRef) {
+                cd.argRegs.push_back(compileExpr(st, av));
+                cd.borrowArgFlags.push_back(
+                    (av && av->kind == NkExprKind::Unary && av->unaryOp == NkUnaryOp::Borrow) ? 1u : 0u);
+            }
         }
     }
     if (trailingBlk) {
@@ -325,14 +337,38 @@ void NkCompileCtx::compileCallInto(NkChunkBuildState &st, const NkExpr *e, const
         bst.chunkId = cid;
         bst.chunk = &out.chunks[cid]; bst.modId = st.modId;
         bst.activeMono = st.activeMono; bst.parent = &st;
+        bst.isTrailingBlock = true;
         compileBlock(bst, *trailingBlk, false, 0u, 1u);
         bst.emit(NkOp::Return, 0u, 0u, 0u, 0u);
         st.chunk = &out.chunks[st.chunkId];
         NkClosureDesc cld;
         cld.chunkId = cid; cld.debugName = keel::String::from("trailing", alloc);
         for (const auto &c : bst.parentCaptures) {
-            cld.captureRegs.push_back(c.outerReg);
-            cld.captureIsRecSlot.push_back(c.isRecSlot);
+            if (c.isBorrowRef) {
+                NkLocalSlot *outerLoc = st.findLocal(c.name.as_ref());
+                if (outerLoc && outerLoc->isRef) {
+                    cld.captureRegs.push_back(c.outerReg);
+                    cld.captureIsRecSlot.push_back(false);
+                    cld.captureIsRefSnapshot.push_back(false);
+                } else {
+                    const keel::u16 br = st.allocReg();
+                    NkBorrowDesc bd;
+                    bd.rootReg = c.outerReg;
+                    bd.outRefReg = br;
+                    bd.slotKind = NkBorrowSlotKind::Direct;
+                    const keel::u32 bdi = keel::as<keel::u32>(st.chunk->borrowDescs.size());
+                    st.chunk->borrowDescs.push_back(keel::move(bd));
+                    st.emit(NkOp::MakeBorrowDirect, 0u, 0u, 0u, bdi);
+                    ++st.borrowDepth;
+                    cld.captureRegs.push_back(br);
+                    cld.captureIsRecSlot.push_back(false);
+                    cld.captureIsRefSnapshot.push_back(false);
+                }
+            } else {
+                cld.captureRegs.push_back(c.outerReg);
+                cld.captureIsRecSlot.push_back(c.isRecSlot);
+                cld.captureIsRefSnapshot.push_back(c.snapshotRefValue);
+            }
         }
         const keel::u32 cdi = keel::as<keel::u32>(st.chunk->closureDescs.size());
         st.chunk->closureDescs.push_back(keel::move(cld));
@@ -407,6 +443,9 @@ void NkCompileCtx::compileCallInto(NkChunkBuildState &st, const NkExpr *e, const
                 if (mod.kind == NkModuleKind::StdBuiltin) {
                     cd.modName = mod.canonicalPath.clone(alloc);
                     cd.name = keel::String::from(mem, alloc);
+                    if (!e->lhs->typeArgs.empty()) cd.typeArg = retTy;
+                    else if (!e->argRows.empty() && !e->argRows[0].args.empty())
+                        cd.typeArg = exprType(st, e->argRows[0].args[0].value.get());
                     const keel::u32 di = keel::as<keel::u32>(st.chunk->callDescs.size());
                     st.chunk->callDescs.push_back(keel::move(cd));
                     st.emit(NkOp::CallStdMod, dstReg, 0u, 0u, di);
@@ -443,6 +482,9 @@ void NkCompileCtx::compileCallInto(NkChunkBuildState &st, const NkExpr *e, const
             if (mod.kind == NkModuleKind::StdBuiltin) {
                 cd.modName = mod.canonicalPath.clone(alloc);
                 cd.name = keel::String::from(mem, alloc);
+                if (!e->lhs->typeArgs.empty()) cd.typeArg = retTy;
+                else if (!e->argRows.empty() && !e->argRows[0].args.empty())
+                    cd.typeArg = exprType(st, e->argRows[0].args[0].value.get());
                 const keel::u32 di = keel::as<keel::u32>(st.chunk->callDescs.size());
                 st.chunk->callDescs.push_back(keel::move(cd));
                 st.emit(NkOp::CallStdMod, dstReg, 0u, 0u, di);
