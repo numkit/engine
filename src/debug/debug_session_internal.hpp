@@ -55,7 +55,7 @@ struct DebugSession::Impl
     bool active = false;
     bool isNkSession = false;
     keel::UniquePtr<BytecodeChunk> chunk;
-    keel::UniquePtr<NkCompiledProgram> nkProg;
+    keel::Arc<NkCompiledProgram> nkProg;
     ASTNodePtr ast;
     keel::String errorMsg;
     keel::i32 errorLine = 0;

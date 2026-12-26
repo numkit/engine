@@ -7,7 +7,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 if(MSVC)
-    add_compile_options(/MP /bigobj)
+    add_compile_options($<$<COMPILE_LANGUAGE:CXX>:/MP> $<$<COMPILE_LANGUAGE:CXX>:/bigobj>)
 else()
     add_compile_options(-Wall -Wextra -fPIC)
 endif()
@@ -79,6 +79,11 @@ file(GLOB NUMKIT_ENGINE_SOURCES CONFIGURE_DEPENDS
     "src/reactive/*.cpp"
 )
 
+if(MSVC AND (CMAKE_SIZEOF_VOID_P EQUAL 8) AND (NOT CMAKE_GENERATOR_PLATFORM OR CMAKE_GENERATOR_PLATFORM STREQUAL "x64"))
+    enable_language(ASM_MASM)
+    list(APPEND NUMKIT_ENGINE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/engine/nk_ffi_win64.asm")
+endif()
+
 add_library(numkit_engine STATIC ${NUMKIT_ENGINE_SOURCES})
 add_library(numkit::engine ALIAS numkit_engine)
 
@@ -119,6 +124,8 @@ if(NUMKIT_BUILD_TESTS)
         FetchContent_MakeAvailable(googletest)
     endif()
 
+    add_library(nk_ffi_testlib SHARED tests/gtest/nk_ffi_testlib.cpp)
+
     add_executable(numkit_engine_test
         tests/cpp_api_test.cpp
         tests/gtest/dep_graph_test.cpp
@@ -133,7 +140,12 @@ if(NUMKIT_BUILD_TESTS)
         tests/gtest/nk_vm_borrow_defer_test.cpp
         tests/gtest/nk_interop_debug_test.cpp
         tests/gtest/nk_stage2_json_bin_test.cpp
+        tests/gtest/nk_task_ffi_test.cpp
         tests/gtest/vm_architecture_test.cpp
+    )
+    add_dependencies(numkit_engine_test nk_ffi_testlib)
+    target_compile_definitions(numkit_engine_test PRIVATE
+        NK_FFI_TESTLIB_PATH="$<TARGET_FILE:nk_ffi_testlib>"
     )
     target_include_directories(numkit_engine_test PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/src

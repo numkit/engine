@@ -572,6 +572,7 @@ void NkCompileCtx::compileCallInto(NkChunkBuildState &st, const NkExpr *e, const
         }
         cd.name = keel::String::from(mem, alloc);
         cd.targetId = selfReg;
+        if (!e->lhs->typeArgs.empty()) cd.typeArg = retTy;
         const keel::u32 di = keel::as<keel::u32>(st.chunk->callDescs.size());
         st.chunk->callDescs.push_back(keel::move(cd));
         st.emit(NkOp::CallMethod, dstReg, selfReg, 0u, di);

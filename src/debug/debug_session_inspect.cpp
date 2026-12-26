@@ -126,10 +126,10 @@ keel::String DebugSession::Impl::runInDebugScope(keel::StringRef code, bool appl
                     }
                 }
             } else {
-                NkCompiledProgram compiled = compileNkProgram(keel::move(resolved), eimpl.mr);
+                auto compiled = keel::make_arc<NkCompiledProgram>(compileNkProgram(keel::move(resolved), eimpl.mr));
                 keel::discard(eimpl.nkVm->executeProgram(compiled, true));
-                const auto &entryMod = compiled.modules[compiled.entryModuleId];
-                const auto &gSlots = eimpl.nkVm->moduleGlobals()[compiled.entryModuleId].slots;
+                const auto &entryMod = compiled->modules[compiled->entryModuleId];
+                const auto &gSlots = eimpl.nkVm->moduleGlobals()[compiled->entryModuleId].slots;
                 if (!isAssign) {
                     if (const keel::u32 *ansSlot = entryMod.globalSlots.get("__nk_dbg_ans");
                         ansSlot && *ansSlot < gSlots.size()) {

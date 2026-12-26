@@ -678,4 +678,14 @@ void NkVm::abortBorrows(NkFrame &fr, keel::u32 targetDepth)
     }
 }
 
+Value makeNkRefHandle(keel::Arc<NkRefCell> cell)
+{
+    auto rp = keel::make_arc<NkRefHandlePayload>();
+    rp->cell = keel::move(cell);
+    auto st = keel::make_arc<ObjectState>();
+    st->className = keel::String::from("__nk_ref");
+    st->native = keel::move(rp);
+    return objects::create("__nk_ref", keel::move(st), true);
+}
+
 } // namespace numkit

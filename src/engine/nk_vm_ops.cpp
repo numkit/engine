@@ -2,6 +2,7 @@
 // .nk arithmetic, two's-complement ints, real-domain closed math, N-D broadcasting,
 // equality, casts, bitcast, isa<T>, and matrix literal construction.
 #include "engine/nk_vm.hpp"
+#include "engine/nk_vm_ffi.hpp"
 
 #include <keel/format.h>
 #include <keel/math.h>
@@ -233,6 +234,14 @@ Value NkVm::evalBinaryOp(NkOp op, const Value &a, const Value &b, bool scalarEqO
     if ((op == NkOp::CmpEq || op == NkOp::CmpNe) && (a.isNone() || b.isNone())) {
         const bool eq = (a.isNone() == b.isNone());
         return Value::logicalScalar(op == NkOp::CmpEq ? eq : !eq);
+    }
+    if (const auto *bp = nkTryPayload(a); bp && bp->nkTag() == NkPayloadTag::FfiPtr) {
+        if (op == NkOp::CmpEq) return Value::logicalScalar(nkFfiPtrEqual(a, b));
+        if (op == NkOp::CmpNe) return Value::logicalScalar(!nkFfiPtrEqual(a, b));
+    }
+    if (const auto *bp = nkTryPayload(b); bp && bp->nkTag() == NkPayloadTag::FfiPtr) {
+        if (op == NkOp::CmpEq) return Value::logicalScalar(nkFfiPtrEqual(a, b));
+        if (op == NkOp::CmpNe) return Value::logicalScalar(!nkFfiPtrEqual(a, b));
     }
     if (scalarEqOnly && (op == NkOp::CmpEq || op == NkOp::CmpNe)) {
         const bool eq = nkValuesEqualScalar(a, b);

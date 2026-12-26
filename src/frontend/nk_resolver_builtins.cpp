@@ -44,7 +44,7 @@ void NkResolverCtx::checkFmtString(keel::StringRef fmtStr, const NkSpan &sp,
 
 NkResolvedExprInfo NkResolverCtx::resolveBuiltinCall(NkModuleId modId, NkFnContext *fnCtx,
                                                      NkExpr *e, const NkBuiltinFnSpec *spec,
-                                                     keel::StringRef modName, NkTypeId /*expectedType*/)
+                                                     keel::StringRef modName, NkTypeId expectedType)
 {
     NkResolvedExprInfo info;
     if (!e->argRows.empty() && e->argRows[0].meta.hasAmbiguousGeneric)
@@ -124,8 +124,9 @@ NkResolvedExprInfo NkResolverCtx::resolveBuiltinCall(NkModuleId modId, NkFnConte
         }
     }
 
-    // Handle task.spawn & task.parMap BEFORE generic arg loop so FnLit resolves in worker mode (§11.1).
-    if (modName == "task" && (spec->name == "spawn" || spec->name == "parMap")) {
+    // Handle task.spawn, task.parMap, task.every, task.Channel & task.Mutex BEFORE generic arg loop (§11.1).
+    if (modName == "task" && (spec->name == "spawn" || spec->name == "parMap" || spec->name == "every"
+                              || spec->name == "Channel" || spec->name == "Mutex")) {
         auto checkTaskCb = [&](NkExpr *cbArg, NkTypeId expCbTy) -> NkTypeId {
             if (!cbArg) return kNkTypeInvalid;
             if (cbArg->kind == NkExprKind::FnLit) {
@@ -196,7 +197,22 @@ NkResolvedExprInfo NkResolverCtx::resolveBuiltinCall(NkModuleId modId, NkFnConte
             info.type = prog.types.makeExtHandle("task.Handle", {rt});
             return info;
         }
+        if (spec->name == "every" && !e->argRows.empty() && e->argRows[0].args.size() >= 2u) {
+            const NkResolvedExprInfo iv = resolveExpr(modId, fnCtx, e->argRows[0].args[0].value.get(), kNkTypeF64);
+            if (!nkCanImplicitlyConvert(prog.types, iv.type, kNkTypeF64, &iv.constVal))
+                emitError(e->argRows[0].args[0].span, "nk:resolve:type_mismatch",
+                          "task.every intervalSec must be numeric (f64)");
+            keel::discard(checkTaskCb(e->argRows[0].args[1].value.get(), kNkTypeInvalid));
+            info.type = prog.types.makeExtHandle("task.Handle", {kNkTypeVoid});
+            return info;
+        }
         if (spec->name == "parMap" && !e->argRows.empty() && e->argRows[0].args.size() >= 2u) {
+            if (e->argRows[0].args.size() >= 3u) {
+                const NkResolvedExprInfo wi = resolveExpr(modId, fnCtx, e->argRows[0].args[2].value.get(), kNkTypeI64);
+                if (!nkCanImplicitlyConvert(prog.types, wi.type, kNkTypeI64, &wi.constVal))
+                    emitError(e->argRows[0].args[2].span, "nk:resolve:type_mismatch",
+                              "task.parMap '.workers' argument must be an integer");
+            }
             const NkResolvedExprInfo srcInfo = resolveExpr(modId, fnCtx, e->argRows[0].args[0].value.get());
             const NkSemType &st = prog.types.get(srcInfo.type);
             NkTypeId elemTy = kNkTypeAny;
@@ -231,6 +247,69 @@ NkResolvedExprInfo NkResolverCtx::resolveBuiltinCall(NkModuleId modId, NkFnConte
                 info.type = prog.types.makeMat(rt, d);
             } else if (st.kind == NkSemTypeKind::List) info.type = prog.types.makeList(rt);
             else info.type = kNkTypeAny;
+            return info;
+        }
+        if (spec->name == "Channel") {
+            if (!e->lhs || e->lhs->typeArgs.size() != 1u || !e->lhs->typeArgs[0].typeArg) {
+                emitError(e->span, "nk:resolve:missing_type_arg",
+                          "task.Channel<T> requires exactly 1 type argument");
+                info.type = prog.types.makeExtHandle("task.Channel", {kNkTypeAny});
+                return info;
+            }
+            const NkTypeId t0 = resolveTypeAst(modId, e->lhs->typeArgs[0].typeArg.get(), false, false, true);
+            if (!prog.types.isSendable(t0)) {
+                emitError(e->span, "nk:resolve:not_sendable",
+                          keel::format("Type '{}' is not Sendable and cannot be stored in 'task.Channel'",
+                                       prog.types.format(t0)).as_ref());
+            }
+            if (!e->argRows.empty() && !e->argRows[0].args.empty()) {
+                const NkResolvedExprInfo cap = resolveExpr(modId, fnCtx, e->argRows[0].args[0].value.get(), kNkTypeI64);
+                if (!prog.types.isInt(cap.type) && cap.type != kNkTypeAny && cap.type != kNkTypeInvalid
+                    && !nkCanImplicitlyConvert(prog.types, cap.type, kNkTypeI64, &cap.constVal)) {
+                    emitError(e->argRows[0].args[0].span, "nk:resolve:type_mismatch",
+                              "task.Channel capacity must be an integer");
+                }
+            }
+            info.type = prog.types.makeExtHandle("task.Channel", {t0});
+            return info;
+        }
+        if (spec->name == "Mutex") {
+            NkTypeId t0 = kNkTypeInvalid;
+            if (e->lhs && !e->lhs->typeArgs.empty()) {
+                if (e->lhs->typeArgs.size() != 1u || !e->lhs->typeArgs[0].typeArg) {
+                    emitError(e->span, "nk:resolve:missing_type_arg",
+                              "task.Mutex<T> requires exactly 1 type argument");
+                } else {
+                    t0 = resolveTypeAst(modId, e->lhs->typeArgs[0].typeArg.get(), false, false, true);
+                }
+            }
+            NkTypeId initExp = t0;
+            if (initExp == kNkTypeInvalid && prog.types.get(expectedType).kind == NkSemTypeKind::ExtHandle
+                && prog.types.get(expectedType).handleTag == "task.Mutex"
+                && !prog.types.get(expectedType).typeArgs.empty()) {
+                initExp = prog.types.get(expectedType).typeArgs[0];
+            }
+            if (!e->argRows.empty() && !e->argRows[0].args.empty()) {
+                const NkResolvedExprInfo ai = resolveExpr(modId, fnCtx, e->argRows[0].args[0].value.get(), initExp);
+                if (t0 != kNkTypeInvalid) {
+                    if (!nkCanImplicitlyConvert(prog.types, ai.type, t0, &ai.constVal)) {
+                        emitError(e->argRows[0].args[0].span, "nk:resolve:type_mismatch",
+                                  keel::format("Cannot initialize task.Mutex<{}> with '{}'",
+                                               prog.types.format(t0), prog.types.format(ai.type)).as_ref());
+                    }
+                } else {
+                    t0 = ai.type;
+                }
+            }
+            if (t0 == kNkTypeInvalid) {
+                emitError(e->span, "nk:resolve:missing_type_arg",
+                          "task.Mutex<T> requires a type argument or initial value");
+            } else if (!prog.types.isSendable(t0)) {
+                emitError(e->span, "nk:resolve:not_sendable",
+                          keel::format("Type '{}' is not Sendable and cannot be stored in 'task.Mutex'",
+                                       prog.types.format(t0)).as_ref());
+            }
+            info.type = prog.types.makeExtHandle("task.Mutex", {t0 != kNkTypeInvalid ? t0 : kNkTypeAny});
             return info;
         }
     }
@@ -456,18 +535,6 @@ NkResolvedExprInfo NkResolverCtx::resolveBuiltinCall(NkModuleId modId, NkFnConte
         if (spec->returnsMulti) { info.multiTypes.push_back(info.type); info.multiTypes.push_back(kNkTypeI64); }
         return info;
     }
-    if (modName == "task") {
-        if ((spec->name == "Channel" || spec->name == "Mutex") && e->lhs && !e->lhs->typeArgs.empty()) {
-            const NkTypeId t0 = resolveTypeAst(modId, e->lhs->typeArgs[0].typeArg.get(), false, false, true);
-            if (!prog.types.isSendable(t0)) {
-                emitError(e->span, "nk:resolve:not_sendable",
-                          keel::format("Type '{}' is not Sendable and cannot be stored in 'task.{}'",
-                                       prog.types.format(t0), spec->name).as_ref());
-            }
-            info.type = prog.types.makeExtHandle(keel::format("task.{}", spec->name), {t0});
-            return info;
-        }
-    }
     if (modName == "json" && spec->name == "encode" && !argTypes.empty()) {
         if (!prog.types.isJsonSerializable(argTypes[0]))
             emitError(e->span, "nk:resolve:not_json_serializable", "Type contains non-serializable fields (fn/box/iter)");
@@ -568,6 +635,17 @@ NkResolvedExprInfo NkResolverCtx::resolveBuiltinCall(NkModuleId modId, NkFnConte
     }
     if (modName == "ffi" && spec->name == "cstr") {
         info.type = prog.types.makeExtHandle("ffi.CPtr", {kNkTypeU8});
+        return info;
+    }
+    if (modName == "ffi" && spec->name == "free" && !argTypes.empty()) {
+        const NkSemType &pt = prog.types.get(argTypes[0]);
+        const bool ok = (pt.kind == NkSemTypeKind::Any)
+            || (pt.kind == NkSemTypeKind::ExtHandle
+                && (pt.handleTag.as_ref() == "ffi.Ptr" || pt.handleTag.as_ref() == "ffi.CPtr"));
+        if (!ok)
+            emitError(e->span, "nk:resolve:type_mismatch",
+                      "ffi.free(p) requires an ffi.Ptr or ffi.CPtr<T> handle");
+        info.type = kNkTypeVoid;
         return info;
     }
     if (spec->fixedRet != kNkTypeInvalid) {

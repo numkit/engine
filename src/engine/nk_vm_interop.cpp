@@ -2,6 +2,7 @@
 // Standard module bridges (io, dsp, signal, linalg, ode, optim, plot), .nk <-> .m interop,
 // broadcast `.(` calls, callback poisoning guard, and public evalNk* API entry points.
 #include "engine/nk_vm.hpp"
+#include "engine/nk_vm_task.hpp"
 #include "compiler/nk_compile.hpp"
 #include "engine/class_system.hpp"
 #include "engine/engine_impl.hpp"
@@ -41,24 +42,27 @@ struct PoisonableCb
 
 PoisonableCb registerPoisonableCallback(EngineImpl &eng, NkVm &vm, const Value &fnVal)
 {
-    static keel::u64 gSeq = 0ULL;
-    const keel::String nm = keel::format("__nk_cb_{}", ++gSeq);
+    static keel::Atomic<keel::u64> gSeq{0ULL};
+    const keel::String nm = keel::format("__nk_cb_{}", gSeq.fetch_add(1ULL, keel::MemoryOrder::Relaxed) + 1ULL);
     auto alive = keel::make_arc<bool>(true);
     auto fnCopy = fnVal;
-    eng.funcs->registerDynamicFunction(nm.as_ref(),
-        [&vm, fnCopy, alive](keel::ArrayRef<Value> cArgs, keel::usize nout,
-                             keel::MutArrayRef<Value> outs, CallContext &) {
-            if (!alive || !*alive) {
-                throw Error("Callback handle escaped its synchronous C++ solver scope",
-                            0, 0, "", "", "nk:expired_callback_handle");
-            }
-            keel::Array<Value> nkArgs;
-            nkArgs.reserve(cArgs.size());
-            for (const auto &a : cArgs) nkArgs.push_back(a);
-            auto res = vm.invokeValueSync(fnCopy, nkArgs.as_ref(),
-                                          keel::as<keel::u32>(keel::max<keel::usize>(1u, nout)));
-            for (keel::usize i = 0u; i < keel::min(nout, res.size()); ++i) outs[i] = res[i];
-        });
+    {
+        keel::LockGuard<keel::Mutex> lk(nkGlobalCallbackMutex());
+        eng.funcs->registerDynamicFunction(nm.as_ref(),
+            [&vm, fnCopy, alive](keel::ArrayRef<Value> cArgs, keel::usize nout,
+                                 keel::MutArrayRef<Value> outs, CallContext &) {
+                if (!alive || !*alive) {
+                    throw Error("Callback handle escaped its synchronous C++ solver scope",
+                                0, 0, "", "", "nk:expired_callback_handle");
+                }
+                keel::Array<Value> nkArgs;
+                nkArgs.reserve(cArgs.size());
+                for (const auto &a : cArgs) nkArgs.push_back(a);
+                auto res = vm.invokeValueSync(fnCopy, nkArgs.as_ref(),
+                                              keel::as<keel::u32>(keel::max<keel::usize>(1u, nout)));
+                for (keel::usize i = 0u; i < keel::min(nout, res.size()); ++i) outs[i] = res[i];
+            });
+    }
     vm.registerTempCallbackName(nm.clone());
     return PoisonableCb{nm.clone(), keel::move(alive)};
 }
@@ -134,7 +138,11 @@ Value NkVm::marshalMToNk(const Value &v, bool stampMatrix)
 keel::Array<Value> NkVm::invokeEngineExternal(keel::StringRef name, keel::ArrayRef<Value> args,
                                               keel::u32 nRequested, bool stampOutputs)
 {
-    const keel::Arc<ExternalFunc> *extPtr = eng_.funcs->state().externalFuncs.get(name);
+    const keel::Arc<ExternalFunc> *extPtr = nullptr;
+    {
+        keel::LockGuard<keel::Mutex> lk(nkGlobalCallbackMutex());
+        extPtr = eng_.funcs->state().externalFuncs.get(name);
+    }
     if (!extPtr || !*extPtr) {
         throw Error(keel::format("Function '{}' is not available in current Engine", name),
                     0, 0, "", "", "nk:module_unavailable");
@@ -146,7 +154,7 @@ keel::Array<Value> NkVm::invokeEngineExternal(keel::StringRef name, keel::ArrayR
     const keel::usize nout = keel::max<keel::usize>(1u, nRequested);
     keel::Array<Value> outs;
     outs.resize(nout);
-    CallContext ctx{&eng_.facade, &eng_.session->workspaceEnv()};
+    CallContext ctx{&eng_.facade, isWorkerVm_ ? &workerEnv_ : &eng_.session->workspaceEnv()};
     (*ext)(mArgs.as_ref(), nout, keel::MutArrayRef<Value>(outs.data(), outs.size()), ctx);
     if (stampOutputs) {
         for (auto &ov : outs) ov = marshalMToNk(ov, true);
@@ -161,6 +169,8 @@ keel::Array<Value> NkVm::callStdMod(keel::StringRef modName, keel::StringRef fnN
     keel::Array<Value> out;
     auto ret1 = [&](Value v) { out.push_back(keel::move(v)); return keel::move(out); };
 
+    if (modName == "task") return callTaskMod(fnName, typeArg, args, argNames, nRequested);
+    if (modName == "ffi") return callFfiMod(fnName, typeArg, args, argNames, nRequested);
     if (modName == "json") {
         if (fnName == "encode") return ret1(evalJsonEncode(typeArg, args, argNames));
         if (fnName == "decode") return ret1(evalJsonDecode(typeArg, args));
@@ -507,7 +517,7 @@ Value evalNkSource(Engine &engine, keel::StringRef source, const NkExecOptions &
                             "", "", d.code);
         }
     }
-    NkCompiledProgram compiled = compileNkProgram(keel::move(resolved), ei.mr);
+    auto compiled = keel::make_arc<NkCompiledProgram>(compileNkProgram(keel::move(resolved), ei.mr));
     Value res = ei.nkVm->executeProgram(compiled, opts.allowInternalModuleAccess);
     if (!opts.allowInternalModuleAccess)
         ei.nkVm->syncEntryGlobalsToWorkspace();

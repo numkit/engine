@@ -540,6 +540,9 @@ void NkCompileCtx::compileFor(NkChunkBuildState &st, const NkStmt *s)
         else if (tk == NkSemTypeKind::Dict) { fd.kind = NkForFastDesc::Kind::Dict; fd.srcReg = compileExpr(st, it); }
         else if (tk == NkSemTypeKind::Mat) { fd.kind = NkForFastDesc::Kind::Mat1D; fd.srcReg = compileExpr(st, it); }
         else if (tk == NkSemTypeKind::Iter) { useFast = false; }
+        else if (tk == NkSemTypeKind::ExtHandle && out.types.get(ty).handleTag.as_ref() == "task.Channel") {
+            fd.kind = NkForFastDesc::Kind::Channel; fd.srcReg = compileExpr(st, it);
+        }
         else { fd.kind = NkForFastDesc::Kind::Mat1D; fd.srcReg = compileExpr(st, it); }
     }
 

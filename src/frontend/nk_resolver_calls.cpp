@@ -407,6 +407,11 @@ NkResolvedExprInfo NkResolverCtx::resolveCall(NkModuleId modId, NkFnContext *fnC
         const NkSemType &ot = prog.types.get(ownerTy);
         if (ot.kind == NkSemTypeKind::ExtHandle) {
             if (const auto *hm = findNkHandleMethod(ot.handleTag.as_ref(), member)) {
+                const keel::i32 totalArgs = e->argRows.empty() ? 0 : keel::as<keel::i32>(e->argRows[0].args.size());
+                if (totalArgs < hm->minArgs)
+                    emitError(e->span, "nk:resolve:missing_arg", keel::format("Too few arguments to '{}': expected >= {}, got {}", member, hm->minArgs, totalArgs).as_ref());
+                if (hm->maxArgs >= 0 && totalArgs > hm->maxArgs)
+                    emitError(e->span, "nk:resolve:too_many_args", keel::format("Too many arguments to '{}': expected <= {}, got {}", member, hm->maxArgs, totalArgs).as_ref());
                 if (!e->argRows.empty()) {
                     bool seenN = false;
                     keel::HashMap<keel::String, keel::u8> seenH;
@@ -414,38 +419,69 @@ NkResolvedExprInfo NkResolverCtx::resolveCall(NkModuleId modId, NkFnContext *fnC
                         if (!arg.name.empty()) {
                             seenN = true;
                             if (seenH.contains(arg.name.as_ref()))
-                                emitError(arg.span, "nk:resolve:duplicate_arg",
-                                          keel::format("Duplicate named argument '.{}'", arg.name).as_ref());
+                                emitError(arg.span, "nk:resolve:duplicate_arg", keel::format("Duplicate named argument '.{}'", arg.name).as_ref());
                             else seenH.put(arg.name.clone(), keel::u8{1});
                             if (hm->paramCount > 0u) {
                                 bool ok = false;
-                                for (keel::u8 pi = 0u; pi < hm->paramCount; ++pi)
-                                    if (hm->paramNames[pi] == arg.name.as_ref()) ok = true;
-                                if (!ok)
-                                    emitError(arg.span, "nk:resolve:unknown_named_arg",
-                                              keel::format("Unknown named argument '.{}' for '{}'", arg.name, member).as_ref());
+                                for (keel::u8 pi = 0u; pi < hm->paramCount; ++pi) if (hm->paramNames[pi] == arg.name.as_ref()) ok = true;
+                                if (!ok) emitError(arg.span, "nk:resolve:unknown_named_arg", keel::format("Unknown named argument '.{}' for '{}'", arg.name, member).as_ref());
                             }
-                        } else if (seenN) {
-                            emitError(arg.span, "nk:resolve:pos_after_named",
-                                      "Positional argument cannot follow a named argument");
-                        }
-                        keel::discard(resolveExpr(modId, fnCtx, arg.value.get()));
+                        } else if (seenN) emitError(arg.span, "nk:resolve:pos_after_named", "Positional argument cannot follow a named argument");
                     }
                 }
-                if (hm->fixedRet != kNkTypeInvalid) info.type = hm->fixedRet;
-                else if (ot.handleTag.as_ref() == "io.File" && member == "lines") info.type = prog.types.makeIter(kNkTypeStr);
-                else if (ot.handleTag.as_ref() == "task.Handle" && !ot.typeArgs.empty()) info.type = ot.typeArgs[0];
-                else if (ot.handleTag.as_ref() == "task.Channel" && !ot.typeArgs.empty()) info.type = prog.types.makeOpt(ot.typeArgs[0]);
-                else if (ot.handleTag.as_ref() == "ffi.Lib" && member == "bind") {
-                    if (e->lhs->typeArgs.empty() || !e->lhs->typeArgs[0].typeArg) {
-                        emitError(e->span, "nk:resolve:missing_type_arg",
-                                  "ffi.Lib.bind<Fn>(symbol) requires an explicit C-ABI function type argument");
-                        return info;
+                if (ot.handleTag.as_ref() == "task.Channel" && !ot.typeArgs.empty()
+                    && (member == "send" || member == "trySend" || member == "sendTimeout") && !e->argRows.empty() && !e->argRows[0].args.empty()) {
+                    const NkTypeId elemTy = ot.typeArgs[0];
+                    const NkResolvedExprInfo vi = resolveExpr(modId, fnCtx, e->argRows[0].args[0].value.get(), elemTy);
+                    if (!nkCanImplicitlyConvert(prog.types, vi.type, elemTy, &vi.constVal))
+                        emitError(e->argRows[0].args[0].span, "nk:resolve:type_mismatch", keel::format("Cannot send '{}' into task.Channel<{}>", prog.types.format(vi.type), prog.types.format(elemTy)).as_ref());
+                    if (member == "sendTimeout" && e->argRows[0].args.size() >= 2u) {
+                        const NkResolvedExprInfo ti = resolveExpr(modId, fnCtx, e->argRows[0].args[1].value.get(), kNkTypeF64);
+                        if (!nkCanImplicitlyConvert(prog.types, ti.type, kNkTypeF64, &ti.constVal))
+                            emitError(e->argRows[0].args[1].span, "nk:resolve:type_mismatch", "sendTimeout timeout must be numeric (f64)");
                     }
+                    info.type = hm->fixedRet != kNkTypeInvalid ? hm->fixedRet : kNkTypeVoid;
+                    return info;
+                }
+                if (ot.handleTag.as_ref() == "task.Channel" && member == "recvTimeout" && !e->argRows.empty() && !e->argRows[0].args.empty()) {
+                    const NkResolvedExprInfo ti = resolveExpr(modId, fnCtx, e->argRows[0].args[0].value.get(), kNkTypeF64);
+                    if (!nkCanImplicitlyConvert(prog.types, ti.type, kNkTypeF64, &ti.constVal))
+                        emitError(e->argRows[0].args[0].span, "nk:resolve:type_mismatch", "recvTimeout timeout must be numeric (f64)");
+                    info.type = ot.typeArgs.empty() ? kNkTypeAny : prog.types.makeOpt(ot.typeArgs[0]);
+                    return info;
+                }
+                if (ot.handleTag.as_ref() == "task.Mutex" && member == "withLock" && !ot.typeArgs.empty() && !e->argRows.empty() && !e->argRows[0].args.empty()) {
+                    const NkTypeId innerTy = ot.typeArgs[0];
+                    keel::Array<NkSemFnParam> expParams;
+                    expParams.push_back({keel::String::from("state", alloc), prog.types.makeRef(innerTy, false), false});
+                    const NkTypeId expCb = prog.types.makeFn(expParams.as_ref(), {}, false);
+                    NkExpr *cbArg = e->argRows[0].args[0].value.get();
+                    const NkResolvedExprInfo cbi = (cbArg && cbArg->kind == NkExprKind::FnLit) ? resolveFnLit(modId, fnCtx, cbArg, expCb, false) : resolveExpr(modId, fnCtx, cbArg, expCb);
+                    const NkSemType &cft = prog.types.get(cbi.type);
+                    const NkTypeId ret = (cft.kind == NkSemTypeKind::Fn && !cft.returnTypes.empty()) ? cft.returnTypes[0] : kNkTypeVoid;
+                    if (cft.kind != NkSemTypeKind::Fn || cft.fnParams.size() != 1u || (cft.fnParams[0].type != expParams[0].type && cft.fnParams[0].type != kNkTypeAny && !nkCanImplicitlyConvert(prog.types, expParams[0].type, cft.fnParams[0].type, nullptr)))
+                        emitError(e->argRows[0].args[0].span, "nk:resolve:type_mismatch", keel::format("Mutex.withLock expects fn(ref<{}>) R", prog.types.format(innerTy)).as_ref());
+                    if (prog.types.get(ret).kind == NkSemTypeKind::Ref) emitError(e->span, "nk:resolve:ref_escape", "Reference borrowed inside Mutex.withLock cannot escape the lock scope");
+                    info.type = ret;
+                    return info;
+                }
+                if (ot.handleTag.as_ref() == "ffi.Lib" && member == "bind") {
+                    if (!e->argRows.empty() && !e->argRows[0].args.empty()) {
+                        const NkResolvedExprInfo si = resolveExpr(modId, fnCtx, e->argRows[0].args[0].value.get(), kNkTypeStr);
+                        if (!nkCanImplicitlyConvert(prog.types, si.type, kNkTypeStr, &si.constVal))
+                            emitError(e->argRows[0].args[0].span, "nk:resolve:type_mismatch", "ffi.Lib.bind symbol name must be a string");
+                    }
+                    if (e->lhs->typeArgs.empty() || !e->lhs->typeArgs[0].typeArg) { emitError(e->span, "nk:resolve:missing_type_arg", "ffi.Lib.bind<Fn>(symbol) requires an explicit C-ABI function type argument"); return info; }
                     const NkTypeId fnTy = resolveTypeAst(modId, e->lhs->typeArgs[0].typeArg.get(), false, false, true);
                     validateCAbiFnType(fnTy, e->span, "ffi.Lib.bind");
                     info.type = fnTy;
-                } else info.type = kNkTypeAny;
+                    return info;
+                }
+                if (!e->argRows.empty()) for (auto &arg : e->argRows[0].args) keel::discard(resolveExpr(modId, fnCtx, arg.value.get()));
+                info.type = (hm->fixedRet != kNkTypeInvalid) ? hm->fixedRet
+                    : (ot.handleTag.as_ref() == "io.File" && member == "lines" ? prog.types.makeIter(kNkTypeStr)
+                    : (ot.handleTag.as_ref() == "task.Handle" && !ot.typeArgs.empty() ? ot.typeArgs[0]
+                    : (ot.handleTag.as_ref() == "task.Channel" && !ot.typeArgs.empty() ? prog.types.makeOpt(ot.typeArgs[0]) : kNkTypeAny)));
                 return info;
             }
         }

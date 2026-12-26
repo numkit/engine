@@ -56,7 +56,7 @@ keel::String toAsciiCase(keel::StringRef s, bool upper)
 
 keel::Array<Value> NkVm::callMethod(Value &self, keel::StringRef method,
                                     keel::ArrayRef<Value> args, keel::ArrayRef<keel::String> argNames,
-                                    keel::u32 nRequested)
+                                    keel::u32 nRequested, NkTypeId typeArg)
 {
     keel::Array<Value> out;
     auto ret1 = [&](Value v) { out.push_back(keel::move(v)); return keel::move(out); };
@@ -65,6 +65,11 @@ keel::Array<Value> NkVm::callMethod(Value &self, keel::StringRef method,
     if (const auto *bp = nkTryPayload(self)) {
         if (bp->nkTag() == NkPayloadTag::UiCanvas)
             return callUiCanvasMethod(self, method, args, argNames);
+        if (bp->nkTag() == NkPayloadTag::TaskHandle || bp->nkTag() == NkPayloadTag::TaskChannel
+            || bp->nkTag() == NkPayloadTag::TaskMutex)
+            return callTaskMethod(self, method, args, argNames, nRequested);
+        if (bp->nkTag() == NkPayloadTag::FfiLib || bp->nkTag() == NkPayloadTag::FfiCallback)
+            return callFfiMethod(self, method, typeArg, args, argNames, nRequested);
         if (bp->nkTag() == NkPayloadTag::Struct) {
             const auto *sp = static_cast<const NkStructPayload *>(bp);
             if (prog_) {

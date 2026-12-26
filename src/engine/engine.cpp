@@ -69,6 +69,8 @@ EngineImpl::EngineImpl(Engine &facadeRef, keel::Allocator *alloc)
 
 void EngineImpl::shutdown() noexcept
 {
+    if (nkVm)
+        nkVm->cancelAndJoinBackgroundTasks();
     if (session)
         session->closeAllFiles();
     if (session && session->workspaceEnv_)

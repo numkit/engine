@@ -448,7 +448,13 @@ bool NkTypePool::isSendable(NkTypeId id) const noexcept
         }
         return true;
     case NkSemTypeKind::ExtHandle:
-        return t.handleTag.as_ref() == "task.Channel" || t.handleTag.as_ref() == "task.Mutex";
+        if (t.handleTag.as_ref() == "task.Channel" || t.handleTag.as_ref() == "task.Mutex") {
+            for (NkTypeId a : t.typeArgs) {
+                if (!isSendable(a)) return false;
+            }
+            return true;
+        }
+        return false;
     default:
         return false; // Ref, Box, Iter, Fn, Any, ModuleNs, UI/FFI handles
     }
@@ -502,8 +508,22 @@ bool NkTypePool::isCAbiCompatible(NkTypeId id) const noexcept
         || t.kind == NkSemTypeKind::Void)
         return true;
     if (t.kind == NkSemTypeKind::ExtHandle)
-        return t.handleTag.as_ref() == "ffi.Ptr" || t.handleTag.as_ref() == "ffi.CPtr";
-    return isBinPod(id);
+        return t.handleTag.as_ref() == "ffi.Ptr" || t.handleTag.as_ref() == "ffi.CPtr"
+            || t.handleTag.as_ref() == "ffi.Callback";
+    if (t.kind == NkSemTypeKind::Mat) {
+        if (t.dims.empty() || !isCAbiCompatible(t.elemType)) return false;
+        for (const auto &d : t.dims) {
+            if (d.kind != NkShapeDimKind::Fixed || d.fixedVal <= 0) return false;
+        }
+        return true;
+    }
+    if (t.kind == NkSemTypeKind::Struct) {
+        for (const auto &f : structs_[t.defIdx].fields) {
+            if (!isCAbiCompatible(f.type)) return false;
+        }
+        return true;
+    }
+    return false;
 }
 
 bool NkTypePool::supportsEquality(NkTypeId id) const noexcept

@@ -2,6 +2,7 @@
 // .nk Stage 1 Mathematical Prelude (§9.3): real-domain closed math, integer/bitwise ops,
 // matrix factories/geometry/reductions, formatting, print, assert, error, and isa/unwrapOr.
 #include "engine/nk_vm.hpp"
+#include "engine/nk_vm_task.hpp"
 #include "engine/engine_impl.hpp"
 #include "engine/func_registry.hpp"
 #include "engine/session_context.hpp"
@@ -275,7 +276,12 @@ keel::Array<Value> NkVm::callBuiltin(keel::StringRef name, NkTypeId typeArg,
             line.append(nkFormatValue(args[i], false));
         }
         line.push_back('\n');
-        eng_.session->outputText(line.as_ref());
+        if (isWorkerVm_) {
+            keel::LockGuard<keel::Mutex> lk(nkGlobalOutputMutex());
+            eng_.session->outputText(line.as_ref());
+        } else {
+            eng_.session->outputText(line.as_ref());
+        }
         return out;
     }
     if (name == "error") {

@@ -441,7 +441,33 @@ NkTypeId NkResolverCtx::resolveTypeAst(NkModuleId modId, const NkType *tyAst,
                     if (a.kind == NkTypeOrDimKind::Type)
                         targs.push_back(resolveTypeAst(modId, a.typeArg.get(), false, false, reportErrors));
                 }
-                return prog.types.makeExtHandle(keel::format("{}.{}", dep.canonicalPath, typeName), targs.as_ref());
+                const NkTypeId hTy = prog.types.makeExtHandle(keel::format("{}.{}", dep.canonicalPath, typeName), targs.as_ref());
+                if (reportErrors) {
+                    if (dep.canonicalPath == "task" && (typeName == "Channel" || typeName == "Mutex")) {
+                        if (targs.size() != 1u)
+                            emitError(tyAst->span, "nk:resolve:missing_type_arg",
+                                      keel::format("task.{}<T> requires exactly 1 type argument", typeName).as_ref());
+                        else if (!prog.types.isSendable(targs[0]))
+                            emitError(tyAst->span, "nk:resolve:not_sendable",
+                                      keel::format("Type argument '{}' for task.{}<T> must be Sendable",
+                                                   prog.types.format(targs[0]), typeName).as_ref());
+                    } else if (dep.canonicalPath == "ffi" && typeName == "CPtr") {
+                        if (targs.size() != 1u)
+                            emitError(tyAst->span, "nk:resolve:missing_type_arg",
+                                      "ffi.CPtr<T> requires exactly 1 type argument");
+                        else if (!prog.types.isCAbiCompatible(targs[0]))
+                            emitError(tyAst->span, "nk:resolve:not_c_abi",
+                                      keel::format("Pointee type '{}' for ffi.CPtr<T> is not C-ABI compatible",
+                                                   prog.types.format(targs[0])).as_ref());
+                    } else if (dep.canonicalPath == "ffi" && typeName == "Callback") {
+                        if (targs.size() != 1u)
+                            emitError(tyAst->span, "nk:resolve:missing_type_arg",
+                                      "ffi.Callback<Fn> requires a function type argument");
+                        else
+                            validateCAbiFnType(targs[0], tyAst->span, "ffi.Callback");
+                    }
+                }
+                return hTy;
             }
             if (reportErrors)
                 emitError(tyAst->span, "nk:resolve:unknown_type",

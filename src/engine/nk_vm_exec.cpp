@@ -1,6 +1,8 @@
 // src/engine/nk_vm_exec.cpp
 // Core .nk bytecode dispatch loop (runLoop) with pausable debug hooks and .nk -> .m stepping.
 #include "engine/nk_vm.hpp"
+#include "engine/nk_vm_ffi.hpp"
+#include "engine/nk_vm_task.hpp"
 #include "common/debug_hook.hpp"
 #include "common/user_function.hpp"
 #include "engine/class_system.hpp"
@@ -93,14 +95,16 @@ ExecStatus NkVm::runLoop(bool allowPause, keel::usize stopDepth)
         const NkChunk &ch = *fr.chunk;
         if (fr.pc >= ch.code.size()) {
             abortBorrows(fr, 0u);
-            if (DebugHook *dh = eng_.session->debugHook()) dh->popFrame();
+            if (!isWorkerVm_) {
+                if (DebugHook *dh = eng_.session->debugHook()) dh->popFrame();
+            }
             const keel::usize base = fr.regBase;
             frames_.pop_back();
             regStack_.resize(base);
             continue;
         }
 
-        if (allowPause && ch.isStmtBoundary[fr.pc] != 0u) {
+        if (!isWorkerVm_ && allowPause && ch.isStmtBoundary[fr.pc] != 0u) {
             if (DebugHook *dh = eng_.session->debugHook()) {
                 const NkSourceLoc loc = ch.sourceMap[fr.pc];
                 if (!dh->checkLine(keel::as<keel::u16>(loc.line),
@@ -291,7 +295,12 @@ ExecStatus NkVm::runLoop(bool allowPause, keel::usize stopDepth)
             case NkOp::DerefWrite: writeBorrow(*regPtr(fr, ins.a), *regPtr(fr, ins.b)); break;
             case NkOp::CallChunk: {
                 const NkCallDesc &cd = ch.callDescs[ins.imm];
-                eng_.session->checkCancelled();
+                if (isWorkerVm_) {
+                    if (eng_.session->isCancelRequested())
+                        throw Error("Execution interrupted", 0, 0, "", "", "numkit:interrupted");
+                } else {
+                    eng_.session->checkCancelled();
+                }
                 keel::Array<Value> args;
                 args.reserve(cd.argRegs.size());
                 for (keel::u16 ar : cd.argRegs) args.push_back(*regPtr(fr, ar));
@@ -311,6 +320,11 @@ ExecStatus NkVm::runLoop(bool allowPause, keel::usize stopDepth)
                 if (const auto *bp = nkTryPayload(fnV); bp && bp->nkTag() == NkPayloadTag::Closure) {
                     const auto *cl = static_cast<const NkClosurePayload *>(bp);
                     pushFrame(cl->chunkId, args.as_ref(), keel::as<keel::u32>(fr.regBase + dstBase), nReq, false, cl->captures.as_ref());
+                } else if (const auto *bp = nkTryPayload(fnV); bp && bp->nkTag() == NkPayloadTag::FfiBoundFn) {
+                    auto outs = invokeFfiBoundFn(fnV, args.as_ref(), nReq);
+                    NkFrame &curFr = frames_.back();
+                    for (keel::u32 i = 0u; i < keel::min<keel::u32>(nReq, keel::as<keel::u32>(outs.size())); ++i)
+                        *regPtr(curFr, keel::as<keel::u16>(dstBase + i)) = outs[i];
                 } else {
                     auto outs = invokeValueSync(fnV, args.as_ref(), nReq);
                     NkFrame &curFr = frames_.back();
@@ -350,7 +364,7 @@ ExecStatus NkVm::runLoop(bool allowPause, keel::usize stopDepth)
                 keel::Array<Value> args;
                 for (keel::u16 ar : cd.argRegs) args.push_back(*regPtr(fr, ar));
                 Value *selfPtr = unwrapRefTarget(*regPtr(fr, ins.b));
-                auto outs = callMethod(*selfPtr, cd.name.as_ref(), args.as_ref(), cd.argNames.as_ref(), nReq);
+                auto outs = callMethod(*selfPtr, cd.name.as_ref(), args.as_ref(), cd.argNames.as_ref(), nReq, cd.typeArg);
                 NkFrame &curFr = frames_.back();
                 for (keel::u32 i = 0u; i < keel::min<keel::u32>(nReq, keel::as<keel::u32>(outs.size())); ++i)
                     *regPtr(curFr, keel::as<keel::u16>(dstBase + i)) = outs[i];
@@ -431,16 +445,36 @@ ExecStatus NkVm::runLoop(bool allowPause, keel::usize stopDepth)
                 else if (fd.kind == NkForFastDesc::Kind::MatRow) len = keel::as<keel::i64>(src.dims().rows());
                 else if (fd.kind == NkForFastDesc::Kind::MatSlice)
                     len = keel::as<keel::i64>(nkDim(src.dims(), keel::as<keel::usize>(nkRequireI64Index(*regPtr(fr, fd.auxReg), "eachslice") - 1)));
+                else if (fd.kind == NkForFastDesc::Kind::Channel) len = 0;
                 else len = keel::as<keel::i64>(src.toString().size());
                 *regPtr(fr, fd.lenStateReg) = Value::intScalar(len);
                 break;
             }
             case NkOp::ForFastStep: {
-                eng_.session->checkCancelled();
+                if (isWorkerVm_) {
+                    if (eng_.session->isCancelRequested())
+                        throw Error("Execution interrupted", 0, 0, "", "", "numkit:interrupted");
+                } else {
+                    eng_.session->checkCancelled();
+                }
                 const NkForFastDesc &fd = ch.forDescs[ins.imm];
                 keel::i64 pos = nkReadI64(*regPtr(fr, fd.stepStateReg));
                 const keel::i64 len = nkReadI64(*regPtr(fr, fd.lenStateReg));
                 const Value &src = *regPtr(fr, fd.srcReg);
+                if (fd.kind == NkForFastDesc::Kind::Channel) {
+                    const auto *bp = nkTryPayload(src);
+                    if (!bp || bp->nkTag() != NkPayloadTag::TaskChannel) { fr.pc = fd.exitPc; break; }
+                    Value msg = static_cast<const NkTaskChannelPayload *>(bp)->state->recv();
+                    if (msg.isNone()) { fr.pc = fd.exitPc; break; }
+                    if (fd.var2Reg != 0xFFFFu) {
+                        *regPtr(fr, fd.var1Reg) = Value::intScalar(pos + 1);
+                        *regPtr(fr, fd.var2Reg) = msg;
+                    } else {
+                        *regPtr(fr, fd.var1Reg) = msg;
+                    }
+                    *regPtr(fr, fd.stepStateReg) = Value::intScalar(pos + 1);
+                    break;
+                }
                 if (fd.kind == NkForFastDesc::Kind::Dict) {
                     const auto *dp = static_cast<const NkDictPayload *>(nkTryPayload(src));
                     while (pos < len && !dp->storage->entries[keel::as<keel::usize>(pos)].alive) ++pos;
@@ -494,34 +528,49 @@ ExecStatus NkVm::runLoop(bool allowPause, keel::usize stopDepth)
             case NkOp::PushDefer: fr.defers.push_back(NkDeferEntry{ins.imm, ins.a, ins.b}); break;
             case NkOp::RunDefersToDepth:
                 if (!fr.defers.empty() && fr.defers.back().scopeDepth >= ins.imm) {
-                    fr.unwind.mode = NkUnwindState::Mode::Jump;
-                    fr.unwind.targetPc = fr.pc;
-                    fr.unwind.targetScope = ins.imm;
+                    NkUnwindState uw;
+                    uw.mode = NkUnwindState::Mode::Jump;
+                    uw.targetPc = fr.pc;
+                    uw.targetScope = ins.imm;
                     const NkDeferEntry de = fr.defers.back();
                     fr.defers.pop_back();
+                    fr.savedDeferUnwinds.push_back(keel::move(uw));
+                    fr.unwind = NkUnwindState{};
                     fr.inDefer = true;
                     fr.pc = de.handlerPc;
                 }
                 break;
             case NkOp::EndDefer: {
-                if (fr.unwind.mode == NkUnwindState::Mode::Exception) {
-                    handleRuntimeException(fr.unwind.errorVal, fr.unwind.isCancelSignal);
-                } else if (fr.unwind.mode == NkUnwindState::Mode::Jump) {
-                    if (!fr.defers.empty() && fr.defers.back().scopeDepth >= fr.unwind.targetScope) {
-                        const NkDeferEntry de = fr.defers.back();
-                        fr.defers.pop_back();
-                        fr.pc = de.handlerPc;
-                    } else {
-                        fr.inDefer = false;
-                        fr.pc = fr.unwind.targetPc;
-                        fr.unwind = NkUnwindState{};
+                if (!fr.savedDeferUnwinds.empty()) {
+                    NkUnwindState outer = fr.savedDeferUnwinds.back();
+                    fr.savedDeferUnwinds.pop_back();
+                    fr.inDefer = !fr.savedDeferUnwinds.empty();
+                    if (outer.mode == NkUnwindState::Mode::Exception) {
+                        handleRuntimeException(outer.errorVal, outer.isCancelSignal);
+                    } else if (outer.mode == NkUnwindState::Mode::Jump) {
+                        if (!fr.defers.empty() && fr.defers.back().scopeDepth >= outer.targetScope) {
+                            const NkDeferEntry de = fr.defers.back();
+                            fr.defers.pop_back();
+                            fr.savedDeferUnwinds.push_back(keel::move(outer));
+                            fr.unwind = NkUnwindState{};
+                            fr.inDefer = true;
+                            fr.pc = de.handlerPc;
+                        } else {
+                            fr.pc = outer.targetPc;
+                            fr.unwind = NkUnwindState{};
+                        }
                     }
                 } else {
                     fr.inDefer = false;
                 }
                 break;
             }
-            case NkOp::EnterTry: fr.tries.push_back(NkTryHandler{ins.imm, ins.a, ins.b, ins.c, fr.defers.size()}); break;
+            case NkOp::EnterTry: {
+                NkTryHandler th{ins.imm, ins.a, ins.b, ins.c, fr.defers.size(),
+                                !fr.savedDeferUnwinds.empty(), fr.savedDeferUnwinds.size()};
+                fr.tries.push_back(th);
+                break;
+            }
             case NkOp::LeaveTry: if (!fr.tries.empty()) fr.tries.pop_back(); break;
             case NkOp::Return: {
                 commitBorrows(fr, 0u);
@@ -531,7 +580,9 @@ ExecStatus NkVm::runLoop(bool allowPause, keel::usize stopDepth)
                 keel::Array<Value> rets;
                 rets.reserve(nRet);
                 for (keel::u32 i = 0u; i < nRet; ++i) rets.push_back(*regPtr(fr, keel::as<keel::u16>(ins.a + i)));
-                if (DebugHook *dh = eng_.session->debugHook()) dh->popFrame();
+                if (!isWorkerVm_) {
+                    if (DebugHook *dh = eng_.session->debugHook()) dh->popFrame();
+                }
                 frames_.pop_back();
                 regStack_.resize(base);
                 if (wasTop) {
@@ -544,16 +595,31 @@ ExecStatus NkVm::runLoop(bool allowPause, keel::usize stopDepth)
             }
             }
         } catch (const Error &e) {
-            const bool isCancel = (e.identifier() == "task:cancelled" || e.identifier() == "numkit:interrupted");
-            keel::i32 topLine = 0, topCol = 0;
-            auto stack = captureCurrentStack(topLine, topCol);
-            if (e.line() == 0 && topLine > 0) {
-                Error enriched(e.what(), topLine, topCol, "", "", e.identifier());
-                handleRuntimeException(makeNkErrorValue(enriched, stack.as_ref(), isCancel), isCancel);
+            Value savedErr;
+            bool savedCancel = false;
+            const bool hasSaved = nkConsumeInFlightErrorValue(savedErr, savedCancel);
+            const auto *sbp = hasSaved ? nkTryPayload(savedErr) : nullptr;
+            const bool matchSaved = sbp && sbp->nkTag() == NkPayloadTag::ErrorVal
+                && static_cast<const NkErrorPayload *>(sbp)->id.as_ref() == e.identifier().as_ref();
+            if (matchSaved) {
+                const bool effCancel = (e.identifier() == "numkit:interrupted")
+                    || (savedCancel && nkCurrentWorkerIsCancelled());
+                handleRuntimeException(savedErr, effCancel);
             } else {
-                handleRuntimeException(makeNkErrorValue(e, stack.as_ref(), isCancel), isCancel);
+                const bool inFlightCancel = hasSaved ? savedCancel : nkConsumeInFlightCancelSignal();
+                const bool isCancel = (e.identifier() == "numkit:interrupted")
+                    || (inFlightCancel && nkCurrentWorkerIsCancelled());
+                keel::i32 topLine = 0, topCol = 0;
+                auto stack = captureCurrentStack(topLine, topCol);
+                if (e.line() == 0 && topLine > 0) {
+                    Error enriched(e.what(), topLine, topCol, "", "", e.identifier());
+                    handleRuntimeException(makeNkErrorValue(enriched, stack.as_ref(), isCancel), isCancel);
+                } else {
+                    handleRuntimeException(makeNkErrorValue(e, stack.as_ref(), isCancel), isCancel);
+                }
             }
         } catch (const keel::Exception &e) {
+            nkClearInFlightErrorState();
             keel::i32 topLine = 0, topCol = 0;
             auto stack = captureCurrentStack(topLine, topCol);
             Error err(e.what(), topLine, topCol, "", "", "nk:runtime_error");

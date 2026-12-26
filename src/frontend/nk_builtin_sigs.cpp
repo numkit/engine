@@ -186,8 +186,8 @@ constexpr StdModEntry kStdModFns[] = {
     {"ui", {"toast", NkBuiltinKind::ModuleFn, false, false, true, false, true, false, 1, 2, kNkTypeVoid, kNkTypeInvalid, false, false, 0, {"message", "variant"}, 2}},
     // task
     {"task", {"spawn", NkBuiltinKind::GenericBuiltin, false, false, false, false, false, false, 1, 1, kNkTypeInvalid, kNkTypeInvalid, false, false, 0, {"fn"}, 1}},
-    {"task", {"parMap", NkBuiltinKind::GenericBuiltin, false, false, false, false, false, false, 2, 2, kNkTypeInvalid, kNkTypeInvalid, false, false, 0, {"src", "fn"}, 2}},
-    {"task", {"Channel", NkBuiltinKind::GenericBuiltin, false, false, true, false, false, false, 0, 1, kNkTypeInvalid, kNkTypeInvalid, false, true, 1, {"capacity"}, 1}},
+    {"task", {"parMap", NkBuiltinKind::GenericBuiltin, false, false, false, false, false, false, 2, 3, kNkTypeInvalid, kNkTypeInvalid, false, false, 0, {"src", "fn", "workers"}, 3}},
+    {"task", {"Channel", NkBuiltinKind::GenericBuiltin, false, false, false, false, false, false, 0, 1, kNkTypeInvalid, kNkTypeInvalid, false, true, 1, {"capacity"}, 1}},
     {"task", {"Mutex", NkBuiltinKind::GenericBuiltin, false, false, false, false, false, false, 1, 1, kNkTypeInvalid, kNkTypeInvalid, false, true, 1, {"initial"}, 1}},
     {"task", {"isCancelled", NkBuiltinKind::ModuleFn, false, false, false, false, false, false, 0, 0, kNkTypeBool, kNkTypeInvalid, false, false, 0, {}, 0}},
     {"task", {"checkCancel", NkBuiltinKind::ModuleFn, false, false, false, false, true, false, 0, 0, kNkTypeVoid, kNkTypeInvalid, false, false, 0, {}, 0}},

@@ -222,8 +222,25 @@ bool nkCanImplicitlyConvert(const NkTypePool &pool, NkTypeId from, NkTypeId to,
         return ft.defIdx == tt.defIdx;
     if (ft.kind == NkSemTypeKind::Enum && tt.kind == NkSemTypeKind::Enum)
         return ft.defIdx == tt.defIdx;
-    if (ft.kind == NkSemTypeKind::ExtHandle && tt.kind == NkSemTypeKind::ExtHandle)
-        return ft.handleTag.as_ref() == tt.handleTag.as_ref() && ft.typeArgs.size() == tt.typeArgs.size();
+    if (ft.kind == NkSemTypeKind::ExtHandle && tt.kind == NkSemTypeKind::ExtHandle) {
+        if (ft.handleTag.as_ref() == tt.handleTag.as_ref()) {
+            if (ft.typeArgs.size() != tt.typeArgs.size()) return false;
+            for (keel::usize i = 0u; i < ft.typeArgs.size(); ++i) {
+                if (ft.typeArgs[i] != tt.typeArgs[i]
+                    && ft.typeArgs[i] != kNkTypeAny && tt.typeArgs[i] != kNkTypeAny)
+                    return false;
+            }
+            return true;
+        }
+        if ((ft.handleTag.as_ref() == "ffi.CPtr" && tt.handleTag.as_ref() == "ffi.Ptr")
+            || (ft.handleTag.as_ref() == "ffi.Ptr" && tt.handleTag.as_ref() == "ffi.CPtr"))
+            return true;
+        return false;
+    }
+    if (ft.kind == NkSemTypeKind::ExtHandle && ft.handleTag.as_ref() == "ffi.Callback"
+        && tt.kind == NkSemTypeKind::Fn && !ft.typeArgs.empty()) {
+        return nkCanImplicitlyConvert(pool, ft.typeArgs[0], to, nullptr);
+    }
     return false;
 }
 

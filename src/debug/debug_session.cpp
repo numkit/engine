@@ -477,10 +477,10 @@ ExecStatus DebugSession::startNk(keel::StringRef code, keel::StringRef virtualPa
             impl_->deactivate();
             return ExecStatus::Completed;
         }
-        impl_->nkProg = keel::make_unique<NkCompiledProgram>(compileNkProgram(keel::move(resolved), eimpl.mr));
+        impl_->nkProg = keel::make_arc<NkCompiledProgram>(compileNkProgram(keel::move(resolved), eimpl.mr));
         const bool runToStop = eimpl.session->breakpoints().hasAnyEnabled();
         const DebugAction initial = (!forceStepFirstLine && runToStop) ? DebugAction::Continue : DebugAction::StepInto;
-        ExecStatus status = eimpl.nkVm->startDebug(*impl_->nkProg, initial);
+        ExecStatus status = eimpl.nkVm->startDebug(impl_->nkProg, initial);
         if (status == ExecStatus::Paused) {
             impl_->selectedDepth = 0;
             impl_->controller.setPaused(true);

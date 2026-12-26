@@ -352,6 +352,10 @@ void NkResolverCtx::resolveStmt(NkModuleId modId, NkFnContext &fnCtx, NkStmt *st
         } else if (itTy.kind == NkSemTypeKind::Dict) {
             v1Ty = itTy.elemType;
             v2Ty = itTy.valType;
+        } else if (itTy.kind == NkSemTypeKind::ExtHandle && itTy.handleTag.as_ref() == "task.Channel") {
+            const NkTypeId el = itTy.typeArgs.empty() ? kNkTypeAny : itTy.typeArgs[0];
+            if (st->var2.empty()) { v1Ty = el; }
+            else { v1Ty = kNkTypeI64; v2Ty = el; }
         }
         fnCtx.scopeMarks.push_back(fnCtx.locals.size());
         const keel::u32 myLoop = fnCtx.nextLoopId++;

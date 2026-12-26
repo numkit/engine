@@ -2,6 +2,8 @@
 // NkVm lifecycle, PausedState save/restore, frame stack, exception/defer unwinder,
 // debug session control, and callable sync invocation.
 #include "engine/nk_vm.hpp"
+#include "engine/nk_vm_ffi.hpp"
+#include "engine/nk_vm_task.hpp"
 #include "common/debug_hook.hpp"
 #include "common/environment.hpp"
 #include "engine/engine_impl.hpp"
@@ -9,6 +11,7 @@
 #include "engine/func_registry.hpp"
 #include "engine/session_context.hpp"
 
+#include <keel/format.h>
 #include <numkit/value/error.hpp>
 
 namespace numkit {
@@ -29,15 +32,25 @@ struct NkVm::PausedState
     Value result;
 };
 
-NkVm::NkVm(EngineImpl &eng) noexcept : eng_(eng) {}
+NkVm::NkVm(EngineImpl &eng) noexcept
+    : eng_(eng)
+    , taskReg_(keel::make_unique<NkTaskRegistry>())
+{}
 
 NkVm::~NkVm()
 {
+    cancelAndJoinBackgroundTasks();
     if (eng_.funcs) {
+        keel::LockGuard<keel::Mutex> lk(nkGlobalCallbackMutex());
         for (const auto &nm : registeredCbNames_)
             eng_.funcs->state().externalFuncs.remove(nm.as_ref());
     }
     registeredCbNames_.clear();
+}
+
+void NkVm::cancelAndJoinBackgroundTasks() noexcept
+{
+    if (taskReg_) taskReg_->cancelAndJoinAll();
 }
 
 keel::UniquePtr<NkVm::PausedState> NkVm::savePausedState()
@@ -66,6 +79,7 @@ keel::UniquePtr<NkVm::PausedState> NkVm::savePausedState()
         fc.tries = fr.tries.clone();
         fc.borrows = fr.borrows.clone();
         fc.unwind = fr.unwind;
+        fc.savedDeferUnwinds = fr.savedDeferUnwinds.clone();
         fc.inDefer = fr.inDefer;
         st->frames.push_back(keel::move(fc));
     }
@@ -146,12 +160,14 @@ void NkVm::pushFrame(keel::u32 chunkId, keel::ArrayRef<Value> args, keel::u32 re
     fr.activeCaptures.reserve(captures.size());
     for (const auto &c : captures) fr.activeCaptures.push_back(c);
     frames_.push_back(keel::move(fr));
-    if (DebugHook *dh = eng_.session->debugHook()) {
-        DebugCallFrame dcf;
-        dcf.file = ch.filePath.clone();
-        dcf.functionName = ch.name.clone();
-        dcf.line = ch.sourceMap.empty() ? keel::u16{1} : keel::as<keel::u16>(ch.sourceMap[0].line);
-        dh->pushFrame(keel::move(dcf));
+    if (!isWorkerVm_) {
+        if (DebugHook *dh = eng_.session->debugHook()) {
+            DebugCallFrame dcf;
+            dcf.file = ch.filePath.clone();
+            dcf.functionName = ch.name.clone();
+            dcf.line = ch.sourceMap.empty() ? keel::u16{1} : keel::as<keel::u16>(ch.sourceMap[0].line);
+            dh->pushFrame(keel::move(dcf));
+        }
     }
 }
 
@@ -194,51 +210,144 @@ keel::Array<CallStackFrame> NkVm::captureCurrentStack(keel::i32 &outLine, keel::
 
 void NkVm::handleRuntimeException(const Value &errVal, bool isCancel)
 {
+    Value curErr = errVal;
+    bool curCancel = isCancel;
+    auto stampCancel = [](const Value &ev) -> Value {
+        const auto *bp = nkTryPayload(ev);
+        if (!bp || bp->nkTag() != NkPayloadTag::ErrorVal) return ev;
+        const auto *ep = static_cast<const NkErrorPayload *>(bp);
+        if (ep->isCancelSignal) return ev;
+        auto cp = keel::make_arc<NkErrorPayload>();
+        cp->id = ep->id.clone();
+        cp->message = ep->message.clone();
+        cp->file = ep->file.clone();
+        cp->line = ep->line;
+        cp->stackList = ep->stackList;
+        cp->isCancelSignal = true;
+        auto st = keel::make_arc<ObjectState>();
+        st->className = keel::String::from("__nk_Error");
+        st->native = keel::move(cp);
+        return objects::create("__nk_Error", keel::move(st), false);
+    };
+
+    auto appendSuppressed = [](const Value &secVal, const Value &primVal) -> Value {
+        const auto *sbp = nkTryPayload(secVal);
+        const auto *pbp = nkTryPayload(primVal);
+        if (!sbp || sbp->nkTag() != NkPayloadTag::ErrorVal || !pbp || pbp->nkTag() != NkPayloadTag::ErrorVal)
+            return secVal;
+        const auto *sep = static_cast<const NkErrorPayload *>(sbp);
+        const auto *pep = static_cast<const NkErrorPayload *>(pbp);
+        keel::Array<Value> items;
+        if (const auto *lbp = nkTryPayload(sep->stackList); lbp && lbp->nkTag() == NkPayloadTag::List) {
+            const auto *lp = static_cast<const NkListPayload *>(lbp);
+            if (lp->storage) items = lp->storage->items.clone();
+        }
+        items.push_back(nkMakeStr(keel::format("suppressed [{}]: {}", pep->id, pep->message)));
+        auto cp = keel::make_arc<NkErrorPayload>();
+        cp->id = sep->id.clone();
+        cp->message = sep->message.clone();
+        cp->file = sep->file.clone();
+        cp->line = sep->line;
+        cp->stackList = makeNkList(kNkTypeStr, keel::move(items));
+        cp->isCancelSignal = sep->isCancelSignal;
+        auto st = keel::make_arc<ObjectState>();
+        st->className = keel::String::from("__nk_Error");
+        st->native = keel::move(cp);
+        return objects::create("__nk_Error", keel::move(st), false);
+    };
+
     while (!frames_.empty()) {
         NkFrame &fr = frames_.back();
-        const bool effCancel = isCancel || (fr.inDefer && fr.unwind.isCancelSignal);
-        fr.unwind.mode = NkUnwindState::Mode::Exception;
-        fr.unwind.hasError = true;
-        fr.unwind.errorVal = errVal;
-        fr.unwind.isCancelSignal = effCancel;
+        const keel::usize curDeferDepth = fr.savedDeferUnwinds.size();
+        bool inAnyActiveDefer = false;
+        for (const auto &af : frames_) {
+            if (!af.savedDeferUnwinds.empty()) { inAnyActiveDefer = true; break; }
+        }
 
-        if (!effCancel && !fr.tries.empty()) {
+        // 1. Local try/catch at the current defer depth catches non-cancel exceptions
+        //    and also suspends cancel piercing while inside any active defer body (§4.6.2, §6.2).
+        if ((!curCancel || inAnyActiveDefer) && !fr.tries.empty() && fr.tries.back().deferDepth == curDeferDepth) {
             const NkTryHandler th = fr.tries.back();
             if (fr.defers.size() > th.deferCount) {
                 const NkDeferEntry de = fr.defers.back();
                 fr.defers.pop_back();
+                NkUnwindState uw;
+                uw.mode = NkUnwindState::Mode::Exception;
+                uw.hasError = true;
+                uw.errorVal = curErr;
+                uw.isCancelSignal = curCancel;
+                fr.savedDeferUnwinds.push_back(keel::move(uw));
+                fr.unwind = NkUnwindState{};
                 fr.inDefer = true;
                 fr.pc = de.handlerPc;
                 return;
             }
             abortBorrows(fr, th.borrowDepth);
             fr.tries.pop_back();
-            *regPtr(fr, th.catchReg) = errVal;
+            *regPtr(fr, th.catchReg) = curErr;
             fr.unwind = NkUnwindState{};
-            fr.inDefer = false;
+            fr.inDefer = !fr.savedDeferUnwinds.empty();
             fr.pc = th.catchPc;
             return;
         }
+
+        // 2. Exception escaping out of an active defer body records suppressed primary error
+        //    and inherits outer isCancelSignal (§4.6.2, §6.2).
+        if (!fr.savedDeferUnwinds.empty()) {
+            while (!fr.tries.empty() && fr.tries.back().deferDepth == curDeferDepth)
+                fr.tries.pop_back();
+            NkUnwindState outer = fr.savedDeferUnwinds.back();
+            fr.savedDeferUnwinds.pop_back();
+            fr.inDefer = !fr.savedDeferUnwinds.empty();
+            if (outer.mode == NkUnwindState::Mode::Exception && outer.hasError) {
+                curErr = appendSuppressed(curErr, outer.errorVal);
+            }
+            if (outer.isCancelSignal) {
+                curCancel = true;
+                curErr = stampCancel(curErr);
+            }
+            continue;
+        }
+
+        // 3. Top-level frame unwind (deferDepth == 0): cancel pierces all remaining tries.
+        if (curCancel) fr.tries.clear();
+        fr.unwind.mode = NkUnwindState::Mode::Exception;
+        fr.unwind.hasError = true;
+        fr.unwind.errorVal = curErr;
+        fr.unwind.isCancelSignal = curCancel;
         if (!fr.defers.empty()) {
             const NkDeferEntry de = fr.defers.back();
             fr.defers.pop_back();
+            fr.savedDeferUnwinds.push_back(fr.unwind);
+            fr.unwind = NkUnwindState{};
             fr.inDefer = true;
             fr.pc = de.handlerPc;
             return;
         }
         abortBorrows(fr, 0u);
-        if (DebugHook *dh = eng_.session->debugHook()) dh->popFrame();
+        if (!isWorkerVm_) {
+            if (DebugHook *dh = eng_.session->debugHook()) dh->popFrame();
+        }
         const bool wasTop = fr.isTopLevel;
         const keel::usize base = fr.regBase;
         frames_.pop_back();
         regStack_.resize(base);
         if (wasTop) break;
     }
-    throw nkErrorValueToException(errVal);
+    nkSetInFlightErrorValue(curErr, curCancel);
+    throw nkErrorValueToException(curErr);
+}
+
+Value NkVm::executeProgram(keel::Arc<const NkCompiledProgram> progArc, bool allowInternal)
+{
+    progArc_ = progArc;
+    return executeProgram(*progArc, allowInternal);
 }
 
 Value NkVm::executeProgram(const NkCompiledProgram &prog, bool allowInternal)
 {
+    nkClearInFlightErrorState();
+    struct ErrClearGuard { ~ErrClearGuard() noexcept { nkClearInFlightErrorState(); } } _ecg;
     allowInternal_ = allowInternal;
     prepareProgram(prog);
     while (pendingInitPos_ < pendingInitOrder_.size()) {
@@ -269,6 +378,12 @@ void NkVm::syncEntryGlobalsToWorkspace()
         if (slot < gSlots.size() && !gSlots[slot].isUnset() && !gSlots[slot].isDeleted())
             wenv.set(nm.as_ref(), gSlots[slot]);
     }
+}
+
+ExecStatus NkVm::startDebug(keel::Arc<const NkCompiledProgram> progArc, DebugAction initialAction)
+{
+    progArc_ = progArc;
+    return startDebug(*progArc, initialAction);
 }
 
 ExecStatus NkVm::startDebug(const NkCompiledProgram &prog, DebugAction initialAction)
@@ -364,6 +479,9 @@ keel::Array<Value> NkVm::invokeValueSync(const Value &fnVal, keel::ArrayRef<Valu
     if (const auto *bp = nkTryPayload(fnVal); bp && bp->nkTag() == NkPayloadTag::Closure) {
         const auto *cl = static_cast<const NkClosurePayload *>(bp);
         return invokeChunkSync(*prog_, cl->chunkId, args, nRequested, cl->captures.as_ref());
+    }
+    if (const auto *bp = nkTryPayload(fnVal); bp && bp->nkTag() == NkPayloadTag::FfiBoundFn) {
+        return invokeFfiBoundFn(fnVal, args, nRequested);
     }
     if (fnVal.isFuncHandle())
         return eng_.eval->callFunctionHandleMulti(fnVal, args, nRequested);

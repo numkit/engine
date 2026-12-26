@@ -311,7 +311,18 @@ void NkCompileCtx::compileExprInto(NkChunkBuildState &st, const NkExpr *e, keel:
                 }
             }
             if (const NkBuiltinConstSpec *mc = findNkStdModuleConst(resolved.modules[mId].canonicalPath.as_ref(), e->strVal.as_ref())) {
-                st.emit(NkOp::LoadConst, dstReg, 0u, 0u, st.addConst(Value::scalar(mc->val)));
+                if (resolved.modules[mId].canonicalPath == "ffi" && e->strVal.as_ref() == "null") {
+                    NkCallDesc cd;
+                    cd.modName = keel::String::from("ffi", alloc);
+                    cd.name = keel::String::from("__null", alloc);
+                    cd.dstBase = dstReg;
+                    cd.nRequested = 1u;
+                    const keel::u32 di = keel::as<keel::u32>(st.chunk->callDescs.size());
+                    st.chunk->callDescs.push_back(keel::move(cd));
+                    st.emit(NkOp::CallStdMod, dstReg, 0u, 0u, di);
+                } else {
+                    st.emit(NkOp::LoadConst, dstReg, 0u, 0u, st.addConst(Value::scalar(mc->val)));
+                }
                 break;
             }
         }

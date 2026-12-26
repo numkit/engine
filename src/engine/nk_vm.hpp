@@ -4,17 +4,21 @@
 #pragma once
 
 #include <keel/array.h>
+#include <keel/atomic.h>
 #include <keel/core.h>
 #include <keel/hash_map.h>
 #include <keel/smart_ptr.h>
 #include <keel/string.h>
 #include "common/nk_bytecode.hpp"
 #include "common/nk_payloads.hpp"
+#include "common/environment.hpp"
 #include <numkit/engine/debug_session.hpp>
 #include <numkit/value/value.hpp>
 
 namespace numkit {
 
+struct NkCompiledProgram;
+struct NkTaskRegistry;
 struct EngineImpl;
 
 struct NkRefCell
@@ -66,6 +70,8 @@ struct NkTryHandler
     keel::u16 scopeDepth = 0u;
     keel::u16 borrowDepth = 0u;
     keel::usize deferCount = 0u;
+    bool isLocalToDefer = false;
+    keel::usize deferDepth = 0u;
 };
 
 struct NkUnwindState
@@ -94,6 +100,7 @@ struct NkFrame
     keel::Array<NkTryHandler> tries;
     keel::Array<NkBorrowRecord> borrows;
     NkUnwindState unwind;
+    keel::Array<NkUnwindState> savedDeferUnwinds;
     bool inDefer = false;
 };
 
@@ -102,6 +109,9 @@ struct NkModuleGlobals
     keel::Array<Value> slots;
     bool initialized = false;
 };
+
+struct EngineImpl;
+struct NkTaskRegistry;
 
 class NkVm
 {
@@ -113,7 +123,15 @@ public:
     NkVm &operator=(const NkVm &) = delete;
 
     Value executeProgram(const NkCompiledProgram &prog, bool allowInternal = false);
+    Value executeProgram(keel::Arc<const NkCompiledProgram> progArc, bool allowInternal = false);
+    void cancelAndJoinBackgroundTasks() noexcept;
+    void initAsWorkerFrom(const NkCompiledProgram &prog, keel::ArrayRef<NkModuleGlobals> parentGlobals,
+                          keel::Atomic<bool> *cancelFlag, bool allowInternal = false);
+    [[nodiscard]] bool isWorkerVm() const noexcept { return isWorkerVm_; }
+    [[nodiscard]] keel::ArrayRef<NkModuleGlobals> moduleGlobalsRef() const noexcept { return modGlobals_.as_ref(); }
+    [[nodiscard]] bool allowInternal() const noexcept { return allowInternal_; }
     ExecStatus startDebug(const NkCompiledProgram &prog, DebugAction initialAction);
+    ExecStatus startDebug(keel::Arc<const NkCompiledProgram> progArc, DebugAction initialAction);
     ExecStatus resumeDebug(DebugAction action);
     void syncEntryGlobalsToWorkspace();
     void abortDebug();
@@ -179,7 +197,21 @@ public:
                                           keel::ArrayRef<Value> args, keel::ArrayRef<keel::String> argNames);
     keel::Array<Value> callMethod(Value &self, keel::StringRef method,
                                   keel::ArrayRef<Value> args, keel::ArrayRef<keel::String> argNames,
+                                  keel::u32 nRequested, NkTypeId typeArg = kNkTypeInvalid);
+    keel::Array<Value> callTaskMod(keel::StringRef fnName, NkTypeId typeArg,
+                                   keel::ArrayRef<Value> args, keel::ArrayRef<keel::String> argNames,
+                                   keel::u32 nRequested);
+    keel::Array<Value> callTaskMethod(Value &self, keel::StringRef method,
+                                      keel::ArrayRef<Value> args, keel::ArrayRef<keel::String> argNames,
+                                      keel::u32 nRequested);
+    keel::Array<Value> callFfiMod(keel::StringRef fnName, NkTypeId typeArg,
+                                  keel::ArrayRef<Value> args, keel::ArrayRef<keel::String> argNames,
                                   keel::u32 nRequested);
+    keel::Array<Value> callFfiMethod(Value &self, keel::StringRef method, NkTypeId typeArg,
+                                     keel::ArrayRef<Value> args, keel::ArrayRef<keel::String> argNames,
+                                     keel::u32 nRequested);
+    keel::Array<Value> invokeFfiBoundFn(const Value &boundVal, keel::ArrayRef<Value> args,
+                                        keel::u32 nRequested);
     keel::Array<Value> callMFile(NkModuleId mModId, keel::StringRef memName,
                                  keel::ArrayRef<Value> args, keel::ArrayRef<keel::String> argNames,
                                  keel::u32 nRequested);
@@ -242,6 +274,8 @@ private:
 
     EngineImpl &eng_;
     const NkCompiledProgram *prog_ = nullptr;
+    keel::Arc<const NkCompiledProgram> progArc_;
+    keel::UniquePtr<NkTaskRegistry> taskReg_;
     keel::Array<NkModuleGlobals> modGlobals_;
     keel::Array<Value> regStack_;
     keel::Array<NkFrame> frames_;
@@ -249,6 +283,9 @@ private:
     keel::usize pendingInitPos_ = 0u;
     bool paused_ = false;
     bool waitingForMVm_ = false;
+    bool isWorkerVm_ = false;
+    keel::Atomic<bool> *workerCancelFlag_ = nullptr;
+    Environment workerEnv_;
     keel::usize pendingMReg_ = 0u;
     keel::u32 pendingMReq_ = 0u;
     bool allowInternal_ = false;
@@ -257,4 +294,5 @@ private:
     keel::HashMap<keel::u64, keel::u32> uiSiteCounters_;
 };
 
+[[nodiscard]] Value makeNkRefHandle(keel::Arc<NkRefCell> cell);
 } // namespace numkit

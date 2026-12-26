@@ -148,7 +148,7 @@ struct NkIndexDesc
 
 struct NkForFastDesc
 {
-    enum class Kind : keel::u8 { Range, Mat1D, List, Dict, MatCol, MatRow, MatSlice, Utf8Chars, Utf8CharIndices };
+    enum class Kind : keel::u8 { Range, Mat1D, List, Dict, MatCol, MatRow, MatSlice, Utf8Chars, Utf8CharIndices, Channel };
     Kind kind = Kind::Range;
     keel::u16 srcReg = 0u;
     keel::u16 stepStateReg = 0u; // internal state reg (index/bytePos)
