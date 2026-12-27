@@ -10,7 +10,6 @@
 #include <keel/small_array.h>
 #include <keel/smart_ptr.h>
 #include <keel/string.h>
-#include <numkit/engine/fusion_rule.hpp>
 #include <numkit/engine/types.hpp>
 #include <numkit/sys/env.hpp>
 #include <numkit/sys/host_hooks.hpp>
@@ -25,6 +24,7 @@ namespace numkit {
 
 class Environment;
 class EngineAttachment;
+class ILanguageBackend;
 class PluginLoader;
 struct EngineImpl;
 
@@ -44,6 +44,15 @@ public:
 
     keel::Allocator *allocator() const noexcept override { return mr_; }
 
+    // Language backend registration (symmetric for m_lang, nk_lang, or custom languages).
+    void registerLanguageBackend(keel::UniquePtr<ILanguageBackend> backend);
+    ILanguageBackend *findLanguageBackend(keel::StringRef langId) noexcept;
+    const ILanguageBackend *findLanguageBackend(keel::StringRef langId) const noexcept;
+    ILanguageBackend *findLanguageByExtension(keel::StringRef ext) noexcept;
+    const ILanguageBackend *findLanguageByExtension(keel::StringRef ext) const noexcept;
+    ILanguageBackend *defaultLanguageBackend() noexcept;
+    const ILanguageBackend *defaultLanguageBackend() const noexcept;
+
     void registerBinaryOpFn(keel::StringRef op, BinaryOpFn fn) override;
     void registerUnaryOpFn(keel::StringRef op, UnaryOpFn fn) override;
     void registerGemmFastPaths(MtimesTransposedFn transFn, MtimesAccumulateFn accFn) override;
@@ -60,6 +69,7 @@ public:
 
     void registerDynamicFunction(keel::StringRef name, ExternalFunc func);
     void registerDynamicFunction(keel::StringRef ns, keel::StringRef name, ExternalFunc func);
+    void removeDynamicFunction(keel::StringRef name);
 
     void registerClass(BuiltinClass cls) override;
     const BuiltinClass *findClass(keel::StringRef name) const override;
@@ -104,15 +114,9 @@ public:
 
     Value lastError() const;
 
-    void addFusionRule(FusionRule rule);
     void setFusion(bool on);
     keel::usize fusionHits() const;
     void resetFusionHits();
-
-    using TreeFusionMatch   = numkit::TreeFusionMatch;
-    using TreeFusionMatchFn = numkit::TreeFusionMatchFn;
-    using TreeFusionExecFn  = numkit::TreeFusionExecFn;
-    void setTreeFusion(TreeFusionMatchFn matchFn, TreeFusionExecFn execFn);
 
     using TieredJitHook = keel::Function<bool(Engine &engine, keel::StringRef funcName, keel::StringRef sourceText, keel::ArrayRef<Value> args, keel::usize nargout, keel::MutArrayRef<Value> outs)>;
     using TieredJitFastHook = keel::Function<bool(Engine &engine, keel::StringRef funcName, keel::StringRef sourceText, keel::u64 sourceFp, keel::ArrayRef<Value> args, keel::usize nargout, keel::MutArrayRef<Value> outs)>;
@@ -165,8 +169,8 @@ public:
     void addPath(keel::StringRef dir);
     void rmPath(keel::StringRef dir);
     const keel::Array<keel::String> &path() const;
-    void rehashMFiles();
-    void refreshStaleMFiles();
+    void rehashFiles();
+    void refreshStaleFiles();
 
     void registerConstant(keel::StringRef name, Value val);
 
@@ -222,16 +226,13 @@ private:
     keel::UniquePtr<EngineImpl> impl_;
 };
 
-inline Engine &coreEngine(CallContext &ctx) noexcept
-{
-    return static_cast<Engine &>(*ctx.engine);
-}
-
-inline Engine *coreEnginePtr(CallContext &ctx) noexcept
+[[nodiscard]] inline Engine *coreEnginePtr(CallContext &ctx) noexcept
 {
     return static_cast<Engine *>(ctx.engine);
 }
-
-void installLanguageRuntime(Engine &engine);
+[[nodiscard]] inline Engine &coreEngine(CallContext &ctx) noexcept
+{
+    return *static_cast<Engine *>(ctx.engine);
+}
 
 } // namespace numkit

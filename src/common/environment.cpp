@@ -1,9 +1,7 @@
 // src/environment.cpp
 #include <keel/core.h>
 #include <keel/array.h>
-#include "common/environment.hpp"
-#include "common/upvalue.hpp"
-#include "common/user_function.hpp"
+#include <numkit/engine/spi/environment.hpp>
 #include <numkit/engine/types.hpp>
 
 namespace numkit {
@@ -210,25 +208,6 @@ bool Environment::isPersistent(keel::StringRef name) const
     return hasPersistents_ && persistents_.contains(name);
 }
 
-void Environment::defineNestedFunc(keel::StringRef name, UserFunction uf)
-{
-    if (!nestedFuncs_) {
-        nestedFuncs_ = keel::make_unique<keel::HashMap<keel::String, UserFunction>>();
-    }
-    nestedFuncs_->put(keel::String::from(name), keel::move(uf));
-}
-
-const UserFunction *Environment::findNestedFunc(keel::StringRef name) const
-{
-    if (nestedFuncs_) {
-        if (const UserFunction *uf = nestedFuncs_->get(name))
-            return uf;
-    }
-    if (parent_)
-        return parent_->findNestedFunc(name);
-    return nullptr;
-}
-
 keel::StringRef Environment::findFileSubfunc(keel::StringRef name) const
 {
     if (fileSubfuncs_) {
@@ -275,10 +254,6 @@ keel::Arc<Environment> Environment::snapshot(keel::Arc<Environment> newParent,
     snap->persistentBucket_ = persistentBucket_;
     snap->lexicalVars_ = lexicalVars_.clone();
     snap->isLexicalScope_ = isLexicalScope_;
-    if (nestedFuncs_) {
-        snap->nestedFuncs_ =
-            keel::make_unique<keel::HashMap<keel::String, UserFunction>>(nestedFuncs_->clone());
-    }
     snap->fileSubfuncs_ = fileSubfuncs_;
 
     return snap;
@@ -357,7 +332,6 @@ void Environment::reset(Environment *parent, Environment *gs)
     persistentBucket_.reset();
     lexicalVars_.clear();
     isLexicalScope_ = false;
-    nestedFuncs_.reset();
     fileSubfuncs_.reset();
     activeImports_.clear();
     parent_ = parent;
@@ -377,40 +351,6 @@ keel::Array<keel::String> Environment::localNames() const
         names.push_back(k.clone());
     }
     return names;
-}
-
-Value UpvaluePayload::read() const
-{
-    if (globalEnv) {
-        if (Value *gv = globalEnv->get(backingName))
-            return *gv;
-        return Value::Empty;
-    }
-    if (persistentBucket) {
-        if (const Value *pv = persistentBucket->get(backingName))
-            return *pv;
-        return Value::Empty;
-    }
-    return value;
-}
-
-void UpvaluePayload::write(Value v)
-{
-    if (globalEnv) {
-        if (v.isDeleted() || v.isUnset())
-            globalEnv->remove(backingName);
-        else
-            globalEnv->set(backingName, keel::move(v));
-        return;
-    }
-    if (persistentBucket) {
-        if (v.isDeleted() || v.isUnset())
-            persistentBucket->remove(backingName);
-        else
-            persistentBucket->put(backingName.clone(), keel::move(v));
-        return;
-    }
-    value = keel::move(v);
 }
 
 } // namespace numkit

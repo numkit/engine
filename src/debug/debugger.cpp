@@ -4,7 +4,6 @@
 #include <keel/core.h>
 #include <keel/algo.h>
 #include <keel/array.h>
-#include "common/bytecode.hpp"
 #include "debug/debugger.hpp"
 
 namespace numkit {
@@ -61,14 +60,12 @@ keel::i32 DebugController::matchingBreakpointId(const DebugCallFrame *frame, kee
     if (!bpm_ || line == 0)
         return 0;
 
-    const BytecodeChunk *chunk = frame ? frame->chunk : nullptr;
+    const IDebugCodeUnit *chunk = frame ? frame->chunk : nullptr;
     const keel::StringRef frameFile = frame ? frame->file.as_ref() : keel::StringRef{};
     const keel::StringRef rootFile = callStack_.empty() ? keel::StringRef{} : callStack_.front().file.as_ref();
     const keel::u64 rev = bpm_->revision();
     const keel::u64 resolverEpoch = pathResolver_ ? pathResolver_->resolutionEpoch() : 0u;
-    const keel::StringRef frameFs = (chunk && chunk->originKnown && !chunk->originFs.empty())
-                                        ? chunk->originFs.as_ref()
-                                        : keel::StringRef("native");
+    const keel::StringRef frameFs = chunk ? chunk->debugOriginFs() : keel::StringRef("native");
 
     if (cachedBpRev_ != rev || cachedBpResolverEpoch_ != resolverEpoch
         || cachedBpChunk_ != chunk || cachedBpIsRoot_ != isRootFrame
@@ -93,7 +90,7 @@ keel::i32 DebugController::matchingBreakpointId(const DebugCallFrame *frame, kee
 bool DebugController::checkLine(keel::u16 line, keel::u16 col, keel::i32 callDepth)
 {
     DebugCallFrame *frame = currentFrame();
-    const BytecodeChunk *curChunk = frame ? frame->chunk : nullptr;
+    const IDebugCodeUnit *curChunk = frame ? frame->chunk : nullptr;
     const bool stepOutReached = (stepAction_ == DebugAction::StepOut && callDepth < stepDepth_);
     if (line == 0
         || (!stepOutReached && line == lastLine_ && callDepth == lastCallDepth_ && curChunk == lastChunk_))
@@ -196,8 +193,8 @@ DebugContext DebugController::makeContext(keel::u16 line, keel::u16 col) const
     ctx.callStack = &callStack_;
     if (!callStack_.empty()) {
         ctx.functionName = &callStack_.back().functionName;
-        if (callStack_.back().chunk && callStack_.back().chunk->sourceCode)
-            ctx.sourceCode = callStack_.back().chunk->sourceCode.get();
+        if (callStack_.back().chunk)
+            ctx.sourceCode = callStack_.back().chunk->debugSourceCode();
     }
     return ctx;
 }

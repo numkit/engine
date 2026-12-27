@@ -6,9 +6,8 @@
 #include <keel/array.h>
 #include <keel/core.h>
 #include <keel/fs.h>
-#include "common/bytecode.hpp"
-#include "common/debug_hook.hpp"
-#include "common/environment.hpp"
+#include <numkit/engine/spi/debug_hook.hpp>
+#include <numkit/engine/spi/environment.hpp>
 
 namespace numkit {
 
@@ -21,6 +20,10 @@ keel::StringRef debugFileBasenameStem(keel::StringRef key) noexcept
     if (base.size() >= 2 && base[base.size() - 2] == '.'
         && (base[base.size() - 1] == 'm' || base[base.size() - 1] == 'M')) {
         base.remove_suffix(2);
+    } else if (base.size() >= 3 && base[base.size() - 3] == '.'
+               && (base[base.size() - 2] == 'n' || base[base.size() - 2] == 'N')
+               && (base[base.size() - 1] == 'k' || base[base.size() - 1] == 'K')) {
+        base.remove_suffix(3);
     }
     return base;
 }
@@ -70,51 +73,10 @@ bool lineEndsWithEllipsis(keel::StringRef trimmed) noexcept
     return s.ends_with("...");
 }
 
-bool canSnapToExecLine(const BytecodeChunk *chunk, keel::u16 bpLine,
+bool canSnapToExecLine(const IDebugCodeUnit *chunk, keel::u16 bpLine,
                        keel::u16 targetLine, keel::u16 minExec) noexcept
 {
-    if (!chunk || chunk->isAnonymous || bpLine == 0 || bpLine >= targetLine)
-        return false;
-    const bool isScriptChunk = (chunk->name == "<script>");
-    const bool allowFuncHeader = (!isScriptChunk && bpLine < minExec);
-    if (!chunk->sourceCode || chunk->sourceCode->empty()) {
-        return allowFuncHeader && chunk->name.find('>') == keel::kInvalidIndex
-               && chunk->parentFuncName.empty();
-    }
-
-    const keel::StringRef src = chunk->sourceCode->as_ref();
-    keel::u32 curLine = keel::max<keel::u32>(1u, chunk->sourceBaseLine);
-    keel::usize pos = 0u;
-    bool seenFuncHeader = false;
-    bool inHeaderContinuation = false;
-
-    while (pos <= src.size() && curLine < targetLine) {
-        keel::usize nl = src.find('\n', pos);
-        const keel::usize end = (nl == keel::kInvalidIndex) ? src.size() : nl;
-        if (curLine >= bpLine) {
-            keel::StringRef line = src.substr(pos, end - pos);
-            if (!line.empty() && line.back() == '\r')
-                line.remove_suffix(1u);
-            const keel::StringRef trimmed = line.trim();
-            if (!trimmed.empty() && trimmed[0u] != '%') {
-                if (!allowFuncHeader)
-                    return false;
-                if (inHeaderContinuation) {
-                    inHeaderContinuation = lineEndsWithEllipsis(trimmed);
-                } else if (!seenFuncHeader && isFunctionHeaderStart(trimmed)) {
-                    seenFuncHeader = true;
-                    inHeaderContinuation = lineEndsWithEllipsis(trimmed);
-                } else {
-                    return false;
-                }
-            }
-        }
-        if (nl == keel::kInvalidIndex)
-            break;
-        pos = nl + 1u;
-        ++curLine;
-    }
-    return true;
+    return chunk && chunk->canSnapDebugBreakpoint(bpLine, targetLine, minExec);
 }
 
 } // namespace
@@ -184,12 +146,11 @@ keel::Array<DebugCallFrame::VarEntry> DebugCallFrame::variables() const
                 result.push_back({keel::move(name), val});
         }
     } else if (chunk && registers) {
-        for (const auto &[name, reg] : chunk->varMap) {
-            if (reg < chunk->numRegisters) {
-                const Value &val = registers[reg];
-                if (!val.isUnset() && !val.isDeleted())
-                    result.push_back({name.clone(), &val});
-            }
+        keel::Array<keel::Pair<keel::String, const Value *>> vars;
+        chunk->collectDebugFrameVars(registers, vars);
+        for (auto &kv : vars) {
+            if (kv.second && !kv.second->isUnset() && !kv.second->isDeleted())
+                result.push_back({keel::move(kv.first), kv.second});
         }
     }
 
@@ -399,7 +360,7 @@ bool BreakpointManager::shouldBreak(keel::u16 line) const
     return lineIndex_.contains(line);
 }
 
-void BreakpointManager::resolveForChunk(const BytecodeChunk *chunk, keel::StringRef frameFile,
+void BreakpointManager::resolveForChunk(const IDebugCodeUnit *chunk, keel::StringRef frameFile,
                                         keel::StringRef rootFile, bool isRootFrame,
                                         keel::Array<ResolvedLine> &out,
                                         keel::StringRef frameFs,
@@ -411,12 +372,8 @@ void BreakpointManager::resolveForChunk(const BytecodeChunk *chunk, keel::String
     const keel::u64 rEpoch = resolver ? keel::max<keel::u64>(1u, resolver->resolutionEpoch()) : 0u;
 
     keel::Array<keel::u16> execLines;
-    if (chunk && !chunk->sourceMap.empty()) {
-        execLines.reserve(chunk->sourceMap.size());
-        for (const auto &loc : chunk->sourceMap) {
-            if (loc.line >= 1 && loc.line <= 65535)
-                execLines.push_back(keel::as<keel::u16>(loc.line));
-        }
+    if (chunk) {
+        chunk->collectDebugExecLines(execLines);
         if (!execLines.empty()) {
             keel::sort(execLines.begin(), execLines.end());
             keel::usize writeIdx = 1;

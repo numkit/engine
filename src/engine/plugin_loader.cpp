@@ -17,9 +17,8 @@
 #include <numkit/sys/plugin.hpp>
 #include <numkit/value/error.hpp>
 #include <numkit/engine/engine.hpp>
-#include "engine/class_system.hpp"
-#include "engine/engine_impl.hpp"
-#include "engine/func_registry.hpp"
+#include <numkit/engine/spi/engine_impl.hpp>
+#include <numkit/engine/spi/func_registry.hpp>
 #include "engine/plugin_loader_impl.hpp"
 
 
@@ -235,7 +234,7 @@ public:
     }
 
     void registerClass(BuiltinClass cls) override {
-        engineImpl(engine_).classes->registerClassIfAbsent(keel::move(cls));
+        engine_.registerClass(keel::move(cls));
     }
 
     const BuiltinClass *findClass(keel::StringRef name) const override {

@@ -1,32 +1,44 @@
 // src/engine/engine.cpp
 //
-// Public Engine facade constructors, EngineImpl lifecycle, and clean forwarding
-// to internal domain subsystems (SessionContext, FunctionRegistry, MFileResolver,
-// ClassSystem, EvalDriver).
+// Pure language-agnostic Engine facade and EngineImpl lifecycle.
 #include <keel/allocators.h>
 #include <keel/core.h>
 #include <keel/env.h>
 
-#include "compiler/compiler.hpp"
-#include "common/debug_hook.hpp"
-#include "common/code_registry.hpp"
-#include "engine/compile_host.hpp"
-#include "engine/engine_impl.hpp"
-#include "engine/class_system.hpp"
-#include "common/environment.hpp"
-#include "engine/eval_driver.hpp"
-#include "engine/func_registry.hpp"
-#include "engine/mfile_resolver.hpp"
-#include "engine/nk_vm.hpp"
-#include "engine/session_context.hpp"
-#include "vm/vm.hpp"
+#include <numkit/engine/spi/debug_hook.hpp>
+#include <numkit/engine/spi/engine_impl.hpp>
+#include <numkit/engine/spi/environment.hpp>
+#include <numkit/engine/spi/func_registry.hpp>
+#include <numkit/engine/spi/session_context.hpp>
 #include <numkit/engine/engine.hpp>
 #include <numkit/engine/engine_attachment.hpp>
+#include <numkit/engine/lang_backend.hpp>
 #include <numkit/engine/plugin_loader.hpp>
 #include <numkit/sys/env.hpp>
 #include <numkit/value/error.hpp>
 
 namespace numkit {
+
+namespace {
+
+Engine::EvalResult toEngineEvalResult(BackendEvalResult &&br)
+{
+    Engine::EvalResult r;
+    r.value = keel::move(br.value);
+    r.ok = br.ok;
+    r.debugStop = br.debugStop;
+    r.errorMessage = keel::move(br.errorMessage);
+    r.errorId = keel::move(br.errorId);
+    r.errorLine = br.errorLine;
+    r.errorCol = br.errorCol;
+    r.errorFunc = keel::move(br.errorFunc);
+    r.errorFile = keel::move(br.errorFile);
+    r.errorContext = keel::move(br.errorContext);
+    r.errorStack = keel::move(br.errorStack);
+    return r;
+}
+
+} // namespace
 
 EngineImpl::QuotaOwner::~QuotaOwner() noexcept
 {
@@ -43,15 +55,7 @@ EngineImpl::EngineImpl(Engine &facadeRef, keel::Allocator *alloc)
 {
     numkit::installOomHandler();
     session = keel::make_unique<SessionContext>(*this);
-    codeReg = keel::make_unique<CodeRegistry>();
     funcs = keel::make_unique<FunctionRegistry>(*this);
-    mfiles = keel::make_unique<MFileResolver>(*this);
-    classes = keel::make_unique<ClassSystem>(*this);
-    compileHost = keel::make_unique<EngineCompileHost>(facade, *codeReg);
-    compiler = keel::make_unique<Compiler>(*compileHost);
-    vm = keel::make_unique<VM>(facade, *codeReg);
-    nkVm = keel::make_unique<NkVm>(*this);
-    eval = keel::make_unique<EvalDriver>(*this);
 
     session->pluginLoader_ = keel::make_unique<PluginLoader>(facade);
     session->reinstallConstants();
@@ -69,25 +73,25 @@ EngineImpl::EngineImpl(Engine &facadeRef, keel::Allocator *alloc)
 
 void EngineImpl::shutdown() noexcept
 {
-    if (nkVm)
-        nkVm->cancelAndJoinBackgroundTasks();
+    // Backends shut down FIRST (background workers, handle finalizers, paused VMs).
+    for (keel::usize i = languageBackends.size(); i-- > 0u;) {
+        if (languageBackends[i])
+            languageBackends[i]->shutdown();
+    }
     if (session)
         session->closeAllFiles();
     if (session && session->workspaceEnv_)
         session->workspaceEnv_->clearAll();
     if (funcs)
         funcs->clearAllPersistent();
-    if (classes)
-        classes->teardownAllHandleStates();
 }
 
 EngineImpl::~EngineImpl()
 {
-    nkVm.reset();
-    vm.reset();
-    compiler.reset();
-    compileHost.reset();
-    codeReg.reset();
+    // Destroy language backends in reverse registration order before shared state.
+    while (!languageBackends.empty()) {
+        languageBackends.pop_back();
+    }
 
     if (session) {
         session->setDebugHook(nullptr);
@@ -96,26 +100,13 @@ EngineImpl::~EngineImpl()
         session->constantsEnv_.reset();
         session->globalsEnv_.reset();
         session->state_.userConstants.clear();
-        session->state_.fusionRules.clear();
         session->state_.binaryOpFns.clear();
         session->state_.unaryOpFns.clear();
     }
     if (funcs) {
-        funcs->state().scriptLocalUserFuncs.clear();
-        funcs->state().savedScriptLocalUserFuncs.clear();
-        funcs->state().userFuncs.clear();
-        funcs->state().callbackBuiltins.clear();
         funcs->state().externalFuncs.clear();
         funcs->state().shortNameIndex.clear();
     }
-    if (classes) {
-        classes->state().classDefAst.clear();
-        classes->state().classDefs.clear();
-        classes->state().classes.clear();
-    }
-    eval.reset();
-    classes.reset();
-    mfiles.reset();
     funcs.reset();
     if (session) {
         session->pluginLoader_.reset();
@@ -124,23 +115,11 @@ EngineImpl::~EngineImpl()
     session.reset();
 }
 
-keel::u64 EngineImpl::callCacheEpoch() const noexcept
-{
-    return codeReg ? codeReg->epoch() : 1u;
-}
-
-void EngineImpl::bumpCallCacheEpoch() noexcept
-{
-    if (codeReg)
-        codeReg->bumpEpoch();
-}
-
 void EngineImpl::reinstallBuiltinSources()
 {
-    for (const auto &src : funcs->state().builtinMSourceTexts)
-        funcs->adoptBuiltinMSource(src);
-    for (const auto &src : classes->state().builtinClassSourceTexts)
-        classes->adoptBuiltinClassSource(src);
+    for (auto &b : languageBackends) {
+        if (b) b->reinstallBuiltinSources();
+    }
 }
 
 Engine::Engine() : Engine(keel::default_caching_allocator()) {}
@@ -156,6 +135,75 @@ Engine::~Engine()
     if (impl_)
         impl_->shutdown();
     impl_.reset();
+}
+
+// ── Language backend registry ───────────────────────────────────────────
+
+void Engine::registerLanguageBackend(keel::UniquePtr<ILanguageBackend> backend)
+{
+    if (!backend) return;
+    const keel::StringRef id = backend->langId();
+    for (const auto &existing : impl_->languageBackends) {
+        if (existing && existing->langId() == id)
+            return;
+    }
+    ILanguageBackend *raw = backend.get();
+    impl_->languageBackends.push_back(keel::move(backend));
+    raw->onAttached(*this);
+    // Replay any buffered builtin module/class sources registered before attachment.
+    for (const auto &src : impl_->session->state_.builtinModuleSources)
+        raw->adoptBuiltinSource(src.as_ref());
+    for (const auto &src : impl_->session->state_.builtinClassSources)
+        raw->adoptBuiltinClassSource(src.as_ref());
+    for (const auto &[pname, planner] : impl_->session->state_.pausableLoops)
+        raw->adoptPausableLoop(pname.as_ref(), planner);
+    impl_->bumpCallCacheEpoch();
+}
+
+ILanguageBackend *Engine::findLanguageBackend(keel::StringRef langId) noexcept
+{
+    for (auto &b : impl_->languageBackends) {
+        if (b && b->langId() == langId)
+            return b.get();
+    }
+    return nullptr;
+}
+
+const ILanguageBackend *Engine::findLanguageBackend(keel::StringRef langId) const noexcept
+{
+    for (const auto &b : impl_->languageBackends) {
+        if (b && b->langId() == langId)
+            return b.get();
+    }
+    return nullptr;
+}
+
+ILanguageBackend *Engine::findLanguageByExtension(keel::StringRef ext) noexcept
+{
+    for (auto &b : impl_->languageBackends) {
+        if (b && b->handlesExtension(ext))
+            return b.get();
+    }
+    return nullptr;
+}
+
+const ILanguageBackend *Engine::findLanguageByExtension(keel::StringRef ext) const noexcept
+{
+    for (const auto &b : impl_->languageBackends) {
+        if (b && b->handlesExtension(ext))
+            return b.get();
+    }
+    return nullptr;
+}
+
+ILanguageBackend *Engine::defaultLanguageBackend() noexcept
+{
+    return impl_->languageBackends.empty() ? nullptr : impl_->languageBackends[0u].get();
+}
+
+const ILanguageBackend *Engine::defaultLanguageBackend() const noexcept
+{
+    return impl_->languageBackends.empty() ? nullptr : impl_->languageBackends[0u].get();
 }
 
 // ── Public Engine forwarding layer ──────────────────────────────────────
@@ -200,27 +248,89 @@ void Engine::registerDynamicFunction(keel::StringRef ns, keel::StringRef name, E
 {
     impl_->funcs->registerDynamicFunction(ns, name, keel::move(func));
 }
+void Engine::removeDynamicFunction(keel::StringRef name)
+{
+    impl_->funcs->removeExternalFunction(name);
+}
 
-void Engine::registerClass(BuiltinClass cls) { impl_->classes->registerClass(keel::move(cls)); }
-const BuiltinClass *Engine::findClass(keel::StringRef name) const { return impl_->classes->findClass(name); }
+void Engine::registerClass(BuiltinClass cls)
+{
+    if (auto *b = defaultLanguageBackend())
+        b->registerClass(keel::move(cls));
+}
 
-void Engine::registerBuiltinMSource(keel::StringRef src) { impl_->funcs->registerBuiltinMSource(src); }
-void Engine::registerBuiltinClassSource(keel::StringRef src) { impl_->classes->registerBuiltinClassSource(src); }
+const BuiltinClass *Engine::findClass(keel::StringRef name) const
+{
+    for (const auto &b : impl_->languageBackends) {
+        if (!b) continue;
+        if (const BuiltinClass *c = b->findClass(name))
+            return c;
+    }
+    return nullptr;
+}
 
-Value Engine::isValidHandleObject(const Value &obj) const { return impl_->classes->isValidHandleObject(obj); }
-keel::usize Engine::collectHandleCycles() { return impl_->classes->collectHandleCycles(); }
+void Engine::registerBuiltinMSource(keel::StringRef src)
+{
+    impl_->session->bufferBuiltinModuleSource(src);
+    for (auto &b : impl_->languageBackends) {
+        if (b) b->adoptBuiltinSource(src);
+    }
+}
+
+void Engine::registerBuiltinClassSource(keel::StringRef src)
+{
+    impl_->session->bufferBuiltinClassSource(src);
+    for (auto &b : impl_->languageBackends) {
+        if (b) b->adoptBuiltinClassSource(src);
+    }
+}
+
+Value Engine::isValidHandleObject(const Value &obj) const
+{
+    if (const auto *b = defaultLanguageBackend())
+        return b->isValidHandleObject(obj);
+    return Value::logicalScalar(false);
+}
+
+keel::usize Engine::collectHandleCycles()
+{
+    keel::usize total = 0u;
+    for (auto &b : impl_->languageBackends) {
+        if (b) total += b->collectHandleCycles();
+    }
+    return total;
+}
 
 Value Engine::applyBinaryOp(keel::StringRef op, const Value &lhs, const Value &rhs)
 {
-    return impl_->classes->applyBinaryOp(op, lhs, rhs);
+    Value out;
+    for (auto &b : impl_->languageBackends) {
+        if (b && b->tryApplyBinaryOp(op, lhs, rhs, out))
+            return out;
+    }
+    throw Error("No language backend registered to apply binary operator", 0, 0, "", "",
+                "numkit:noLanguageBackend");
 }
+
 Value Engine::applyUnaryOp(keel::StringRef op, const Value &operand)
 {
-    return impl_->classes->applyUnaryOp(op, operand);
+    Value out;
+    for (auto &b : impl_->languageBackends) {
+        if (b && b->tryApplyUnaryOp(op, operand, out))
+            return out;
+    }
+    throw Error("No language backend registered to apply unary operator", 0, 0, "", "",
+                "numkit:noLanguageBackend");
 }
-bool Engine::tryObjectSubsref(Value &self, keel::ArrayRef<Value> args, keel::usize nargout, Value &out, Environment *env)
+
+bool Engine::tryObjectSubsref(Value &self, keel::ArrayRef<Value> args, keel::usize nargout,
+                              Value &out, Environment *env)
 {
-    return impl_->classes->tryObjectSubsref(self, args, nargout, out, env);
+    for (auto &b : impl_->languageBackends) {
+        if (b && b->tryObjectSubsref(self, args, nargout, out, env))
+            return true;
+    }
+    return false;
 }
 
 void Engine::registerVarDeclCommand(keel::StringRef cmdName, PluginContext::VarDeclExtractor fn)
@@ -238,7 +348,14 @@ const keel::HashMap<keel::String, keel::SmallArray<keel::String, 2>> &Engine::sh
 
 const ExternalFunc *Engine::findExternal(keel::StringRef name, const Environment *env) const
 {
-    return impl_->mfiles->findExternal(name, env);
+    if (const auto *arc = impl_->funcs->state().externalFuncs.get(name); arc && *arc)
+        return arc->get();
+    for (const auto &b : impl_->languageBackends) {
+        if (!b) continue;
+        if (const ExternalFunc *f = b->findExternal(name, env))
+            return f;
+    }
+    return nullptr;
 }
 
 void Engine::setVariable(keel::StringRef name, Value val) { impl_->session->setVariable(name, keel::move(val)); }
@@ -251,33 +368,55 @@ keel::Array<keel::String> Engine::workspaceVarNames(bool includeGlobals) const
 
 Value Engine::eval(keel::StringRef code, bool suppressTopLevelDisplay)
 {
-    return impl_->eval->eval(code, suppressTopLevelDisplay);
+    return eval(code, nullptr, suppressTopLevelDisplay);
 }
+
 Value Engine::eval(keel::StringRef code, Environment *scope, bool suppressTopLevelDisplay)
 {
-    return impl_->eval->eval(code, scope, suppressTopLevelDisplay);
+    if (auto *b = defaultLanguageBackend())
+        return b->eval(code, scope, suppressTopLevelDisplay);
+    throw Error("No language backend registered for eval()", 0, 0, "", "", "numkit:noLanguageBackend");
 }
-Engine::EvalResult Engine::evalSafe(keel::StringRef code) { return impl_->eval->evalSafe(code); }
+
+Engine::EvalResult Engine::evalSafe(keel::StringRef code)
+{
+    if (auto *b = defaultLanguageBackend())
+        return toEngineEvalResult(b->evalSafe(code));
+    EvalResult r;
+    r.ok = false;
+    r.errorMessage = keel::String::from("No language backend registered for evalSafe()");
+    r.errorId = keel::String::from("numkit:noLanguageBackend");
+    return r;
+}
+
 Engine::EvalResult Engine::evalFileSourceSafe(keel::StringRef code, bool suppressEntryDisplay)
 {
-    return impl_->eval->evalFileSourceSafe(code, suppressEntryDisplay);
+    if (auto *b = defaultLanguageBackend())
+        return toEngineEvalResult(b->evalFileSourceSafe(code, suppressEntryDisplay));
+    EvalResult r;
+    r.ok = false;
+    r.errorMessage = keel::String::from("No language backend registered");
+    r.errorId = keel::String::from("numkit:noLanguageBackend");
+    return r;
 }
+
 Engine::EvalResult Engine::evalSectionSafe(keel::StringRef code, keel::u32 firstLine,
                                            keel::StringRef fullFileContext)
 {
-    return impl_->eval->evalSectionSafe(code, keel::as<keel::i32>(firstLine), fullFileContext);
+    if (auto *b = defaultLanguageBackend())
+        return toEngineEvalResult(b->evalSectionSafe(code, firstLine, fullFileContext));
+    EvalResult r;
+    r.ok = false;
+    r.errorMessage = keel::String::from("No language backend registered");
+    r.errorId = keel::String::from("numkit:noLanguageBackend");
+    return r;
 }
 
 Value Engine::lastError() const { return impl_->session->lastError(); }
 
-void Engine::addFusionRule(FusionRule rule) { impl_->session->addFusionRule(keel::move(rule)); }
 void Engine::setFusion(bool on) { impl_->session->setFusion(on); }
 keel::usize Engine::fusionHits() const { return impl_->session->fusionHits(); }
 void Engine::resetFusionHits() { impl_->session->resetFusionHits(); }
-void Engine::setTreeFusion(TreeFusionMatchFn matchFn, TreeFusionExecFn execFn)
-{
-    impl_->session->setTreeFusion(keel::move(matchFn), keel::move(execFn));
-}
 
 void Engine::setTieredJitHook(TieredJitHook hook) { impl_->session->setTieredJitHook(keel::move(hook)); }
 void Engine::setTieredJitFastHook(TieredJitFastHook hook) { impl_->session->setTieredJitFastHook(keel::move(hook)); }
@@ -348,45 +487,104 @@ bool Engine::hasFunction(keel::StringRef name) const { return impl_->funcs->hasF
 
 Value Engine::callFunctionHandle(const Value &handle, keel::ArrayRef<Value> args, Environment *env)
 {
-    return impl_->eval->callFunctionHandle(handle, args, env);
+    if (auto *b = defaultLanguageBackend())
+        return b->callFunctionHandle(handle, args, env);
+    throw Error("No language backend registered for callFunctionHandle()", 0, 0, "", "",
+                "numkit:noLanguageBackend");
 }
+
 keel::Array<Value> Engine::callFunctionHandleMulti(const Value &handle, keel::ArrayRef<Value> args,
                                                    keel::usize nout, Environment *env)
 {
-    return impl_->eval->callFunctionHandleMulti(handle, args, nout, env);
+    if (auto *b = defaultLanguageBackend())
+        return b->callFunctionHandleMulti(handle, args, nout, env);
+    throw Error("No language backend registered for callFunctionHandleMulti()", 0, 0, "", "",
+                "numkit:noLanguageBackend");
 }
 
-void Engine::addPath(keel::StringRef dir) { impl_->mfiles->addPath(dir); }
-void Engine::rmPath(keel::StringRef dir) { impl_->mfiles->rmPath(dir); }
-const keel::Array<keel::String> &Engine::path() const { return impl_->mfiles->path(); }
-void Engine::rehashMFiles() { impl_->mfiles->rehashMFiles(); }
-void Engine::refreshStaleMFiles() { impl_->mfiles->refreshStaleMFiles(); }
+void Engine::addPath(keel::StringRef dir)
+{
+    impl_->session->addPath(dir);
+    for (auto &b : impl_->languageBackends) {
+        if (b) keel::discard(b->tryAddPath(dir));
+    }
+}
+void Engine::rmPath(keel::StringRef dir)
+{
+    impl_->session->rmPath(dir);
+    for (auto &b : impl_->languageBackends) {
+        if (b) keel::discard(b->tryRmPath(dir));
+    }
+}
+const keel::Array<keel::String> &Engine::path() const
+{
+    for (const auto &b : impl_->languageBackends) {
+        if (!b) continue;
+        if (const auto *custom = b->customSearchPath())
+            return *custom;
+    }
+    return impl_->session->path();
+}
+void Engine::rehashFiles()
+{
+    for (auto &b : impl_->languageBackends) {
+        if (b) b->rehashFiles();
+    }
+}
+void Engine::refreshStaleFiles()
+{
+    for (auto &b : impl_->languageBackends) {
+        if (b) b->refreshStaleFiles();
+    }
+}
 
 void Engine::registerConstant(keel::StringRef name, Value val)
 {
     impl_->session->registerConstant(name, keel::move(val));
 }
 
-Environment *Engine::callerEnv(keel::usize depth) const noexcept { return impl_->eval->callerEnv(depth); }
-keel::i32 Engine::callerDepth() const { return impl_->eval->callerDepth(); }
+Environment *Engine::callerEnv(keel::usize depth) const noexcept
+{
+    if (const auto *b = defaultLanguageBackend())
+        return b->callerEnv(depth);
+    return nullptr;
+}
+keel::i32 Engine::callerDepth() const
+{
+    if (const auto *b = defaultLanguageBackend())
+        return b->callerDepth();
+    return 0;
+}
 void Engine::assignToCaller(keel::i32 n, keel::StringRef name, Value val)
 {
-    impl_->eval->assignToCaller(n, name, keel::move(val));
+    if (auto *b = defaultLanguageBackend())
+        b->assignToCaller(n, name, keel::move(val));
 }
 
 void Engine::setEnvVar(keel::StringRef name, keel::StringRef val) { impl_->session->setEnvVar(name, val); }
 keel::String Engine::getEnvVar(keel::StringRef name) const { return impl_->session->getEnvVar(name); }
 
 FsContext *Engine::fsContextMutPtr() noexcept { return &impl_->session->fsContext(); }
-void Engine::syncEnv(Environment *env) { impl_->eval->syncEnv(env); }
+void Engine::syncEnv(Environment *env)
+{
+    if (auto *b = defaultLanguageBackend())
+        b->syncEnv(env);
+}
 void Engine::forEachEnvVar(Environment *env, keel::FunctionRef<void(keel::StringRef, const Value &)> fn) const
 {
-    impl_->eval->forEachEnvVar(env, keel::move(fn));
+    if (const auto *b = defaultLanguageBackend())
+        b->forEachEnvVar(env, keel::move(fn));
 }
-const Value *Engine::getEnvVar(Environment *env, keel::StringRef name) const { return impl_->eval->getEnvVar(env, name); }
+const Value *Engine::getEnvVar(Environment *env, keel::StringRef name) const
+{
+    if (const auto *b = defaultLanguageBackend())
+        return b->getEnvVar(env, name);
+    return nullptr;
+}
 void Engine::setEnvVar(Environment *env, keel::StringRef name, Value val)
 {
-    impl_->eval->setEnvVar(env, name, keel::move(val));
+    if (auto *b = defaultLanguageBackend())
+        b->setEnvVar(env, name, keel::move(val));
 }
 void Engine::registerHelpTopic(keel::StringRef category, keel::StringRef title,
                                bool isToolbox, keel::ArrayRef<HelpItem> items)

@@ -6,6 +6,15 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    foreach(_ig_env "$ENV{USERPROFILE}" "$ENV{HOME}")
+        if(NOT "${_ig_env}" STREQUAL "")
+            file(TO_CMAKE_PATH "${_ig_env}/.numkit" _ig_pfx)
+            list(APPEND CMAKE_IGNORE_PREFIX_PATH "${_ig_pfx}")
+        endif()
+    endforeach()
+endif()
+
 if(MSVC)
     add_compile_options($<$<COMPILE_LANGUAGE:CXX>:/MP> $<$<COMPILE_LANGUAGE:CXX>:/bigobj>)
 else()
@@ -40,7 +49,17 @@ foreach(_keel_pair
     endif()
 endforeach()
 
-# ── Pure L0 dependencies (value, sys) ─────────────────────────────────────
+# ── Pure L0 dependencies (keel, value, sys) ───────────────────────────────
+if(NOT TARGET keel::keel)
+    if(DEFINED FETCHCONTENT_SOURCE_DIR_KEEL AND EXISTS "${FETCHCONTENT_SOURCE_DIR_KEEL}/CMakeLists.txt")
+        set(KEEL_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+        set(KEEL_BUILD_BENCHMARKS OFF CACHE BOOL "" FORCE)
+        FetchContent_Declare(keel GIT_REPOSITORY https://github.com/keelcpp/keel.git GIT_TAG main)
+        FetchContent_MakeAvailable(keel)
+    else()
+        find_package(keel QUIET CONFIG)
+    endif()
+endif()
 foreach(_base_mod value sys)
     if(NOT TARGET numkit_${_base_mod})
         if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../${_base_mod}/CMakeLists.txt")
@@ -56,33 +75,13 @@ foreach(_base_mod value sys)
     endif()
 endforeach()
 
-if(NOT TARGET keel::regex)
-    find_package(keel_regex QUIET CONFIG)
-    if(TARGET keel::keel_regex AND NOT TARGET keel::regex)
-        add_library(keel::regex ALIAS keel::keel_regex)
-    endif()
-endif()
-if(NOT TARGET keel::regex)
-    FetchContent_Declare(keel_regex GIT_REPOSITORY https://github.com/keelcpp/regex.git GIT_TAG 2c31fc8c67af1dd79b712b08558242c82cde08d4)
-    FetchContent_MakeAvailable(keel_regex)
-endif()
-
-# ── Pure L2 Language Runtime & VM: numkit_engine ──────────────────────────
+# ── Pure L1 Language-Agnostic Host: numkit_engine ─────────────────────────
 file(GLOB NUMKIT_ENGINE_SOURCES CONFIGURE_DEPENDS
     "src/common/*.cpp"
-    "src/frontend/*.cpp"
-    "src/compiler/*.cpp"
-    "src/vm/*.cpp"
     "src/engine/*.cpp"
-    "src/lang/*.cpp"
     "src/debug/*.cpp"
     "src/reactive/*.cpp"
 )
-
-if(MSVC AND (CMAKE_SIZEOF_VOID_P EQUAL 8) AND (NOT CMAKE_GENERATOR_PLATFORM OR CMAKE_GENERATOR_PLATFORM STREQUAL "x64"))
-    enable_language(ASM_MASM)
-    list(APPEND NUMKIT_ENGINE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/engine/nk_ffi_win64.asm")
-endif()
 
 add_library(numkit_engine STATIC ${NUMKIT_ENGINE_SOURCES})
 add_library(numkit::engine ALIAS numkit_engine)
@@ -101,15 +100,33 @@ target_link_libraries(numkit_engine
         numkit_sys
     PRIVATE
         keel::keel
-        keel::vmath
-        keel::regex
 )
 
 if(NUMKIT_WITH_SIMD)
     target_compile_definitions(numkit_engine PUBLIC NUMKIT_WITH_SIMD=1)
 endif()
 
-# ── Pure Engine Unit Tests ────────────────────────────────────────────────
+if(DEFINED FETCHCONTENT_SOURCE_DIR_KEEL
+   AND EXISTS "${FETCHCONTENT_SOURCE_DIR_KEEL}/cmake/KeelGuidelines.cmake"
+   AND NOT COMMAND keel_enforce_guidelines)
+    include("${FETCHCONTENT_SOURCE_DIR_KEEL}/cmake/KeelGuidelines.cmake")
+endif()
+
+if(COMMAND keel_enforce_guidelines AND NOT TARGET numkit_engine_keel_guidelines)
+    keel_enforce_guidelines(numkit_engine
+        SCOPE ALL
+        BAN_STL ON
+        BAN_RAW_INTS ALL
+        BAN_RAW_FLOATS ALL
+        ALLOW_STDEXCEPT OFF
+        ALLOW_STDEXCEPT_IN_HEADERS OFF
+        HEADERS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/include"
+        ALLOWED_ANGLE_PREFIXES "numkit/" "stem/"
+        WARNINGS OFF
+    )
+endif()
+
+# ── Pure Engine Host Unit Tests ───────────────────────────────────────────
 if(NUMKIT_BUILD_TESTS)
     enable_testing()
 
@@ -124,28 +141,8 @@ if(NUMKIT_BUILD_TESTS)
         FetchContent_MakeAvailable(googletest)
     endif()
 
-    add_library(nk_ffi_testlib SHARED tests/gtest/nk_ffi_testlib.cpp)
-
     add_executable(numkit_engine_test
         tests/cpp_api_test.cpp
-        tests/gtest/dep_graph_test.cpp
-        tests/gtest/engine_architecture_test.cpp
-        tests/gtest/engine_runtime_test.cpp
-        tests/gtest/lang_test.cpp
-        tests/gtest/nk_frontend_test.cpp
-        tests/gtest/nk_resolver_test.cpp
-        tests/gtest/nk_resolver_flow_test.cpp
-        tests/gtest/nk_resolver_reference_test.cpp
-        tests/gtest/nk_vm_core_test.cpp
-        tests/gtest/nk_vm_borrow_defer_test.cpp
-        tests/gtest/nk_interop_debug_test.cpp
-        tests/gtest/nk_stage2_json_bin_test.cpp
-        tests/gtest/nk_task_ffi_test.cpp
-        tests/gtest/vm_architecture_test.cpp
-    )
-    add_dependencies(numkit_engine_test nk_ffi_testlib)
-    target_compile_definitions(numkit_engine_test PRIVATE
-        NK_FFI_TESTLIB_PATH="$<TARGET_FILE:nk_ffi_testlib>"
     )
     target_include_directories(numkit_engine_test PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/src
@@ -159,4 +156,17 @@ if(NUMKIT_BUILD_TESTS)
     endif()
 
     add_test(NAME numkit_engine_test COMMAND numkit_engine_test)
+endif()
+
+# ── Standalone Install Rules ──────────────────────────────────────────────
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    include(GNUInstallDirs)
+    install(TARGETS numkit_engine
+        ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+        LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+        RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
+    )
+    install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/include/"
+        DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}"
+    )
 endif()

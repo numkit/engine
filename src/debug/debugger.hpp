@@ -7,7 +7,7 @@
 #include <keel/array.h>
 #include <keel/core.h>
 #include <keel/string.h>
-#include "common/debug_hook.hpp"
+#include <numkit/engine/spi/debug_hook.hpp>
 
 namespace numkit {
 
@@ -85,7 +85,7 @@ private:
     {
         keel::u16 line = 0;
         keel::i32 callDepth = -1;
-        const BytecodeChunk *chunk = nullptr;
+        const IDebugCodeUnit *chunk = nullptr;
     };
 
     DebugObserver *observer_;
@@ -97,9 +97,9 @@ private:
     keel::i32 stepDepth_ = 0;
     keel::u16 lastLine_ = 0;
     keel::i32 lastCallDepth_ = -1;
-    const BytecodeChunk *lastChunk_ = nullptr;
+    const IDebugCodeUnit *lastChunk_ = nullptr;
     keel::i32 lastTriggeredBpId_ = 0;
-    const BytecodeChunk *cachedBpChunk_ = nullptr;
+    const IDebugCodeUnit *cachedBpChunk_ = nullptr;
     keel::String cachedBpFile_;
     keel::String cachedBpRootFile_;
     bool cachedBpIsRoot_ = false;

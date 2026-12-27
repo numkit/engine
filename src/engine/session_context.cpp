@@ -12,20 +12,14 @@
 #include <keel/string.h>
 #include <keel/time.h>
 
-#include "common/user_function.hpp"
-#include "compiler/compiler.hpp"
-#include "common/debug_hook.hpp"
-#include "common/callback_builtin.hpp"
-#include "common/code_registry.hpp"
-#include "engine/engine_impl.hpp"
-#include "common/environment.hpp"
-#include "engine/eval_driver.hpp"
-#include "engine/func_registry.hpp"
-#include "engine/mfile_resolver.hpp"
-#include "engine/session_context.hpp"
-#include "vm/vm.hpp"
+#include <numkit/engine/spi/debug_hook.hpp>
+#include <numkit/engine/spi/environment.hpp>
+#include <numkit/engine/spi/engine_impl.hpp>
+#include <numkit/engine/spi/func_registry.hpp>
+#include <numkit/engine/spi/session_context.hpp>
 #include <numkit/engine/engine.hpp>
 #include <numkit/engine/engine_attachment.hpp>
+#include <numkit/engine/lang_backend.hpp>
 #include <numkit/engine/plugin_loader.hpp>
 #include <numkit/sys/env.hpp>
 #include <numkit/value/error.hpp>
@@ -33,34 +27,6 @@
 namespace numkit {
 
 namespace {
-
-struct PlannedLoopCallbackBuiltin final : CallbackBuiltin
-{
-    sys::PausableLoopPlanner planner;
-
-    explicit PlannedLoopCallbackBuiltin(sys::PausableLoopPlanner p)
-        : planner(keel::move(p))
-    {}
-
-    keel::Arc<VmContinuation> tryStart(keel::ArrayRef<Value> args, keel::usize nargout,
-                                       Value *dest, Engine &eng) override
-    {
-        if (args.empty() || !planner)
-            return nullptr;
-        const bool isUser = engineImpl(eng).eval->isUserCodeHandle(args[0]);
-        sys::PausableLoopPlan plan;
-        if (!planner(args, nargout, isUser, eng.allocator(), plan))
-            return nullptr;
-        auto cont = keel::make_arc<LoopContinuation>();
-        cont->handle = keel::move(plan.handle);
-        cont->n = plan.count;
-        cont->dest = dest;
-        cont->makeArgs = keel::move(plan.makeArgs);
-        cont->pack = keel::move(plan.pack);
-        cont->results.reserve(cont->n);
-        return cont;
-    }
-};
 
 bool hasPathSepOrColon(keel::StringRef p) noexcept
 {
@@ -101,7 +67,8 @@ bool SessionContext::removeVariable(keel::StringRef name)
     workspaceEnv_->remove(name);
     if (isGlob && globalsEnv_)
         globalsEnv_->remove(name);
-    eng_.eval->syncEnvRemovalsToFrame(workspaceEnv_.get());
+    if (auto *b = eng_.facade.defaultLanguageBackend())
+        b->syncEnvRemovalsToFrame(workspaceEnv_.get());
     return true;
 }
 
@@ -128,9 +95,6 @@ keel::Array<keel::String> SessionContext::workspaceVarNames(bool includeGlobals)
 
 void SessionContext::reinstallConstants()
 {
-    constantsEnv_->set("pi", Value::scalar(keel::kPi, eng_.mr));
-    constantsEnv_->set("i", Value::complexScalar(0.0, 1.0, eng_.mr));
-    constantsEnv_->set("j", Value::complexScalar(0.0, 1.0, eng_.mr));
     for (auto [name, val] : state_.userConstants)
         constantsEnv_->set(name, val);
 }
@@ -143,7 +107,46 @@ void SessionContext::registerConstant(keel::StringRef name, Value val)
 
 bool SessionContext::isReservedName(keel::StringRef name) const
 {
-    return isBuiltinName(name) || state_.userConstants.contains(name);
+    return state_.userConstants.contains(name);
+}
+
+void SessionContext::addPath(keel::StringRef dir)
+{
+    if (dir.empty()) return;
+    for (const auto &d : state_.searchPath) {
+        if (d == dir) return;
+    }
+    state_.searchPath.push_back(keel::String::from(dir));
+    eng_.bumpCallCacheEpoch();
+    for (auto &b : eng_.languageBackends) {
+        if (b) b->onSearchPathChanged();
+    }
+}
+
+void SessionContext::rmPath(keel::StringRef dir)
+{
+    for (keel::usize i = 0u; i < state_.searchPath.size(); ++i) {
+        if (state_.searchPath[i] == dir) {
+            state_.searchPath.erase(i);
+            eng_.bumpCallCacheEpoch();
+            for (auto &b : eng_.languageBackends) {
+                if (b) b->onSearchPathChanged();
+            }
+            return;
+        }
+    }
+}
+
+void SessionContext::bufferBuiltinModuleSource(keel::StringRef src)
+{
+    if (!src.empty())
+        state_.builtinModuleSources.push_back(keel::String::from(src));
+}
+
+void SessionContext::bufferBuiltinClassSource(keel::StringRef src)
+{
+    if (!src.empty())
+        state_.builtinClassSources.push_back(keel::String::from(src));
 }
 
 void SessionContext::registerBinaryOpFn(keel::StringRef op, sys::BinaryOpFn fn)
@@ -192,7 +195,11 @@ void SessionContext::registerPausableLoop(keel::StringRef name, sys::PausableLoo
 {
     if (!planner)
         return;
-    eng_.funcs->registerCallbackBuiltin(name, keel::make_arc<PlannedLoopCallbackBuiltin>(keel::move(planner)));
+    auto arc = keel::make_arc<sys::PausableLoopPlanner>(keel::move(planner));
+    state_.pausableLoops.put(keel::String::from(name), arc);
+    for (auto &b : eng_.languageBackends) {
+        if (b) b->adoptPausableLoop(name, arc);
+    }
 }
 
 void SessionContext::registerMatFileInspector(sys::MatFileInspectFn fn)
@@ -344,32 +351,26 @@ void SessionContext::recordLastError(keel::StringRef msg, keel::StringRef id,
     state_.lastErrorStruct = makeExceptionStruct(useMsg, id, stack, keel::default_allocator());
 }
 
-void SessionContext::addFusionRule(FusionRule rule)
-{
-    state_.fusionRules.push_back(keel::move(rule));
-}
-
 bool SessionContext::fusionEnabled() const noexcept
 {
-    return state_.fusionEnabled
-        && (!state_.fusionRules.empty() || static_cast<bool>(treeFusionMatchFn_));
+    return state_.fusionEnabled;
 }
 
-void SessionContext::setTreeFusion(TreeFusionMatchFn matchFn, TreeFusionExecFn execFn)
+keel::usize SessionContext::fusionHits() const noexcept
 {
-    treeFusionMatchFn_ = keel::move(matchFn);
-    treeFusionExecFn_ = keel::move(execFn);
+    keel::usize total = state_.fusionHits;
+    for (const auto &b : eng_.languageBackends) {
+        if (b) total += b->fusionHits();
+    }
+    return total;
 }
 
-keel::Optional<TreeFusionMatch> SessionContext::tryMatchTreeFusion(const ASTNode *node) const
+void SessionContext::resetFusionHits() noexcept
 {
-    return treeFusionMatchFn_ ? treeFusionMatchFn_(node) : keel::kNullOpt;
-}
-
-bool SessionContext::execTreeFusion(keel::usize planId, const Value *operands, keel::usize nOperands,
-                                    Value &out, keel::Allocator *mr) const
-{
-    return treeFusionExecFn_ ? treeFusionExecFn_(planId, operands, nOperands, out, mr) : false;
+    state_.fusionHits = 0u;
+    for (auto &b : eng_.languageBackends) {
+        if (b) b->resetFusionHits();
+    }
 }
 
 void SessionContext::setTieredJitHook(TieredJitHook hook)
@@ -549,25 +550,18 @@ const keel::String *SessionContext::currentScriptOrigin() const { return fsCtx_.
 const keel::String *SessionContext::currentScriptDir() const { return fsCtx_.currentScriptDir(); }
 const keel::String *SessionContext::currentScriptFile() const { return fsCtx_.currentScriptFile(); }
 
-void SessionContext::captureScriptOrigin(UserFunction &uf) const
-{
-    uf.originKnown = true;
-    if (const keel::String *f = fsCtx_.currentScriptFile())
-        uf.sourceFile.assign(f->as_ref());
-    if (const keel::String *d = fsCtx_.currentScriptDir())
-        uf.sourceDir.assign(d->as_ref());
-    if (const keel::String *o = fsCtx_.currentScriptOrigin())
-        uf.sourceFs.assign(o->as_ref());
-}
-
 void SessionContext::setCwd(keel::StringRef p)
 {
     const bool changed = (fsCtx_.cwd() != p);
     fsCtx_.setCwd(p);
     if (changed) {
-        eng_.mfiles->rehashMFiles();
+        for (auto &b : eng_.languageBackends) {
+            if (b) b->rehashFiles();
+        }
     } else {
-        eng_.mfiles->state().mFileMissCache.clear();
+        for (auto &b : eng_.languageBackends) {
+            if (b) b->onSearchPathChanged();
+        }
         eng_.bumpCallCacheEpoch();
     }
 }
@@ -583,7 +577,7 @@ FsContext::ResolvedPath SessionContext::resolvePath(keel::StringRef userPath) co
                 rp.path = keel::String::from(userPath);
                 return rp;
             }
-            for (const auto &dir : eng_.mfiles->path()) {
+            for (const auto &dir : state_.searchPath) {
                 if (dir.empty())
                     continue;
                 keel::String candPath = dir.clone();
@@ -607,15 +601,18 @@ FsContext::ResolvedPath SessionContext::resolvePath(keel::StringRef userPath) co
 
 bool SessionContext::closeFile(keel::i32 fid)
 {
-    eng_.mfiles->state().mFileMissCache.clear();
+    for (auto &b : eng_.languageBackends) {
+        if (b) b->onSearchPathChanged();
+    }
     eng_.bumpCallCacheEpoch();
     return fsCtx_.closeFile(fid);
 }
 
 void SessionContext::closeAllFiles()
 {
-    if (eng_.mfiles)
-        eng_.mfiles->state().mFileMissCache.clear();
+    for (auto &b : eng_.languageBackends) {
+        if (b) b->onSearchPathChanged();
+    }
     eng_.bumpCallCacheEpoch();
     fsCtx_.closeAllFiles();
 }

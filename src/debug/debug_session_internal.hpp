@@ -1,20 +1,16 @@
 // src/debug/debug_session_internal.hpp
-// Shared private state for DebugSession lifecycle and inspection translation units.
+// Pure language-agnostic shared state for DebugSession.
 #pragma once
 
 #include <keel/array.h>
 #include <keel/core.h>
-#include <keel/hash_map.h>
-#include <keel/hash_set.h>
 #include <keel/smart_ptr.h>
 #include <keel/string.h>
-#include "common/bytecode.hpp"
-#include "common/nk_bytecode.hpp"
 #include "debug/debug_workspace.hpp"
 #include "debug/debugger.hpp"
-#include <numkit/engine/m_ast.hpp>
 #include <numkit/engine/debug_session.hpp>
 #include <numkit/engine/engine.hpp>
+#include <numkit/engine/lang_backend.hpp>
 
 namespace numkit {
 
@@ -53,10 +49,7 @@ struct DebugSession::Impl
 {
     Engine &engine;
     bool active = false;
-    bool isNkSession = false;
-    keel::UniquePtr<BytecodeChunk> chunk;
-    keel::Arc<NkCompiledProgram> nkProg;
-    ASTNodePtr ast;
+    keel::UniquePtr<IDebugSessionBackend> backend;
     keel::String errorMsg;
     keel::i32 errorLine = 0;
     keel::i32 errorCol = 0;
@@ -83,11 +76,11 @@ struct DebugSession::Impl
     explicit Impl(Engine &eng);
 
     void clearErrorState();
-    void captureRuntimeError(const Error *mle, keel::StringRef whatMsg);
+    void applyErrorState(DebugErrorState &&err);
     void deactivate();
+    void bindCurrentFrame();
     keel::String frameFocusLine() const;
     keel::String formatDbStack() const;
-    ExecStatus skipFalseConditionalBreakpoints(ExecStatus status, bool running);
     keel::String runInDebugScope(keel::StringRef code, bool applyChanges);
 };
 
