@@ -112,7 +112,43 @@ if(DEFINED FETCHCONTENT_SOURCE_DIR_KEEL
     include("${FETCHCONTENT_SOURCE_DIR_KEEL}/cmake/KeelGuidelines.cmake")
 endif()
 
+if(NOT EMSCRIPTEN)
+    if(NOT TARGET numkit_value_c AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../value/src/c_api.cpp")
+        add_library(numkit_value_c SHARED "${CMAKE_CURRENT_SOURCE_DIR}/../value/src/c_api.cpp")
+        add_library(numkit::value_c ALIAS numkit_value_c)
+        target_compile_definitions(numkit_value_c PRIVATE NUMKIT_VALUE_C_BUILD=1)
+        target_link_libraries(numkit_value_c PUBLIC numkit_value)
+    endif()
+    add_library(numkit_engine_c SHARED src/c_api.cpp)
+    add_library(numkit::engine_c ALIAS numkit_engine_c)
+    target_compile_definitions(numkit_engine_c PRIVATE NUMKIT_C_BUILD=1)
+    target_include_directories(numkit_engine_c
+        PUBLIC
+            $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+            $<INSTALL_INTERFACE:include>
+    )
+    target_link_libraries(numkit_engine_c
+        PUBLIC  numkit_value_c
+        PRIVATE numkit_engine ${CMAKE_DL_LIBS}
+    )
+    if(APPLE)
+        set_target_properties(numkit_engine_c PROPERTIES
+            BUILD_RPATH "@loader_path;@loader_path/.."
+            INSTALL_RPATH "@loader_path"
+        )
+    elseif(UNIX)
+        set_target_properties(numkit_engine_c PROPERTIES
+            BUILD_RPATH "$ORIGIN;$ORIGIN/.."
+            INSTALL_RPATH "$ORIGIN"
+        )
+    endif()
+endif()
+
 if(COMMAND keel_enforce_guidelines AND NOT TARGET numkit_engine_keel_guidelines)
+    set(_NK_ENGINE_GUIDELINE_DEFS "")
+    if(MSVC)
+        set(_NK_ENGINE_GUIDELINE_DEFS COMPILE_DEFINITIONS "__EXCEPTIONS=1")
+    endif()
     keel_enforce_guidelines(numkit_engine
         SCOPE ALL
         BAN_STL ON
@@ -122,6 +158,9 @@ if(COMMAND keel_enforce_guidelines AND NOT TARGET numkit_engine_keel_guidelines)
         ALLOW_STDEXCEPT_IN_HEADERS OFF
         HEADERS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/include"
         ALLOWED_ANGLE_PREFIXES "numkit/" "stem/"
+        EXCLUDE_FILES "c_api\\.h$" "c_api\\.cpp$"
+        STANDALONE_HEADERS ${NUMKIT_BUILD_TESTS}
+        ${_NK_ENGINE_GUIDELINE_DEFS}
         WARNINGS OFF
     )
 endif()
@@ -166,6 +205,13 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
         LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
         RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
     )
+    if(TARGET numkit_engine_c)
+        install(TARGETS numkit_engine_c
+            RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
+            LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+            ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+        )
+    endif()
     install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/include/"
         DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}"
     )
