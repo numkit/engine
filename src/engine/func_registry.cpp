@@ -184,9 +184,43 @@ void FunctionRegistry::removeExternalFunction(keel::StringRef name)
     eng_.bumpCallCacheEpoch();
 }
 
+void FunctionRegistry::registerAotModule(const sys::AotModuleView &view,
+                                         keel::StringRef prefixNs,
+                                         bool fromPlugin)
+{
+    const keel::StringRef effName = !prefixNs.empty() ? prefixNs : view.name;
+    if (effName.empty())
+        return;
+    sys::AotModuleDef def = sys::AotModuleDef::fromView(view, eng_.mr);
+    def.name = keel::String::from(effName, eng_.mr);
+    def.isPlugin = fromPlugin;
+    if (!prefixNs.empty()) {
+        def.isIsolated = true;
+        for (auto &fn : def.funcs)
+            fn.scope = ExportScope::NamespaceOnly;
+    } else {
+        def.isIsolated = fromPlugin
+            && (state_.namespaceMode == NamespaceMode::Isolated
+                || state_.isolatedPluginNamespaces.contains(def.name.as_ref()));
+    }
+    for (auto &existing : state_.aotModules) {
+        if (existing.name == def.name) {
+            existing = keel::move(def);
+            return;
+        }
+    }
+    state_.aotModules.push_back(keel::move(def));
+}
+
 void FunctionRegistry::setNamespaceMode(NamespaceMode mode) noexcept
 {
     state_.namespaceMode = mode;
+    for (auto &m : state_.aotModules) {
+        if (m.isPlugin) {
+            m.isIsolated = (mode == NamespaceMode::Isolated)
+                || state_.isolatedPluginNamespaces.contains(m.name.as_ref());
+        }
+    }
     eng_.bumpCallCacheEpoch();
 }
 

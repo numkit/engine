@@ -106,6 +106,7 @@ EngineImpl::~EngineImpl()
     if (funcs) {
         funcs->state().externalFuncs.clear();
         funcs->state().shortNameIndex.clear();
+        funcs->state().aotModules.clear();
     }
     funcs.reset();
     if (session) {
@@ -237,6 +238,14 @@ void Engine::registerFunctionArity(keel::StringRef name, keel::i32 maxOut)
 void Engine::registerCoreFunction(keel::StringRef ns, keel::StringRef name, BuiltinFn fn, keel::i32 maxOut)
 {
     impl_->funcs->registerCoreFunction(ns, name, fn, maxOut);
+}
+void Engine::registerAotModule(const sys::AotModuleView &mod)
+{
+    impl_->funcs->registerAotModule(mod, {}, /*fromPlugin=*/false);
+}
+keel::ArrayRef<sys::AotModuleDef> Engine::aotModules() const noexcept
+{
+    return impl_->funcs->aotModules();
 }
 void Engine::registerHostCallback(keel::StringRef ns, keel::StringRef name,
                                   HostCallbackFn fn, OpaqueFnPtr targetFn, void *userData)

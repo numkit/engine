@@ -92,6 +92,13 @@ public:
         engineImpl(engine_).funcs->registerCoreFunction(targetNs, name, fn, maxOut);
     }
 
+    void registerAotModule(const sys::AotModuleView &mod) override {
+        sys::AotModuleView v = mod;
+        if (v.name.empty() && !defaultNs_.empty())
+            v.name = defaultNs_.as_ref();
+        engineImpl(engine_).funcs->registerAotModule(v, prefixNs_.as_ref(), /*fromPlugin=*/true);
+    }
+
 private:
     template <typename Fn>
     void forEachTarget_(keel::StringRef ns, keel::StringRef name, Fn &&fn) {
