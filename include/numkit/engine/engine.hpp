@@ -62,8 +62,8 @@ public:
 
     void registerFunction(keel::StringRef name, BuiltinFn fn) override;
     void registerFunction(keel::StringRef ns, keel::StringRef name, BuiltinFn fn) override;
-    void registerFunctionArity(keel::StringRef ns, keel::StringRef name, keel::i32 maxOut) override;
-    void registerFunctionArity(keel::StringRef name, keel::i32 maxOut) override;
+    void registerFunctionArity(keel::StringRef ns, keel::StringRef name, keel::i32 maxOut) override; void registerFunctionArity(keel::StringRef name, keel::i32 maxOut) override;
+    void registerCoreFunction(keel::StringRef ns, keel::StringRef name, BuiltinFn fn, keel::i32 maxOut = -1) override;
     using PluginContext::registerFunctions;
     void registerHostCallback(keel::StringRef ns, keel::StringRef name, HostCallbackFn fn, OpaqueFnPtr targetFn, void *userData) override;
 

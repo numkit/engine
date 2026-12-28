@@ -32,6 +32,7 @@ public:
 
     bool loadModule(keel::StringRef path, keel::StringRef targetNamespace = "");
     void addSearchPath(keel::StringRef dir);
+    [[nodiscard]] keel::ArrayRef<keel::String> searchPaths() const noexcept;
     bool tryAutoLoadForFunction(keel::StringRef functionName);
     keel::String moduleProvidingFunction(keel::StringRef functionName);
     keel::String findPackageLibrary(keel::StringRef pkgName);

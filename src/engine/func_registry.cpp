@@ -78,6 +78,43 @@ void FunctionRegistry::registerFunctionArity(keel::StringRef name, keel::i32 max
     registerFunctionArity(keel::StringRef{}, name, maxOut);
 }
 
+void FunctionRegistry::registerCoreFunction(keel::StringRef ns,
+                                            keel::StringRef name,
+                                            BuiltinFn fn,
+                                            keel::i32 maxOut)
+{
+    if (ns.empty()) {
+        registerFunction(name, fn);
+        if (maxOut >= 0) registerFunctionArity(name, maxOut);
+        return;
+    }
+    const keel::String fullName = keel::format("{}.{}", ns, name);
+    if (state_.externalFuncs.contains(fullName)) {
+        auto msg = keel::format("duplicate function registration: {}", fullName);
+        throw numkit::Error(msg.c_str());
+    }
+    if (state_.externalFuncs.contains(name)) {
+        auto msg = keel::format("duplicate function registration: {}", name);
+        throw numkit::Error(msg.c_str());
+    }
+    auto arc = keel::make_arc<ExternalFunc>(ExternalFunc(fn));
+    const keel::usize fnKey = reinterpret_cast<keel::usize>(arc.get());
+    state_.externalFuncs.put(fullName.clone(), arc);
+    state_.externalFuncs.put(keel::String::from(name), keel::move(arc));
+    state_.shortNameIndex.get_or_insert(keel::String::from(name),
+                                        keel::SmallArray<keel::String, 2>{})
+        .push_back(fullName.clone());
+    if (maxOut >= 0)
+        state_.externalMaxOuts.put(fnKey, maxOut);
+    const keel::usize dot = fullName.find('.');
+    if (dot != keel::kInvalidIndex) {
+        keel::StringRef topNs = fullName.substr(0, dot);
+        if (state_.namespaceSet.insert(keel::String::from(topNs)))
+            state_.namespaceOrder.push_back(keel::String::from(topNs));
+    }
+    eng_.bumpCallCacheEpoch();
+}
+
 bool FunctionRegistry::registerFunctionIfAbsent(keel::StringRef name, BuiltinFn fn)
 {
     return registerFunctionImpl(name, name, ExternalFunc(fn), true);

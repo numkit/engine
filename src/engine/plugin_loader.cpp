@@ -80,6 +80,18 @@ public:
         });
     }
 
+    void registerCoreFunction(keel::StringRef ns, keel::StringRef name,
+                              BuiltinFn fn, keel::i32 maxOut = -1) override {
+        if (name.empty() || !fn) return;
+        if (!prefixNs_.empty()) {
+            registerFunction(ns, name, fn);
+            if (maxOut >= 0) registerFunctionArity(ns, name, maxOut);
+            return;
+        }
+        const keel::StringRef targetNs = ns.empty() ? defaultNs_.as_ref() : ns;
+        engineImpl(engine_).funcs->registerCoreFunction(targetNs, name, fn, maxOut);
+    }
+
 private:
     template <typename Fn>
     void forEachTarget_(keel::StringRef ns, keel::StringRef name, Fn &&fn) {
@@ -477,6 +489,11 @@ bool PluginLoader::isLoaded(keel::StringRef path) const
 {
     keel::String norm = keel::path_normalize(path);
     return impl_->loadedPaths.contains(norm);
+}
+
+keel::ArrayRef<keel::String> PluginLoader::searchPaths() const noexcept
+{
+    return impl_->searchPaths.as_ref();
 }
 
 keel::Array<keel::String> PluginLoader::loadedModules() const

@@ -234,6 +234,10 @@ void Engine::registerFunctionArity(keel::StringRef name, keel::i32 maxOut)
 {
     impl_->funcs->registerFunctionArity(name, maxOut);
 }
+void Engine::registerCoreFunction(keel::StringRef ns, keel::StringRef name, BuiltinFn fn, keel::i32 maxOut)
+{
+    impl_->funcs->registerCoreFunction(ns, name, fn, maxOut);
+}
 void Engine::registerHostCallback(keel::StringRef ns, keel::StringRef name,
                                   HostCallbackFn fn, OpaqueFnPtr targetFn, void *userData)
 {
