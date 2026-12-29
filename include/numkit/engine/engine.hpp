@@ -187,7 +187,7 @@ public:
     void forEachEnvVar(Environment *env, keel::FunctionRef<void(keel::StringRef, const Value &)> fn) const override;
     const Value *getEnvVar(Environment *env, keel::StringRef name) const override;
     void setEnvVar(Environment *env, keel::StringRef name, Value val) override;
-    void registerHelpTopic(keel::StringRef category, keel::StringRef title, bool isToolbox, keel::ArrayRef<HelpItem> items) override;
+    void registerHelpTopic(keel::StringRef category, keel::StringRef title, bool isToolbox, keel::ArrayRef<HelpItem> items) override; void setLazyHelpResolver(keel::Function<bool(Engine &, keel::StringRef)> fn);
 
     void registerVirtualFS(keel::UniquePtr<VirtualFS> fs);
     VirtualFS *findVirtualFS(keel::StringRef name) const;

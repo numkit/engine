@@ -275,6 +275,28 @@ void SessionContext::registerHelpTopic(keel::StringRef category, keel::StringRef
     state_.dynamicHelpTopics.push_back(keel::move(topic));
 }
 
+void SessionContext::setLazyHelpResolver(keel::Function<bool(Engine &, keel::StringRef)> fn)
+{
+    state_.lazyHelpResolver = keel::move(fn);
+}
+
+bool SessionContext::tryResolveLazyHelp(Engine &eng, keel::StringRef query)
+{
+    if (query.empty() || state_.resolvingLazyHelp || !state_.lazyHelpResolver) {
+        return false;
+    }
+    state_.resolvingLazyHelp = true;
+    bool resolved = false;
+    try {
+        resolved = state_.lazyHelpResolver(eng, query);
+    } catch (...) {
+        state_.resolvingLazyHelp = false;
+        throw;
+    }
+    state_.resolvingLazyHelp = false;
+    return resolved;
+}
+
 void SessionContext::setEnvVar(keel::StringRef name, keel::StringRef val)
 {
     state_.envOverlay.put(keel::String::from(name), keel::String::from(val));

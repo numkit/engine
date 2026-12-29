@@ -23,6 +23,7 @@ public:
         PluginInstallFn installFn,
         keel::StringRef manifestJson = {}
     );
+    [[nodiscard]] static bool hasStaticModule(keel::StringRef pkgName);
 
     explicit PluginLoader(Engine &engine);
     ~PluginLoader();

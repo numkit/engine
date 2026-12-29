@@ -333,6 +333,24 @@ void PluginLoader::registerStaticModule(
     reg.staticModules.push_back(keel::move(entry));
 }
 
+bool PluginLoader::hasStaticModule(keel::StringRef pkgName)
+{
+    if (pkgName.starts_with("numkit_") || pkgName.starts_with("numkit-")) {
+        pkgName = pkgName.substr(7);
+    }
+    if (pkgName.empty()) {
+        return false;
+    }
+    auto &reg = detail::pinnedPluginRegistry();
+    keel::LockGuard<keel::Mutex> lock(reg.mutex);
+    for (const auto &sm : reg.staticModules) {
+        if (sm.pkgName == pkgName) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool PluginLoader::loadModule(keel::StringRef pathInput, keel::StringRef targetNamespace)
 {
     keel::String path = keel::String::from(pathInput);

@@ -56,6 +56,8 @@ struct SessionState
     keel::HashMap<keel::String, Value> userConstants;
     keel::HashMap<keel::String, PluginContext::VarDeclExtractor> varDeclCommands;
     keel::Array<DynamicHelpTopic> dynamicHelpTopics;
+    keel::Function<bool(Engine &, keel::StringRef)> lazyHelpResolver;
+    bool resolvingLazyHelp = false;
     keel::Array<keel::String> searchPath;
     keel::Array<keel::String> builtinModuleSources;
     keel::Array<keel::String> builtinClassSources;
@@ -137,6 +139,8 @@ public:
 
     void registerHelpTopic(keel::StringRef category, keel::StringRef title,
                            bool isToolbox, keel::ArrayRef<PluginContext::HelpItem> items);
+    void setLazyHelpResolver(keel::Function<bool(Engine &, keel::StringRef)> fn);
+    bool tryResolveLazyHelp(Engine &eng, keel::StringRef query);
 
     void setEnvVar(keel::StringRef name, keel::StringRef val);
     keel::String getEnvVar(keel::StringRef name) const;

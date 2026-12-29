@@ -164,6 +164,7 @@ void PluginLoader::Impl::scanManifests()
         if (keel::fs_is_dir(sp)) {
             const keel::String spManifest = keel::path_join(sp, "manifest.json");
             checkManifest(spManifest, sp);
+            checkManifest(spManifest, keel::path_join(sp, "lib"));
             checkManifest(spManifest, keel::path_join(sp, "build"));
             checkManifest(spManifest, keel::path_join(sp, "build", "Release"));
 
@@ -178,6 +179,7 @@ void PluginLoader::Impl::scanManifests()
             for (const auto &subdir : subdirs) {
                 const keel::String subManifest = keel::path_join(subdir, "manifest.json");
                 checkManifest(subManifest, subdir);
+                checkManifest(subManifest, keel::path_join(subdir, "lib"));
                 checkManifest(subManifest, keel::path_join(subdir, "build"));
                 checkManifest(subManifest, keel::path_join(subdir, "build", "Release"));
             }

@@ -604,6 +604,10 @@ void Engine::registerHelpTopic(keel::StringRef category, keel::StringRef title,
 {
     impl_->session->registerHelpTopic(category, title, isToolbox, items);
 }
+void Engine::setLazyHelpResolver(keel::Function<bool(Engine &, keel::StringRef)> fn)
+{
+    impl_->session->setLazyHelpResolver(keel::move(fn));
+}
 
 void Engine::registerVirtualFS(keel::UniquePtr<VirtualFS> fs) { impl_->session->registerVirtualFS(keel::move(fs)); }
 VirtualFS *Engine::findVirtualFS(keel::StringRef name) const { return impl_->session->findVirtualFS(name); }
