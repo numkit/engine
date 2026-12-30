@@ -19,6 +19,7 @@
 #include <numkit/sys/host_hooks.hpp>
 #include <numkit/sys/plugin.hpp>
 #include <numkit/sys/rng_context.hpp>
+#include <numkit/sys/system_provider.hpp>
 #include <numkit/value/text_format.hpp>
 #include <numkit/value/value.hpp>
 #include <numkit/engine/spi/debug_hook.hpp>
@@ -228,6 +229,8 @@ public:
 
     FsContext &fsContext() noexcept { return fsCtx_; }
     const FsContext &fsContext() const noexcept { return fsCtx_; }
+    void setSystemProvider(keel::UniquePtr<sys::SystemProvider> p) noexcept { sysProvider_ = keel::move(p); }
+    sys::SystemProvider *systemProviderPtr() const noexcept { return sysProvider_.get(); }
     sys::RngContext &rng() noexcept { return rng_; }
     const sys::RngContext &rng() const noexcept { return rng_; }
     PluginLoader &pluginLoader() noexcept { return *pluginLoader_; }
@@ -267,6 +270,7 @@ public:
     DebugHook *debugHook_ = nullptr;
     bool stopOnError_ = false;
     FsContext fsCtx_;
+    keel::UniquePtr<sys::SystemProvider> sysProvider_;
     sys::RngContext rng_;
     keel::Atomic<keel::i32> anonNameCounter_{0};
     keel::i32 maxRecursionDepth_ = 500;

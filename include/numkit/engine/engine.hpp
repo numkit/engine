@@ -189,8 +189,8 @@ public:
     void setEnvVar(Environment *env, keel::StringRef name, Value val) override;
     void registerHelpTopic(keel::StringRef category, keel::StringRef title, bool isToolbox, keel::ArrayRef<HelpItem> items) override; void setLazyHelpResolver(keel::Function<bool(Engine &, keel::StringRef)> fn);
 
-    void registerVirtualFS(keel::UniquePtr<VirtualFS> fs);
-    VirtualFS *findVirtualFS(keel::StringRef name) const;
+    void registerVirtualFS(keel::UniquePtr<VirtualFS> fs); VirtualFS *findVirtualFS(keel::StringRef name) const;
+    void setSystemProvider(keel::UniquePtr<sys::SystemProvider> p) noexcept; sys::SystemProvider *systemProviderPtr() const noexcept override;
     void pushScriptOrigin(keel::StringRef fsName);
     void pushScriptOrigin(keel::StringRef fsName, keel::StringRef scriptDir);
     void pushScriptOrigin(keel::StringRef fsName, keel::StringRef scriptDir, keel::StringRef scriptFile);

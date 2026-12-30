@@ -611,6 +611,14 @@ void Engine::setLazyHelpResolver(keel::Function<bool(Engine &, keel::StringRef)>
 
 void Engine::registerVirtualFS(keel::UniquePtr<VirtualFS> fs) { impl_->session->registerVirtualFS(keel::move(fs)); }
 VirtualFS *Engine::findVirtualFS(keel::StringRef name) const { return impl_->session->findVirtualFS(name); }
+void Engine::setSystemProvider(keel::UniquePtr<sys::SystemProvider> p) noexcept
+{
+    impl_->session->setSystemProvider(keel::move(p));
+}
+sys::SystemProvider *Engine::systemProviderPtr() const noexcept
+{
+    return impl_->session->systemProviderPtr();
+}
 void Engine::pushScriptOrigin(keel::StringRef fsName) { impl_->session->pushScriptOrigin(fsName); }
 void Engine::pushScriptOrigin(keel::StringRef fsName, keel::StringRef scriptDir)
 {

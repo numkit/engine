@@ -207,6 +207,10 @@ public:
         return engine_.fsContextMutPtr();
     }
 
+    sys::SystemProvider *systemProviderPtr() const noexcept override {
+        return engine_.systemProviderPtr();
+    }
+
     void outputText(keel::StringRef s) override {
         engine_.outputText(s);
     }
