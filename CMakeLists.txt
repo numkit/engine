@@ -112,7 +112,7 @@ if(DEFINED FETCHCONTENT_SOURCE_DIR_KEEL
     include("${FETCHCONTENT_SOURCE_DIR_KEEL}/cmake/KeelGuidelines.cmake")
 endif()
 
-if(NOT EMSCRIPTEN)
+if(NOT EMSCRIPTEN AND NOT NUMKIT_STATIC_PLUGINS AND NOT KEEL_FREESTANDING)
     if(NOT TARGET numkit_value_c AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../value/src/c_api.cpp")
         add_library(numkit_value_c SHARED "${CMAKE_CURRENT_SOURCE_DIR}/../value/src/c_api.cpp")
         add_library(numkit::value_c ALIAS numkit_value_c)
