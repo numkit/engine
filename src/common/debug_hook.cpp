@@ -54,7 +54,7 @@ bool breakpointMatchesFile(const BreakpointManager::Breakpoint &bp,
     return false;
 }
 
-bool isFunctionHeaderStart(keel::StringRef trimmed) noexcept
+[[maybe_unused]] bool isFunctionHeaderStart(keel::StringRef trimmed) noexcept
 {
     if (!trimmed.starts_with("function"))
         return false;
@@ -64,7 +64,7 @@ bool isFunctionHeaderStart(keel::StringRef trimmed) noexcept
     return next == ' ' || next == '\t' || next == '[' || next == '(';
 }
 
-bool lineEndsWithEllipsis(keel::StringRef trimmed) noexcept
+[[maybe_unused]] bool lineEndsWithEllipsis(keel::StringRef trimmed) noexcept
 {
     keel::StringRef s = trimmed;
     const keel::usize pct = s.find('%');
